@@ -38,13 +38,15 @@ func (service *DeletionService) DeleteIDData(ctx context.Context, accountID uuid
 	if err != nil {
 		return DeletionResult{}, err
 	}
+	providerCtx, cancel := context.WithTimeout(ctx, providerDeadline)
+	defer cancel()
 	var result DeletionResult
 	for _, item := range requested {
 		if item.Held {
 			result.Waiting++
 			continue
 		}
-		if err := service.redactor.RedactInquiry(ctx, item.InquiryID); err != nil {
+		if err := service.redactor.RedactInquiry(providerCtx, item.InquiryID); err != nil {
 			result.Retrying++
 			slog.Error("Requested ID deletion failed and will retry", "verification_id", item.ID, "inquiry_id", item.InquiryID, "error", err)
 			continue

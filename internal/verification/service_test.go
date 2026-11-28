@@ -37,6 +37,7 @@ func (fake *fakeInquiries) CreateHandoffInquiry(_ context.Context, templateID, r
 type fakeStore struct {
 	rows        map[string]*Verification
 	completed   bool
+	started     int
 	createErr   error
 	applied     int
 	syncedNames []IDName
@@ -56,6 +57,10 @@ func (store *fakeStore) Complete(ctx context.Context, completion Completion, jud
 }
 
 func newFakeStore() *fakeStore { return &fakeStore{rows: map[string]*Verification{}} }
+
+func (store *fakeStore) StartedSince(context.Context, uuid.UUID, time.Time) (int, error) {
+	return store.started, nil
+}
 
 func (store *fakeStore) HasCompleted(context.Context, uuid.UUID) (bool, error) {
 	return store.completed, nil

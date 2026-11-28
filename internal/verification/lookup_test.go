@@ -200,7 +200,7 @@ func TestHandoffAlwaysCreatesAFreshOneTimeLink(t *testing.T) {
 		snapshot:      InquirySnapshot{Status: "pending", ReferenceID: accountID.String()},
 	}
 	result, err := lookupService(store, inquiries).StartHandoff(context.Background(), accountID, true)
-	if err != nil || result.OneTimeLink != "https://link" || inquiries.lookups != 0 || len(inquiries.resumes) != 0 {
+	if err != nil || result.OneTimeLink != "https://link" || len(inquiries.resumes) != 0 {
 		t.Fatalf("result = %+v err = %v lookups = %d", result, err, inquiries.lookups)
 	}
 }

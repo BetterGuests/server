@@ -9,13 +9,16 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 const (
 	personaVersion        = "2026-09-29"
-	personaRequestTimeout = 15 * time.Second
+	personaRequestTimeout = 8 * time.Second
 	personaMaxResponse    = 1 << 20
 
 	personaErrorDetailBytes = 2048
@@ -121,16 +124,48 @@ func (client *PersonaClient) RedactInquiry(ctx context.Context, inquiryID string
 
 var personaRetryDelays = []time.Duration{200 * time.Millisecond, 600 * time.Millisecond}
 
+var personaRateLimitDelay = 5 * time.Second
+
+const (
+	personaRateLimitCeiling = time.Minute
+	rateLimitResetHeader    = "RateLimit-Reset"
+	idempotencyHeader       = "Idempotency-Key"
+)
+
+func retryDelay(response *http.Response, attempt int) time.Duration {
+	if response == nil || response.StatusCode != http.StatusTooManyRequests {
+		return personaRetryDelays[attempt]
+	}
+	seconds, err := strconv.Atoi(response.Header.Get(rateLimitResetHeader))
+	if err != nil || seconds <= 0 {
+		return personaRateLimitDelay
+	}
+	return min(time.Duration(seconds)*time.Second, personaRateLimitCeiling)
+}
+
+func outlastsDeadline(ctx context.Context, delay time.Duration) bool {
+	deadline, bounded := ctx.Deadline()
+	return bounded && time.Until(deadline) <= delay
+}
+
 func retryableStatus(status int) bool {
 	return status == http.StatusTooManyRequests || status == http.StatusBadGateway ||
 		status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
 }
 
 func (client *PersonaClient) send(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+	var idempotencyKey string
+	if method == http.MethodPost {
+		idempotencyKey = uuid.NewString()
+	}
 	for attempt := 0; ; attempt++ {
-		response, err := client.sendOnce(ctx, method, path, body)
+		response, err := client.sendOnce(ctx, method, path, idempotencyKey, body)
 		retryable := err != nil || retryableStatus(response.StatusCode)
-		if !retryable || attempt >= len(personaRetryDelays) || ctx.Err() != nil {
+		var delay time.Duration
+		if retryable && attempt < len(personaRetryDelays) {
+			delay = retryDelay(response, attempt)
+		}
+		if delay == 0 || ctx.Err() != nil || outlastsDeadline(ctx, delay) {
 			if err != nil {
 				return nil, fmt.Errorf("%w: %v", ErrPersonaRequest, err)
 			}
@@ -143,12 +178,12 @@ func (client *PersonaClient) send(ctx context.Context, method, path string, body
 		select {
 		case <-ctx.Done():
 			return nil, fmt.Errorf("%w: %v", ErrPersonaRequest, ctx.Err())
-		case <-time.After(personaRetryDelays[attempt]):
+		case <-time.After(delay):
 		}
 	}
 }
 
-func (client *PersonaClient) sendOnce(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+func (client *PersonaClient) sendOnce(ctx context.Context, method, path, idempotencyKey string, body []byte) (*http.Response, error) {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -160,6 +195,9 @@ func (client *PersonaClient) sendOnce(ctx context.Context, method, path string, 
 	request.Header.Set("Authorization", "Bearer "+client.apiKey)
 	request.Header.Set("Persona-Version", personaVersion)
 	request.Header.Set("Accept", "application/json")
+	if idempotencyKey != "" {
+		request.Header.Set(idempotencyHeader, idempotencyKey)
+	}
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}

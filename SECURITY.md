@@ -300,7 +300,12 @@ equally deep. A few are worth reading before you trust them blindly:
   cannot be compared, the ID shows someone under 18, the identity is on another
   account, or an earlier check was declined. Admins cannot review themselves.
   Persona deletes the inquiry after `ID_RETENTION_DAYS`, so decide before then.
+- A pass with no readable government ID name and birth date is first read back
+  from Persona, then held for an admin as `id_unreadable`.
+- A check Persona marks for review is decided in Persona. The team is alerted
+  and the ID review page links to it.
 - A Persona decline revokes earlier passes.
+- An account can open 5 new Persona inquiries a day; resuming one is free.
 - Listings pause at once when a host's verification is revoked or a proof is
   withdrawn, and 30 days after it expires. They resume when the cause is gone.
   The 365 and 30 day figures also appear in `app.queue_team_alerts`.

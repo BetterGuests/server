@@ -25,6 +25,9 @@ func judgeCompletion(completion Completion, history History) []ReviewReason {
 	if history.HasDecline && !history.HasEarlierPass {
 		reasons = append(reasons, ReasonPreviouslyDeclined)
 	}
+	if completion.Unreadable {
+		reasons = append(reasons, ReasonIDUnreadable)
+	}
 	previous, current := history.PreviousName, completion.Name
 	switch {
 	case named(previous) && named(current):
@@ -35,6 +38,11 @@ func judgeCompletion(completion Completion, history History) []ReviewReason {
 		reasons = append(reasons, ReasonNameUnconfirmed)
 	}
 	return reasons
+}
+
+func readableID(name IDName, birthDate string) bool {
+	_, err := time.Parse(birthDateLayout, birthDate)
+	return named(name) && err == nil
 }
 
 func named(name IDName) bool {

@@ -120,11 +120,15 @@ The dashboard cannot override a value the config file sets.
     resume inquiries. When a webhook is late or lost, the status check asks
     Persona directly (at most once every 10 seconds per check), and starting
     again reuses a check opened in the last 20 hours instead of making a new one.
+  - The webhook must send `inquiry.completed`, `inquiry.approved`,
+    `inquiry.declined`, `inquiry.failed`, `inquiry.expired` and
+    `inquiry.marked-for-review`. Every 15 minutes the server also asks Persona
+    about unsettled checks, each at most hourly, in case a webhook was lost.
   - The Persona webhook must include related objects in its payload. The server
     saves the host's name from the passed `verification/government-id` entry and
     shows it to proof reviewers. Without it, reviewers see "No ID name on file",
-    nobody's age is checked against their ID, and a host who verifies again is
-    held for review because the names cannot be compared.
+    the server has to ask Persona for each pass, and holds it for review when
+    that answer has no readable name and birth date.
   - Optional `ID_FINGERPRINT_KEY` (at least 32 random characters) turns on
     detection of one person on several accounts. Keep it stable: changing it
     stops new checks matching earlier ones.

@@ -19,14 +19,15 @@ import (
 )
 
 const (
-	maxListedReviews = 200
-	maxDecisionBytes = 1 << 10
-	maxOverturnBytes = 4 << 10
-	maxOverturnNote  = 1000
-	statusRejected   = "rejected"
-	decisionApprove  = "approve"
-	decisionReject   = "reject"
-	outcomeDone      = "done"
+	maxListedReviews    = 200
+	maxDecisionBytes    = 1 << 10
+	maxOverturnBytes    = 4 << 10
+	maxOverturnNote     = 1000
+	statusRejected      = "rejected"
+	statusHeldByPersona = "persona"
+	decisionApprove     = "approve"
+	decisionReject      = "reject"
+	outcomeDone         = "done"
 )
 
 var (
@@ -67,7 +68,15 @@ type RejectedReview struct {
 	Erased     bool      `json:"erased"`
 }
 
+type PersonaHeldCheck struct {
+	VerificationID uuid.UUID `json:"verification_id"`
+	AccountID      uuid.UUID `json:"account_id"`
+	InquiryID      string    `json:"persona_inquiry_id"`
+	MarkedAt       time.Time `json:"marked_at"`
+}
+
 type ReviewStore interface {
+	PersonaHeldChecks(ctx context.Context, adminID uuid.UUID, limit int) ([]PersonaHeldCheck, error)
 	PendingReviews(ctx context.Context, adminID uuid.UUID, limit int) ([]PendingReview, error)
 	RejectedReviews(ctx context.Context, adminID uuid.UUID, limit int) ([]RejectedReview, error)
 	DecideReview(ctx context.Context, adminID, verificationID uuid.UUID, approve bool, at time.Time) error
@@ -76,6 +85,7 @@ type ReviewStore interface {
 }
 
 type IdentityReviewer interface {
+	HeldByPersona(ctx context.Context, adminID uuid.UUID) ([]PersonaHeldCheck, error)
 	Pending(ctx context.Context, adminID uuid.UUID) ([]PendingReview, error)
 	Rejected(ctx context.Context, adminID uuid.UUID) ([]RejectedReview, error)
 	Decide(ctx context.Context, adminID, verificationID uuid.UUID, decision string) error
@@ -101,6 +111,10 @@ func (service *ReviewService) Pending(ctx context.Context, adminID uuid.UUID) ([
 
 func (service *ReviewService) Rejected(ctx context.Context, adminID uuid.UUID) ([]RejectedReview, error) {
 	return service.store.RejectedReviews(ctx, adminID, maxListedReviews)
+}
+
+func (service *ReviewService) HeldByPersona(ctx context.Context, adminID uuid.UUID) ([]PersonaHeldCheck, error) {
+	return service.store.PersonaHeldChecks(ctx, adminID, maxListedReviews)
 }
 
 func requiredOverturnNote(note string) (string, error) {
@@ -218,6 +232,37 @@ func (store *PostgresVerificationStore) RejectedReviews(ctx context.Context, adm
 	return reviews, nil
 }
 
+func (store *PostgresVerificationStore) PersonaHeldChecks(ctx context.Context, adminID uuid.UUID, limit int) ([]PersonaHeldCheck, error) {
+	held := []PersonaHeldCheck{}
+	err := db.WithUserTx(ctx, store.DB, adminID.String(), func(tx pgx.Tx) error {
+		var admin bool
+		if err := tx.QueryRow(ctx, `SELECT app.is_admin()`).Scan(&admin); err != nil {
+			return fmt.Errorf("check admin: %w", err)
+		}
+		if !admin {
+			return ErrNotAdmin
+		}
+		rows, err := tx.Query(ctx,
+			`SELECT verification_id, account_id, persona_inquiry_id, marked_at FROM app.persona_held_identity_checks($1)`, limit)
+		if err != nil {
+			return fmt.Errorf("list Persona held checks: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var check PersonaHeldCheck
+			if err := rows.Scan(&check.VerificationID, &check.AccountID, &check.InquiryID, &check.MarkedAt); err != nil {
+				return fmt.Errorf("scan Persona held check: %w", err)
+			}
+			held = append(held, check)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return held, nil
+}
+
 func (store *PostgresVerificationStore) OverturnReview(ctx context.Context, adminID, verificationID uuid.UUID, note string, at time.Time) error {
 	return store.adminOutcome(ctx, adminID, "approve rejected ID check",
 		`SELECT app.overturn_identity_review($1, $2, $3)`, verificationID, note, at)
@@ -279,9 +324,12 @@ func (handler *HTTPHandler) ListReviews(w http.ResponseWriter, r *http.Request) 
 	}
 	var reviews any
 	var err error
-	if r.URL.Query().Get("status") == statusRejected {
+	switch r.URL.Query().Get("status") {
+	case statusRejected:
 		reviews, err = handler.reviews.Rejected(r.Context(), adminID)
-	} else {
+	case statusHeldByPersona:
+		reviews, err = handler.reviews.HeldByPersona(r.Context(), adminID)
+	default:
 		reviews, err = handler.reviews.Pending(r.Context(), adminID)
 	}
 	if err != nil {

@@ -100,36 +100,53 @@ func (service *VerificationService) applySnapshot(ctx context.Context, accountID
 	return true, nil
 }
 
-func (service *VerificationService) openInquiry(ctx context.Context, accountID uuid.UUID) string {
+type openCheck struct {
+	inquiryID string
+	finished  Status
+}
+
+var finishedStatuses = map[Status]bool{StatusCompleted: true, StatusNeedsReview: true}
+
+func (service *VerificationService) openInquiry(ctx context.Context, accountID uuid.UUID) openCheck {
 	finder, findable := service.store.(OpenInquiryFinder)
 	reader, readable := service.inquiries.(InquiryReader)
 	_, resumable := service.inquiries.(InquiryResumer)
 	if !findable || !readable || !resumable {
-		return ""
+		return openCheck{}
 	}
 	inquiryID, found, err := finder.LatestOpenInquiry(ctx, accountID, service.now().Add(-OpenInquiryReuse))
 	if err != nil {
 		slog.Warn("Find open ID check", "error", err)
-		return ""
+		return openCheck{}
 	}
 	if !found {
-		return ""
+		return openCheck{}
 	}
-	snapshot, err := reader.GetInquiry(ctx, inquiryID)
+	lookupCtx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	snapshot, err := reader.GetInquiry(lookupCtx, inquiryID)
 	if err != nil {
 		slog.Warn("Look up open ID check", "inquiry_id", inquiryID, "error", err)
-		return ""
+		return openCheck{}
 	}
 	if openInquiryStatuses[snapshot.Status] {
 		if snapshot.ReferenceID != accountID.String() {
-			return ""
+			return openCheck{}
 		}
-		return inquiryID
+		return openCheck{inquiryID: inquiryID}
 	}
 	if _, err := service.applySnapshot(ctx, accountID, snapshot); err != nil {
 		slog.Warn("Apply open ID check status", "inquiry_id", inquiryID, "error", err)
+		return openCheck{}
 	}
-	return ""
+	if status := snapshotStatus(snapshot); finishedStatuses[status] {
+		return openCheck{inquiryID: inquiryID, finished: status}
+	}
+	return openCheck{}
+}
+
+func snapshotStatus(snapshot InquirySnapshot) Status {
+	return eventStatuses[inquiryStatusEvents[snapshot.Status]]
 }
 
 func (service *VerificationService) resume(ctx context.Context, inquiryID string) (StartResult, bool) {

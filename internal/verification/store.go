@@ -32,6 +32,42 @@ func (store *PostgresVerificationStore) HasCompleted(ctx context.Context, accoun
 	return completed, nil
 }
 
+func (store *PostgresVerificationStore) StartedSince(ctx context.Context, accountID uuid.UUID, since time.Time) (int, error) {
+	var started int
+	err := db.WithUserTx(ctx, store.DB, accountID.String(), func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM app.identity_verifications WHERE account_id = $1 AND created_at >= $2`,
+			accountID, since).Scan(&started)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("count started verifications: %w", err)
+	}
+	return started, nil
+}
+
+func (store *PostgresVerificationStore) InquiriesToRecheck(ctx context.Context, limit int) ([]UnsettledInquiry, error) {
+	rows, err := store.DB.Query(ctx,
+		`SELECT account_id, persona_inquiry_id, status FROM app.identity_verifications_to_recheck($1)`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list ID checks to recheck: %w", err)
+	}
+	waiting, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (UnsettledInquiry, error) {
+		var item UnsettledInquiry
+		err := row.Scan(&item.AccountID, &item.InquiryID, &item.Status)
+		return item, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list ID checks to recheck: %w", err)
+	}
+	return waiting, nil
+}
+
+func (store *PostgresVerificationStore) MarkRechecked(ctx context.Context, inquiryID string) error {
+	if _, err := store.DB.Exec(ctx, `SELECT app.mark_identity_verification_rechecked($1)`, inquiryID); err != nil {
+		return fmt.Errorf("mark verification rechecked: %w", err)
+	}
+	return nil
+}
+
 func (store *PostgresVerificationStore) LatestCompleted(ctx context.Context, accountID uuid.UUID) (CompletedVerification, bool, error) {
 	var completed CompletedVerification
 	err := db.WithUserTx(ctx, store.DB, accountID.String(), func(tx pgx.Tx) error {

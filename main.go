@@ -57,6 +57,10 @@ func run() error {
 		return err
 	}
 	pauses := buildVerificationPauses(pool)
+	rechecks, err := buildInquiryRecheck(pool)
+	if err != nil {
+		return err
+	}
 	jobs, stopJobs := context.WithCancel(context.Background())
 	defer stopJobs()
 	go superviseJob(jobs, "id redaction", redaction.Run)
@@ -65,6 +69,7 @@ func run() error {
 		go superviseJob(jobs, "document scan", scan.Run)
 	}
 	go superviseJob(jobs, "verification pauses", pauses.Run)
+	go superviseJob(jobs, "id recheck", rechecks.Run)
 	go superviseJob(jobs, "settlement", settlement.Run)
 	go superviseJob(jobs, "trip updates", deps.tripUpdates.Run)
 	go superviseJob(jobs, "calendar sync", deps.calendarSync.Run)

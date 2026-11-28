@@ -54,6 +54,7 @@ const (
 	ReasonUnderAge           ReviewReason = "under_age"
 	ReasonDuplicateIdentity  ReviewReason = "duplicate_identity"
 	ReasonPreviouslyDeclined ReviewReason = "previously_declined"
+	ReasonIDUnreadable       ReviewReason = "id_unreadable"
 )
 
 type Completion struct {
@@ -63,6 +64,7 @@ type Completion struct {
 	Name        IDName
 	Fingerprint []byte
 	UnderAge    bool
+	Unreadable  bool
 }
 
 type History struct {
@@ -122,6 +124,17 @@ type WebhookEvent struct {
 	BirthDate  string
 }
 
+type UnsettledInquiry struct {
+	AccountID uuid.UUID
+	InquiryID string
+	Status    Status
+}
+
+type RecheckStore interface {
+	InquiriesToRecheck(ctx context.Context, limit int) ([]UnsettledInquiry, error)
+	MarkRechecked(ctx context.Context, inquiryID string) error
+}
+
 type InquiryCreator interface {
 	CreateInquiry(ctx context.Context, templateID, referenceID string) (Inquiry, error)
 }
@@ -136,6 +149,7 @@ type HandoffStarter interface {
 
 type Store interface {
 	HasCompleted(ctx context.Context, accountID uuid.UUID) (bool, error)
+	StartedSince(ctx context.Context, accountID uuid.UUID, since time.Time) (int, error)
 	Create(ctx context.Context, verification Verification) error
 	ApplyStatus(ctx context.Context, accountID uuid.UUID, inquiryID string, status Status, occurredAt time.Time) error
 	SyncIDName(ctx context.Context, accountID uuid.UUID, inquiryID string, name IDName) error

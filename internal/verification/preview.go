@@ -65,9 +65,11 @@ func (service *ReviewService) Preview(ctx context.Context, adminID, verification
 	if err != nil {
 		return nil, err
 	}
+	providerCtx, cancel := context.WithTimeout(ctx, providerDeadline)
+	defer cancel()
 	reviewed := make([]ReviewedID, 0, len(inquiries))
 	for _, inquiry := range inquiries {
-		snapshot, err := service.reader.GetInquiry(ctx, inquiry.InquiryID)
+		snapshot, err := service.reader.GetInquiry(providerCtx, inquiry.InquiryID)
 		if err != nil {
 			slog.Warn("ID preview could not read Persona inquiry", "inquiry_id", inquiry.InquiryID, "error", err)
 			reviewed = append(reviewed, ReviewedID{Role: inquiry.Role})

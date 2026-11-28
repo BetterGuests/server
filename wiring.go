@@ -562,6 +562,17 @@ func buildVerificationPauses(pool *pgxpool.Pool) *verification.VerificationPause
 	return verification.NewVerificationPauseService(verification.NewPostgresVerificationStore(pool))
 }
 
+func buildInquiryRecheck(pool *pgxpool.Pool) (*verification.RecheckService, error) {
+	personaConfig, err := verification.ConfigFromEnv()
+	if err != nil {
+		return nil, fmt.Errorf("persona configuration: %w", err)
+	}
+	store := verification.NewPostgresVerificationStore(pool)
+	personaClient := verification.NewPersonaClient(personaConfig, nil)
+	service := verification.NewVerificationService(store, personaClient, personaConfig)
+	return verification.NewRecheckService(store, personaClient, service), nil
+}
+
 func buildRedactionService(pool *pgxpool.Pool) (*verification.RedactionService, error) {
 	personaConfig, err := verification.ConfigFromEnv()
 	if err != nil {

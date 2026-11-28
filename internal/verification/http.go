@@ -163,6 +163,9 @@ func (handler *HTTPHandler) StartVerification(w http.ResponseWriter, r *http.Req
 	case errors.Is(err, ErrAlreadyVerified):
 		writeError(w, http.StatusConflict, "account is already verified")
 		return
+	case errors.Is(err, ErrTooManyStarts):
+		writeError(w, http.StatusTooManyRequests, "you have started too many ID checks today, try again tomorrow")
+		return
 	case errors.Is(err, ErrConsentRequired):
 		writeError(w, http.StatusForbidden, "consent is required before verification")
 		return

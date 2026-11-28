@@ -25,6 +25,10 @@ const (
 	governmentIDType      = "verification/government-id"
 	passedCheckStatus     = "passed"
 	maxNamePartLength     = 200
+	providerDeadline      = 20 * time.Second
+	completionLookupLimit = 4 * time.Second
+	DailyStartLimit       = 5
+	startLimitWindow      = 24 * time.Hour
 	minFingerprintKey     = 32
 )
 
@@ -35,6 +39,7 @@ var (
 	ErrInvalidSignature   = errors.New("invalid webhook signature")
 	ErrInvalidPayload     = errors.New("invalid webhook payload")
 	ErrInquiryNotFound    = errors.New("verification inquiry not found")
+	ErrTooManyStarts      = errors.New("you have started too many ID checks today")
 )
 
 var eventStatuses = map[string]Status{
@@ -123,10 +128,9 @@ func (service *VerificationService) start(ctx context.Context, accountID uuid.UU
 	if err := service.requireConsent(ctx, accountID); err != nil {
 		return StartResult{}, err
 	}
-	var openInquiryID string
-	if !handoff {
-		openInquiryID = service.openInquiry(ctx, accountID)
-	}
+	providerCtx, cancel := context.WithTimeout(ctx, providerDeadline)
+	defer cancel()
+	open := service.openInquiry(providerCtx, accountID)
 	completed, err := service.store.HasCompleted(ctx, accountID)
 	if err != nil {
 		return StartResult{}, fmt.Errorf("check existing verification: %w", err)
@@ -134,10 +138,18 @@ func (service *VerificationService) start(ctx context.Context, accountID uuid.UU
 	if completed && !replace {
 		return StartResult{}, ErrAlreadyVerified
 	}
-	if resumed, ok := service.resume(ctx, openInquiryID); ok {
-		return resumed, nil
+	if open.finished != "" {
+		return StartResult{InquiryID: open.inquiryID, Status: open.finished}, nil
 	}
-	inquiry, err := create(ctx, service.templateID, accountID.String())
+	if !handoff {
+		if resumed, ok := service.resume(providerCtx, open.inquiryID); ok {
+			return resumed, nil
+		}
+	}
+	if err := service.requireStartsLeft(ctx, accountID); err != nil {
+		return StartResult{}, err
+	}
+	inquiry, err := create(providerCtx, service.templateID, accountID.String())
 	if err != nil {
 		return StartResult{}, fmt.Errorf("create persona inquiry: %w", err)
 	}
@@ -154,6 +166,17 @@ func (service *VerificationService) start(ctx context.Context, accountID uuid.UU
 		return StartResult{}, fmt.Errorf("record verification: %w", err)
 	}
 	return StartResult{InquiryID: inquiry.ID, SessionToken: inquiry.SessionToken, OneTimeLink: inquiry.OneTimeLink, Status: StatusCreated}, nil
+}
+
+func (service *VerificationService) requireStartsLeft(ctx context.Context, accountID uuid.UUID) error {
+	started, err := service.store.StartedSince(ctx, accountID, service.now().Add(-startLimitWindow))
+	if err != nil {
+		return fmt.Errorf("count recent ID checks: %w", err)
+	}
+	if started >= DailyStartLimit {
+		return ErrTooManyStarts
+	}
+	return nil
 }
 
 func (service *VerificationService) HandleWebhook(ctx context.Context, signatureHeader string, body []byte) error {
@@ -186,14 +209,40 @@ func (service *VerificationService) apply(ctx context.Context, event WebhookEven
 	return nil
 }
 
+func (service *VerificationService) withIDFromPersona(ctx context.Context, event WebhookEvent) (WebhookEvent, error) {
+	reader, ok := service.inquiries.(InquiryReader)
+	if !ok || readableID(event.IDName, event.BirthDate) {
+		return event, nil
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, completionLookupLimit)
+	defer cancel()
+	snapshot, err := reader.GetInquiry(lookupCtx, event.InquiryID)
+	if err != nil {
+		return event, fmt.Errorf("read government ID from Persona: %w", err)
+	}
+	if snapshot.ReferenceID != event.AccountID.String() {
+		return event, nil
+	}
+	if name, birthDate := passedGovernmentID(snapshot.Included); named(name) {
+		event.IDName, event.BirthDate = name, birthDate
+	}
+	return event, nil
+}
+
 func (service *VerificationService) complete(ctx context.Context, event WebhookEvent) error {
-	if event.IDName == (IDName{}) {
-		slog.Warn("Persona event has no government ID name", "event", event.Name, "inquiry_id", event.InquiryID)
+	event, err := service.withIDFromPersona(ctx, event)
+	if err != nil {
+		return err
+	}
+	unreadable := !readableID(event.IDName, event.BirthDate)
+	if unreadable {
+		slog.Warn("Persona pass has no readable government ID", "event", event.Name, "inquiry_id", event.InquiryID)
 	}
 	completion := Completion{
 		AccountID: event.AccountID, InquiryID: event.InquiryID, OccurredAt: event.OccurredAt, Name: event.IDName,
 		Fingerprint: fingerprint(service.fingerprints, event.IDName, event.BirthDate),
 		UnderAge:    underAge(event.BirthDate, event.OccurredAt),
+		Unreadable:  unreadable,
 	}
 	reasons, err := service.store.Complete(ctx, completion, func(history History) []ReviewReason {
 		return judgeCompletion(completion, history)
