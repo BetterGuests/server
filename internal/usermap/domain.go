@@ -8,11 +8,12 @@ import (
 )
 
 type Member struct {
-	ClerkUserID  string
-	Name         string
-	ImageURL     string
-	JoinedAt     time.Time
-	LastActiveAt *time.Time
+	ClerkUserID         string
+	OriginalClerkUserID string
+	Name                string
+	ImageURL            string
+	JoinedAt            time.Time
+	LastActiveAt        *time.Time
 }
 
 type Place struct {

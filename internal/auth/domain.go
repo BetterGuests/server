@@ -2,31 +2,42 @@ package auth
 
 import (
 	"context"
+	"time"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
+	clerk "github.com/clerk/clerk-sdk-go/v2"
 	"github.com/google/uuid"
 )
 
-// T Y P E S --------------------------------------- //
+const (
+	keyFreshFor      = time.Hour
+	keyStaleLimit    = 24 * time.Hour
+	keyRetryInterval = 10 * time.Second
+	keyFetchTimeout  = 5 * time.Second
+	clockLeeway      = 5 * time.Second
+)
 
-// ClerkIdentity is the verified identity the API needs from a Clerk session
-// token.
+type keyFetcher func(ctx context.Context) (*clerk.JSONWebKeySet, error)
+
 type ClerkIdentity struct {
-	UserID string
+	UserID         string
+	OriginalUserID string
 }
 
-// ClerkConfig holds the settings needed to verify Clerk session tokens.
+type sessionTokenClaims struct {
+	UserID string `json:"userId"`
+}
+
 type ClerkConfig struct {
 	SecretKey string
 }
 
-// TokenVerifier verifies an identity-provider token. Handlers and tests depend
-// on this interface so they never call the provider directly.
 type TokenVerifier interface {
 	VerifyIDToken(ctx context.Context, rawIDToken string) (ClerkIdentity, error)
 }
 
 type AccountProvisioner interface {
-	EnsureAccount(ctx context.Context, clerkUserID string) (uuid.UUID, error)
+	EnsureAccount(ctx context.Context, identity accounts.Identity) (uuid.UUID, error)
 }
 
 type BanChecker interface {

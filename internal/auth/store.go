@@ -6,26 +6,71 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
+	"time"
 
 	clerk "github.com/clerk/clerk-sdk-go/v2"
 	"github.com/clerk/clerk-sdk-go/v2/jwks"
 	"github.com/clerk/clerk-sdk-go/v2/jwt"
 )
 
-// ClerkTokenVerifier verifies Clerk session tokens against Clerk's JSON Web
-// Key Set. Verification is networkless after the first fetch: the SDK caches
-// the key set and only re-fetches it when a token names an unknown key ID.
 type ClerkTokenVerifier struct {
-	jwksClient *jwks.Client
+	keys *keyCache
 }
 
-// ConfigFromEnv builds a ClerkConfig from environment variables.
+type keyCache struct {
+	fetch       keyFetcher
+	now         func() time.Time
+	mutex       sync.Mutex
+	known       map[string]*clerk.JSONWebKey
+	fetchedAt   time.Time
+	attemptedAt time.Time
+	failure     error
+}
+
+func newKeyCache(fetch keyFetcher) *keyCache {
+	return &keyCache{fetch: fetch, now: time.Now}
+}
+
+func (cache *keyCache) key(ctx context.Context, keyID string) (*clerk.JSONWebKey, error) {
+	cache.mutex.Lock()
+	defer cache.mutex.Unlock()
+	now := cache.now()
+	fresh := now.Sub(cache.fetchedAt) < keyFreshFor
+	if (cache.known[keyID] == nil || !fresh) && now.Sub(cache.attemptedAt) >= keyRetryInterval {
+		cache.refresh(ctx, now)
+	}
+	if found := cache.known[keyID]; found != nil && now.Sub(cache.fetchedAt) < keyStaleLimit {
+		return found, nil
+	}
+	if cache.failure != nil {
+		return nil, fmt.Errorf("fetch clerk signing keys: %w", cache.failure)
+	}
+	return nil, errUnknownSigningKey
+}
+
+func (cache *keyCache) refresh(ctx context.Context, now time.Time) {
+	cache.attemptedAt = now
+	bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyFetchTimeout)
+	defer cancel()
+	set, err := cache.fetch(bounded)
+	cache.failure = err
+	if err != nil {
+		return
+	}
+	cache.known = make(map[string]*clerk.JSONWebKey, len(set.Keys))
+	for _, key := range set.Keys {
+		if key != nil {
+			cache.known[key.KeyID] = key
+		}
+	}
+	cache.fetchedAt = now
+}
+
 func ConfigFromEnv() (ClerkConfig, error) {
 	return configFromLookup(os.Getenv)
 }
 
-// configFromLookup does the real work of building a ClerkConfig, but takes a
-// lookup function so tests can supply values without touching the environment.
 func configFromLookup(lookup func(string) string) (ClerkConfig, error) {
 	secretKey := strings.TrimSpace(lookup("CLERK_SECRET_KEY"))
 	if secretKey == "" {
@@ -34,9 +79,6 @@ func configFromLookup(lookup func(string) string) (ClerkConfig, error) {
 	return ClerkConfig{SecretKey: secretKey}, nil
 }
 
-// NewClerkTokenVerifier builds a verifier from cfg. The secret key is scoped
-// to a dedicated backend client instead of the SDK's package-level
-// clerk.SetKey, so verification never depends on mutable global state.
 func NewClerkTokenVerifier(cfg ClerkConfig) (*ClerkTokenVerifier, error) {
 	if cfg.SecretKey == "" {
 		return nil, errors.New("clerk secret key is required")
@@ -46,17 +88,33 @@ func NewClerkTokenVerifier(cfg ClerkConfig) (*ClerkTokenVerifier, error) {
 		BackendConfig: clerk.BackendConfig{Key: &cfg.SecretKey},
 	})
 
-	return &ClerkTokenVerifier{jwksClient: client}, nil
+	fetch := func(ctx context.Context) (*clerk.JSONWebKeySet, error) {
+		return client.Get(ctx, &jwks.GetParams{})
+	}
+	return &ClerkTokenVerifier{keys: newKeyCache(fetch)}, nil
 }
 
-// VerifyIDToken verifies rawIDToken and returns the Clerk user ID it carries.
 func (verifier *ClerkTokenVerifier) VerifyIDToken(ctx context.Context, rawIDToken string) (ClerkIdentity, error) {
-	claims, err := jwt.Verify(ctx, &jwt.VerifyParams{
-		Token:      rawIDToken,
-		JWKSClient: verifier.jwksClient,
-	})
+	unverified, err := jwt.Decode(ctx, &jwt.DecodeParams{Token: rawIDToken})
+	if err != nil {
+		return ClerkIdentity{}, fmt.Errorf("read clerk session token: %w", err)
+	}
+	key, err := verifier.keys.key(ctx, unverified.KeyID)
+	if err != nil {
+		return ClerkIdentity{}, err
+	}
+	return verifyWith(ctx, &jwt.VerifyParams{Token: rawIDToken, JWK: key, Leeway: clockLeeway})
+}
+
+func verifyWith(ctx context.Context, params *jwt.VerifyParams) (ClerkIdentity, error) {
+	params.CustomClaimsConstructor = func(context.Context) any { return &sessionTokenClaims{} }
+	claims, err := jwt.Verify(ctx, params)
 	if err != nil {
 		return ClerkIdentity{}, fmt.Errorf("verify clerk session token: %w", err)
 	}
-	return ClerkIdentity{UserID: claims.Subject}, nil
+	identity := ClerkIdentity{UserID: claims.Subject}
+	if custom, ok := claims.Custom.(*sessionTokenClaims); ok && custom.UserID != claims.Subject {
+		identity.OriginalUserID = custom.UserID
+	}
+	return identity, nil
 }

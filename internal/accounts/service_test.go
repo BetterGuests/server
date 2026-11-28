@@ -22,7 +22,7 @@ func TestAccountServiceEnsureAccountCreatesDeterministicAccount(t *testing.T) {
 	store := &storeStub{}
 	service := NewAccountService(store)
 
-	accountID, err := service.EnsureAccount(context.Background(), "clerk-user")
+	accountID, err := service.EnsureAccount(context.Background(), Identity{ClerkUserID: "clerk-user"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestAccountServiceEnsureAccountHitsStoreOncePerAccount(t *testing.T) {
 	service := NewAccountService(store)
 
 	for range 3 {
-		if _, err := service.EnsureAccount(context.Background(), "clerk-user"); err != nil {
+		if _, err := service.EnsureAccount(context.Background(), Identity{ClerkUserID: "clerk-user"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -57,7 +57,7 @@ func TestAccountServiceEnsureAccountHitsStoreOncePerAccount(t *testing.T) {
 		t.Fatalf("expected one store call for a repeat account, got %d", store.calls)
 	}
 
-	if _, err := service.EnsureAccount(context.Background(), "another-user"); err != nil {
+	if _, err := service.EnsureAccount(context.Background(), Identity{ClerkUserID: "another-user"}); err != nil {
 		t.Fatal(err)
 	}
 	if store.calls != 2 {
@@ -69,11 +69,11 @@ func TestAccountServiceEnsureAccountRetriesAfterStoreError(t *testing.T) {
 	store := &countingStore{err: errors.New("database unavailable")}
 	service := NewAccountService(store)
 
-	if _, err := service.EnsureAccount(context.Background(), "clerk-user"); err == nil {
+	if _, err := service.EnsureAccount(context.Background(), Identity{ClerkUserID: "clerk-user"}); err == nil {
 		t.Fatal("expected the store error")
 	}
 	store.err = nil
-	if _, err := service.EnsureAccount(context.Background(), "clerk-user"); err != nil {
+	if _, err := service.EnsureAccount(context.Background(), Identity{ClerkUserID: "clerk-user"}); err != nil {
 		t.Fatal(err)
 	}
 	if store.calls != 2 {
@@ -84,7 +84,7 @@ func TestAccountServiceEnsureAccountRetriesAfterStoreError(t *testing.T) {
 func TestAccountServiceEnsureAccountRejectsEmptyUID(t *testing.T) {
 	service := NewAccountService(&storeStub{})
 
-	if _, err := service.EnsureAccount(context.Background(), ""); !errors.Is(err, ErrInvalidClerkUserID) {
+	if _, err := service.EnsureAccount(context.Background(), Identity{}); !errors.Is(err, ErrInvalidClerkUserID) {
 		t.Fatalf("expected ErrInvalidClerkUserID, got %v", err)
 	}
 }
@@ -93,8 +93,32 @@ func TestAccountServiceEnsureAccountReturnsStoreError(t *testing.T) {
 	want := errors.New("database unavailable")
 	service := NewAccountService(&storeStub{err: want})
 
-	if _, err := service.EnsureAccount(context.Background(), "clerk-user"); !errors.Is(err, want) {
+	if _, err := service.EnsureAccount(context.Background(), Identity{ClerkUserID: "clerk-user"}); !errors.Is(err, want) {
 		t.Fatalf("expected store error, got %v", err)
+	}
+}
+
+func TestAMovedUserKeepsTheAccountOfTheirFirstClerkIDAndStoresTheNewOne(t *testing.T) {
+	store := &storeStub{}
+	service := NewAccountService(store)
+
+	accountID, err := service.EnsureAccount(context.Background(), Identity{ClerkUserID: "user_live", OriginalClerkUserID: "user_sandbox"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if accountID != DeterministicID("user_sandbox") {
+		t.Fatal("a moved user got a different account")
+	}
+	if store.account.ID != accountID || store.account.ClerkUserID != "user_live" {
+		t.Fatalf("store received unexpected account: %+v", store.account)
+	}
+}
+
+func TestAnOriginalIDWithoutASignedInUserIsRefused(t *testing.T) {
+	service := NewAccountService(&storeStub{})
+
+	if _, err := service.EnsureAccount(context.Background(), Identity{OriginalClerkUserID: "user_sandbox"}); !errors.Is(err, ErrInvalidClerkUserID) {
+		t.Fatalf("expected ErrInvalidClerkUserID, got %v", err)
 	}
 }
 

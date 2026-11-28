@@ -29,13 +29,13 @@ func newNamingProvisioner(inner auth.AccountProvisioner, fetcher nameFetcher, na
 	return &namingProvisioner{inner: inner, fetcher: fetcher, names: names}
 }
 
-func (provisioner *namingProvisioner) EnsureAccount(ctx context.Context, clerkUserID string) (uuid.UUID, error) {
-	accountID, err := provisioner.inner.EnsureAccount(ctx, clerkUserID)
+func (provisioner *namingProvisioner) EnsureAccount(ctx context.Context, identity accounts.Identity) (uuid.UUID, error) {
+	accountID, err := provisioner.inner.EnsureAccount(ctx, identity)
 	if err != nil {
 		return uuid.Nil, err
 	}
 	if _, already := provisioner.remembered.LoadOrStore(accountID, struct{}{}); !already {
-		go provisioner.remember(accountID, clerkUserID)
+		go provisioner.remember(accountID, identity.ClerkUserID)
 	}
 	return accountID, nil
 }

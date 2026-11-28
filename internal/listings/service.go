@@ -100,8 +100,6 @@ func (service *ListingService) CreateListing(
 	return listing, nil
 }
 
-const maxRules = 50
-
 var ErrInvalidListing = errors.New("invalid listing")
 
 func validateCreateInput(input CreateListingInput) (CreateListingInput, error) {
@@ -184,7 +182,7 @@ func validateCapacity(input CreateListingInput) error {
 }
 
 func validateCollectionSizes(input CreateListingInput) error {
-	if len(input.Amenities) > 100 || len(input.Rules) > maxRules {
+	if len(input.Amenities) > 100 || len(input.Rules) > len(houseRuleOptions) {
 		return invalidListing("too many amenities or rules")
 	}
 	return nil
@@ -204,17 +202,6 @@ func dedupeAmenities(input []Amenity) ([]Amenity, error) {
 		amenities = append(amenities, amenity)
 	}
 	return amenities, nil
-}
-
-func validateRules(rules []HouseRule) error {
-	for index := range rules {
-		rules[index].Title = strings.TrimSpace(rules[index].Title)
-		rules[index].Description = strings.TrimSpace(rules[index].Description)
-		if rules[index].Title == "" || len(rules[index].Title) > 120 || len(rules[index].Description) > 1000 {
-			return invalidListing("house rule is invalid")
-		}
-	}
-	return nil
 }
 
 func invalidListing(format string, values ...any) error {
@@ -501,6 +488,7 @@ func (service *ListingService) Setup(ctx context.Context, hostID, listingID uuid
 	if err != nil {
 		return Setup{}, err
 	}
+	setup.RuleOptions = houseRuleOptions
 	if service.objects == nil {
 		return setup, nil
 	}
@@ -819,9 +807,6 @@ func (service *ListingService) SetPrice(ctx context.Context, hostID, listingID u
 }
 
 func (service *ListingService) SetRules(ctx context.Context, hostID, listingID uuid.UUID, rules []HouseRule) (Setup, error) {
-	if len(rules) > maxRules {
-		return Setup{}, invalidListing("keep to %d house rules", maxRules)
-	}
 	if err := validateRules(rules); err != nil {
 		return Setup{}, err
 	}

@@ -402,12 +402,12 @@ func TestSavedHouseRulesReplaceTheOldOnesAndShowInSetup(t *testing.T) {
 	listing := draftAt(t, ctx, service, hostID, "9 Rules Road "+uuid.NewString(), "", "85001")
 	service.WithMedia(service.store.(MediaStore), nil)
 
-	if _, err := service.SetRules(ctx, hostID, listing.ID, []HouseRule{{Title: "No parties"}, {Title: "No smoking"}}); err != nil {
+	if _, err := service.SetRules(ctx, hostID, listing.ID, []HouseRule{{Title: "No parties or events"}, {Title: "No fireworks"}}); err != nil {
 		t.Fatal(err)
 	}
-	setup, err := service.SetRules(ctx, hostID, listing.ID, []HouseRule{{Title: "Shoes off"}})
+	setup, err := service.SetRules(ctx, hostID, listing.ID, []HouseRule{{Title: "No shoes indoors"}})
 
-	if err != nil || !setup.RulesSet || len(setup.Rules) != 1 || setup.Rules[0].Title != "Shoes off" || setup.Title == "" {
+	if err != nil || !setup.RulesSet || len(setup.Rules) != 1 || setup.Rules[0].Title != "No shoes indoors" || setup.Title == "" {
 		t.Fatalf("setup = %+v, err = %v", setup, err)
 	}
 	if _, err := service.SetRules(ctx, signedUpHost(t, ctx, service), listing.ID, nil); !errors.Is(err, ErrNotListingOwner) && !errors.Is(err, ErrListingNotFound) {

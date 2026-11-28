@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
 	"github.com/google/uuid"
 )
 
@@ -21,15 +22,15 @@ func (stub verifierStub) VerifyIDToken(context.Context, string) (ClerkIdentity, 
 }
 
 type provisionerStub struct {
-	accountID   uuid.UUID
-	clerkUserID string
-	err         error
-	called      bool
+	accountID uuid.UUID
+	identity  accounts.Identity
+	err       error
+	called    bool
 }
 
-func (stub *provisionerStub) EnsureAccount(_ context.Context, clerkUserID string) (uuid.UUID, error) {
+func (stub *provisionerStub) EnsureAccount(_ context.Context, identity accounts.Identity) (uuid.UUID, error) {
 	stub.called = true
-	stub.clerkUserID = clerkUserID
+	stub.identity = identity
 	if stub.accountID == uuid.Nil {
 		stub.accountID = uuid.New()
 	}
@@ -47,8 +48,21 @@ func TestAuthServiceAuthenticateReturnsProvisionedAccount(t *testing.T) {
 	if accountID != provisioner.accountID {
 		t.Fatalf("unexpected account ID: %v", accountID)
 	}
-	if !provisioner.called || provisioner.clerkUserID != "clerk-user" {
+	if !provisioner.called || provisioner.identity != (accounts.Identity{ClerkUserID: "clerk-user"}) {
 		t.Fatalf("provisioner not called correctly: %+v", provisioner)
+	}
+}
+
+func TestAuthServicePassesAMovedUsersFirstClerkIDToProvisioning(t *testing.T) {
+	provisioner := &provisionerStub{}
+	service := NewAuthService(verifierStub{identity: ClerkIdentity{UserID: "user_live", OriginalUserID: "user_sandbox"}}, provisioner)
+
+	if _, err := service.Authenticate(context.Background(), "Bearer token"); err != nil {
+		t.Fatal(err)
+	}
+	want := accounts.Identity{ClerkUserID: "user_live", OriginalClerkUserID: "user_sandbox"}
+	if provisioner.identity != want {
+		t.Fatalf("provisioned %+v, want %+v", provisioner.identity, want)
 	}
 }
 

@@ -348,20 +348,21 @@ type HostListingReader interface {
 }
 
 type Setup struct {
-	Title             string         `json:"title"`
-	City              string         `json:"city"`
-	PropertyType      PropertyType   `json:"property_type"`
-	MaxGuests         int            `json:"max_guests"`
-	Bedrooms          int            `json:"bedrooms"`
-	Beds              int            `json:"beds"`
-	Bathrooms         float64        `json:"bathrooms"`
-	CheckInTime       string         `json:"check_in_time"`
-	CheckOutTime      string         `json:"check_out_time"`
-	Rules             []HouseRule    `json:"rules"`
-	RulesSet          bool           `json:"rules_set"`
-	Status            ListingStatus  `json:"status"`
-	NightlyPriceCents int            `json:"nightly_price_cents"`
-	Photos            []ListingPhoto `json:"photos"`
+	Title             string            `json:"title"`
+	City              string            `json:"city"`
+	PropertyType      PropertyType      `json:"property_type"`
+	MaxGuests         int               `json:"max_guests"`
+	Bedrooms          int               `json:"bedrooms"`
+	Beds              int               `json:"beds"`
+	Bathrooms         float64           `json:"bathrooms"`
+	CheckInTime       string            `json:"check_in_time"`
+	CheckOutTime      string            `json:"check_out_time"`
+	Rules             []HouseRule       `json:"rules"`
+	RulesSet          bool              `json:"rules_set"`
+	RuleOptions       []HouseRuleOption `json:"rule_options"`
+	Status            ListingStatus     `json:"status"`
+	NightlyPriceCents int               `json:"nightly_price_cents"`
+	Photos            []ListingPhoto    `json:"photos"`
 }
 
 type PhotoTicket struct {

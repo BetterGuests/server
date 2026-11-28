@@ -39,6 +39,10 @@ const (
 	CheckOutLeadTime        = 3 * time.Hour
 	DefaultCheckInTime      = "16:00"
 	DefaultCheckOutTime     = "11:00"
+	EarliestCheckInTime     = "14:00"
+	LatestCheckInTime       = "18:00"
+	EarliestCheckOutTime    = "10:00"
+	LatestCheckOutTime      = "12:00"
 	DefaultTimeZone         = "America/New_York"
 	timeOfDayLayout         = "15:04"
 	maxInstructionRunes     = 4000

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -20,6 +21,7 @@ var (
 	ErrReviewWindowClosed   = errors.New("the 14 days to review this stay have passed")
 	ErrBookingNotFound      = errors.New("booking not found")
 	errUnusableSummary      = errors.New("summary is empty or too long")
+	errSummaryResting       = errors.New("summary failed recently")
 )
 
 type ReviewService struct {
@@ -28,6 +30,7 @@ type ReviewService struct {
 	summaries  SummaryStore
 	summarizer Summarizer
 	generating singleflight.Group
+	failures   sync.Map
 	now        func() time.Time
 	newID      func() uuid.UUID
 }
@@ -208,18 +211,37 @@ func (service *ReviewService) summary(
 	}
 	key := string(subject) + ":" + subjectID.String() + ":" + state.Fingerprint
 	fresh, err, _ := service.generating.Do(key, func() (any, error) {
+		if service.resting(key) {
+			return nil, errSummaryResting
+		}
 		detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), summaryDeadline)
 		defer cancel()
-		return service.generate(detached, actorID, subject, subjectID, state, load)
+		generated, err := service.generate(detached, actorID, subject, subjectID, state, load)
+		if err != nil {
+			service.failures.Store(key, service.now().Add(summaryRetryDelay))
+			slog.Error("Summarize reviews", "subject", subject, "subject_id", subjectID, "error", err)
+		}
+		return generated, err
 	})
 	if err != nil {
-		slog.Error("Summarize reviews", "subject", subject, "subject_id", subjectID, "error", err)
 		if state.Cached != nil {
 			return shownSummary(*state.Cached), nil
 		}
 		return ReviewSummary{ReviewCount: state.ReviewCount}, nil
 	}
 	return shownSummary(fresh.(CachedSummary)), nil
+}
+
+func (service *ReviewService) resting(key string) bool {
+	until, failed := service.failures.Load(key)
+	if !failed {
+		return false
+	}
+	if service.now().Before(until.(time.Time)) {
+		return true
+	}
+	service.failures.Delete(key)
+	return false
 }
 
 func (service *ReviewService) generate(
@@ -281,6 +303,9 @@ func cleanInput(input CreateReviewInput) (CreateReviewInput, error) {
 	length := utf8.RuneCountInString(input.Comment)
 	if length == 0 || length > maxCommentRunes || !utf8.ValidString(input.Comment) {
 		return input, fmt.Errorf("%w: comment must be 1-%d characters", ErrInvalidReview, maxCommentRunes)
+	}
+	if strings.ContainsRune(input.Comment, 0) {
+		return input, fmt.Errorf("%w: comment has a character that cannot be saved", ErrInvalidReview)
 	}
 	if input.Categories != nil {
 		scores := *input.Categories

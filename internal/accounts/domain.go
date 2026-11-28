@@ -6,15 +6,16 @@ import (
 	"github.com/google/uuid"
 )
 
-// T Y P E S --------------------------------------- //
+type Identity struct {
+	ClerkUserID         string
+	OriginalClerkUserID string
+}
 
-// Account is an internal BetterGuests account linked to a Clerk identity.
 type Account struct {
 	ID          uuid.UUID
 	ClerkUserID string
 }
 
-// AccountStore persists accounts.
 type AccountStore interface {
 	Ensure(ctx context.Context, account Account) error
 }

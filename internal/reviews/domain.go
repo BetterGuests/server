@@ -39,6 +39,7 @@ const (
 	MinSummarizedReviews = 3
 	MaxSummaryRunes      = 600
 	summaryDeadline      = 45 * time.Second
+	summaryRetryDelay    = 10 * time.Minute
 )
 
 type Categories struct {

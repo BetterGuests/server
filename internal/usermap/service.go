@@ -1,6 +1,7 @@
 package usermap
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -145,7 +146,7 @@ func summarize(members []Member, activities []MemberActivity, total int, now tim
 		days.add(activeDays)
 		summary.Members = append(summary.Members, MemberView{
 			ID:           member.ClerkUserID,
-			AccountID:    accounts.DeterministicID(member.ClerkUserID).String(),
+			AccountID:    accounts.DeterministicID(cmp.Or(member.OriginalClerkUserID, member.ClerkUserID)).String(),
 			Name:         member.Name,
 			ImageURL:     member.ImageURL,
 			City:         activity.Place.City,

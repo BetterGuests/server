@@ -84,6 +84,10 @@ func TestCreateReviewRejections(t *testing.T) {
 			in.Comment = "   "
 			return s.booking.GuestID
 		}, ErrInvalidReview},
+		"comment with a null byte": {func(s *reviewStoreStub, in *CreateReviewInput) uuid.UUID {
+			in.Comment = "nice\x00stay"
+			return s.booking.GuestID
+		}, ErrInvalidReview},
 		"category score too high": {func(s *reviewStoreStub, in *CreateReviewInput) uuid.UUID {
 			in.Categories = &Categories{Value: &tooHigh}
 			return s.booking.GuestID

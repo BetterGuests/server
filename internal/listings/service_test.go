@@ -23,7 +23,7 @@ func (store *listingStoreStub) Create(_ context.Context, userID string, listing 
 }
 
 func validCreateInput() CreateListingInput {
-	return CreateListingInput{Title: "Desert House", Description: "A quiet and comfortable desert house.", Address: Address{Line1: "1 Main St", City: "Phoenix", CountryCode: "us", Latitude: 33.45, Longitude: -112.07}, Type: EntirePlace, PropertyType: House, MaxGuests: 4, MinimumAgeToBook: 21, Bedrooms: 2, Beds: 2, Bathrooms: 1.5, Amenities: []Amenity{WiFi, KitchenAmenity, WiFi}, Rules: []HouseRule{{Title: "No smoking"}}}
+	return CreateListingInput{Title: "Desert House", Description: "A quiet and comfortable desert house.", Address: Address{Line1: "1 Main St", City: "Phoenix", CountryCode: "us", Latitude: 33.45, Longitude: -112.07}, Type: EntirePlace, PropertyType: House, MaxGuests: 4, MinimumAgeToBook: 21, Bedrooms: 2, Beds: 2, Bathrooms: 1.5, Amenities: []Amenity{WiFi, KitchenAmenity, WiFi}, Rules: []HouseRule{{Title: "No smoking indoors"}}}
 }
 
 func TestCreateListing(t *testing.T) {

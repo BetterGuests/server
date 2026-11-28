@@ -233,3 +233,43 @@ func TestGuestSummaryIsOnlyForTheBookingsHost(t *testing.T) {
 		t.Fatalf("summary %+v, subjects %v", summary, summarizer.subjects)
 	}
 }
+
+func TestAFailedSummaryIsNotRetriedUntilTheDelayPasses(t *testing.T) {
+	service, _, summarizer := summaryService(MinSummarizedReviews)
+	summarizer.err = errors.New("model unavailable")
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	service.now = func() time.Time { return now }
+	listingID := uuid.New()
+	view := func(wantCalls int) {
+		t.Helper()
+		summary, err := service.ListingSummary(context.Background(), listingID)
+		if err != nil || summary.Summary != "" {
+			t.Fatalf("summary %+v, error %v", summary, err)
+		}
+		if summarizer.calls != wantCalls {
+			t.Fatalf("want %d model calls, got %d", wantCalls, summarizer.calls)
+		}
+	}
+
+	view(1)
+	view(1)
+	now = now.Add(summaryRetryDelay - time.Second)
+	view(1)
+	now = now.Add(time.Second)
+	view(2)
+}
+
+func TestNewReviewsRetryAFailedSummaryRightAway(t *testing.T) {
+	service, cache, summarizer := summaryService(MinSummarizedReviews)
+	summarizer.err = errors.New("model unavailable")
+	listingID := uuid.New()
+	for _, fingerprint := range []string{"first", "second"} {
+		cache.state.Fingerprint = fingerprint
+		if _, err := service.ListingSummary(context.Background(), listingID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if summarizer.calls != 2 {
+		t.Fatalf("want 2 model calls, got %d", summarizer.calls)
+	}
+}

@@ -16,6 +16,12 @@ import (
 const stayReviewColumns = `r.id, r.booking_id, r.listing_id, 'guest', COALESCE(r.author_name, ''), r.rating, r.comment,
 	r.cleanliness, r.accuracy, r.check_in, r.communication, r.location, r.value, r.created_at, r.published_at`
 
+const publicListingReviews = `r.listing_id = $1 AND r.published_at IS NOT NULL
+	AND EXISTS (
+		SELECT 1 FROM app.listings l
+		WHERE l.id = r.listing_id AND l.status = 'published' AND NOT app.listing_taken_down(l.id)
+	)`
+
 const guestReviewColumns = `g.id, g.booking_id, g.listing_id, 'host', COALESCE(g.author_name, ''), g.rating, g.comment,
 	NULL::integer, NULL::integer, NULL::integer, NULL::integer, NULL::integer, NULL::integer, g.created_at, g.published_at`
 
@@ -113,7 +119,7 @@ func (store *PostgresReviewStore) ForListing(ctx context.Context, listingID uuid
 			        round(avg(cleanliness), 2)::float8, round(avg(accuracy), 2)::float8,
 			        round(avg(check_in), 2)::float8, round(avg(communication), 2)::float8,
 			        round(avg(location), 2)::float8, round(avg(value), 2)::float8
-			 FROM app.listing_reviews WHERE listing_id = $1 AND published_at IS NOT NULL`,
+			 FROM app.listing_reviews r WHERE `+publicListingReviews,
 			listingID,
 		).Scan(
 			&result.Count, &result.Average, &averages.Cleanliness, &averages.Accuracy,
@@ -124,7 +130,7 @@ func (store *PostgresReviewStore) ForListing(ctx context.Context, listingID uuid
 		var err error
 		result.Reviews, err = queryReviews(ctx, tx,
 			`SELECT `+stayReviewColumns+` FROM app.listing_reviews r
-			 WHERE r.listing_id = $1 AND r.published_at IS NOT NULL
+			 WHERE `+publicListingReviews+`
 			 ORDER BY r.created_at DESC, r.id
 			 LIMIT $2`, listingID, limit)
 		return err
@@ -210,7 +216,7 @@ func (store *PostgresReviewStore) PublishDue(ctx context.Context) (int, error) {
 var summarySources = map[SummarySubject]struct{ reviews, cache string }{
 	SummaryOfListing: {
 		reviews: `SELECT md5(coalesce(string_agg(r.id::text, ',' ORDER BY r.id::text), '')), count(*)::integer
-		          FROM app.listing_reviews r WHERE r.listing_id = $1 AND r.published_at IS NOT NULL`,
+		          FROM app.listing_reviews r WHERE ` + publicListingReviews,
 		cache: `SELECT fingerprint, review_count, summary, updated_at, checked_at FROM app.review_summaries WHERE listing_id = $1`,
 	},
 	SummaryOfGuest: {

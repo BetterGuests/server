@@ -22,11 +22,6 @@ const (
 	testComposeEnvFile       = "compose.test.env"
 	testDatabaseURL          = "postgres://betterguests_app:betterguests_app_test@127.0.0.1:55432/betterguests_test?sslmode=disable"
 	testMigrationDatabaseURL = "postgres://betterguests_migrator:betterguests_migrator_test@127.0.0.1:55432/betterguests_test?sslmode=disable"
-	// testSuperuserDatabaseURL connects as the compose Postgres container's
-	// own superuser (see compose.test.yaml), the same role
-	// scripts/backup.sh and scripts/restore.sh must run as in production,
-	// since betterguests_app/betterguests_migrator both have NOBYPASSRLS.
-	// Only db/restore_integration_test.go uses this.
 	testSuperuserDatabaseURL = "postgres://postgres:local_test_admin@127.0.0.1:55432/betterguests_test?sslmode=disable"
 )
 
@@ -112,6 +107,7 @@ func test() (err error) {
 		"TEST_SUPERUSER_DATABASE_URL": testSuperuserDatabaseURL,
 		"DB_EXPECTED_ROLE":            "betterguests_app",
 		"DB_EXPECTED_MIGRATOR_ROLE":   "betterguests_migrator",
+		"MIGRATE_TARGET":              "127.0.0.1:55432/betterguests_test",
 	}
 	if err := executeWithOverrides(testEnv, "go", "run", "./cmd/migrate", "up"); err != nil {
 		return err
@@ -220,8 +216,6 @@ func parseEnv(reader io.Reader) (map[string]string, error) {
 		return nil, err
 	}
 
-	// Normalize Windows line endings so multi-line values work on every
-	// platform without changing the value's own line breaks.
 	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
 	values := make(map[string]string)
 	for index := 0; index < len(lines); index++ {
@@ -251,8 +245,6 @@ func parseEnv(reader io.Reader) (map[string]string, error) {
 	return values, nil
 }
 
-// parseEnvValue reads a value that may be quoted across several lines. It
-// returns the decoded value and the index of the last line it consumed.
 func parseEnvValue(value string, lines []string, start int) (string, int, error) {
 	switch {
 	case strings.HasPrefix(value, "'"):
@@ -266,8 +258,6 @@ func parseEnvValue(value string, lines []string, start int) (string, int, error)
 		if err != nil {
 			return "", 0, err
 		}
-		// strconv.Unquote rejects literal newlines, so escape them first and
-		// let Unquote turn them back into the newlines the value carried.
 		unquoted, err := strconv.Unquote(strings.ReplaceAll(literal, "\n", "\\n"))
 		if err != nil {
 			return "", 0, fmt.Errorf("line %d has an invalid quoted value", start+1)
@@ -278,8 +268,6 @@ func parseEnvValue(value string, lines []string, start int) (string, int, error)
 	}
 }
 
-// readQuoted returns the quoted literal, including its surrounding quotes, and
-// the index of the line where the closing quote was found.
 func readQuoted(value string, lines []string, start int, quote byte) (string, int, error) {
 	literal := value
 	line := start
@@ -300,9 +288,6 @@ func readQuoted(value string, lines []string, start int, quote byte) (string, in
 	}
 }
 
-// closingQuote finds the first closing quote after the opening quote. Only
-// double-quoted values treat a backslash as an escape, matching shell and Go
-// string-literal conventions.
 func closingQuote(value string, quote byte) int {
 	escaped := false
 	for index := 1; index < len(value); index++ {

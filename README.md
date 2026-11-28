@@ -23,6 +23,22 @@ not already exist. It never overwrites credentials. Go does not automatically
 load `.env`; `cmd/dev` exports it before running the API or migrations. Tests
 use only the disposable local database described below.
 
+## Your machine against a shared database
+
+`.env` may point at production, so two things are off outside a Railway
+deployment (detected by `RAILWAY_DEPLOYMENT_ID`):
+
+- `go run ./cmd/dev run` serves requests but starts no background jobs (ID
+  redaction, document retention and scans, pauses, ID rechecks, settlement,
+  trip updates, calendar sync). Set `BACKGROUND_JOBS_ENABLED=true` to run
+  them, only against a database you are happy to change.
+- `go run ./cmd/dev migrate` refuses to apply migrations. To apply them on
+  purpose, name the database for that one command:
+  `MIGRATE_TARGET=host:port/database go run ./cmd/dev migrate`. Keep
+  `MIGRATE_TARGET` out of `.env`. `migration-status` always works.
+
+Requests served locally still read and write whatever database `.env` names.
+
 ## One-command tests
 
 With Docker Desktop running, execute:

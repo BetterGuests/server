@@ -1,11 +1,3 @@
-// This is a small command-line program for managing database migrations -
-// the versioned SQL scripts that create and change our tables over time.
-//
-// Run it with one of:
-//
-//	go run ./cmd/migrate up       # apply any migrations that haven't run yet
-//	go run ./cmd/migrate status   # show which migrations have run
-//	go run ./cmd/migrate version  # print the current migration version number
 package main
 
 import (
@@ -19,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/BetterGuests/BetterGuests-Server/db/migrations"
+	"github.com/BetterGuests/BetterGuests-Server/internal/deployment"
 	"github.com/BetterGuests/BetterGuests-Server/internal/logging"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
@@ -40,13 +33,7 @@ func main() {
 	}
 }
 
-// run contains the actual logic. Keeping it separate from main lets it
-// return a normal Go error, instead of main having to call os.Exit from
-// several different places.
 func run() error {
-	// os.Args is the list of command-line arguments. os.Args[0] is always
-	// the program name itself, so os.Args[1] is the first real argument -
-	// e.g. "up" in `go run ./cmd/migrate up`.
 	if len(os.Args) != 2 {
 		return errUsage
 	}
@@ -68,20 +55,18 @@ func run() error {
 		return errMissingExpectedMigratorRole
 	}
 
-	// sql.Open doesn't actually connect yet - it just prepares a handle we
-	// can use to connect later. "pgx" here is the Postgres driver we
-	// imported above for its side effects (the `_ "..."` import).
+	if command == "up" {
+		if err := deployment.AllowMigration(os.Getenv, databaseURL); err != nil {
+			return err
+		}
+	}
+
 	database, err := sql.Open("pgx", databaseURL)
 	if err != nil {
 		return errors.New("MIGRATION_DATABASE_URL is invalid")
 	}
 	defer database.Close()
 
-	// signal.NotifyContext gives us a context that automatically gets
-	// canceled if the user hits Ctrl+C (os.Interrupt) or the process is
-	// asked to stop (SIGTERM, e.g. by a deploy tool). Passing ctx into the
-	// goose calls below means a migration in progress can be interrupted
-	// cleanly instead of being killed mid-write.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -89,11 +74,6 @@ func run() error {
 		return fmt.Errorf("connect to migration database: %w", err)
 	}
 
-	// Safety check: migrations change the shape of the database (tables,
-	// columns, permissions), so they must only ever run as the dedicated
-	// migrator role - never as the role the live server normally uses.
-	// This stops a misconfigured MIGRATION_DATABASE_URL from accidentally
-	// running schema changes with the wrong (and more limited) permissions.
 	var role string
 	if err := database.QueryRowContext(ctx, "SELECT current_user::text").Scan(&role); err != nil {
 		return fmt.Errorf("verify migration role: %w", err)
@@ -102,10 +82,6 @@ func run() error {
 		return fmt.Errorf("refusing migrations: expected role %q, got %q", expectedMigratorRole, role)
 	}
 
-	// goose is the migration library doing the real work. We point it at a
-	// rendered copy of our embedded SQL files - with the configured role
-	// names substituted in - and tell it where to keep its own bookkeeping
-	// table (which migrations have already run).
 	renderedDir, err := migrations.Rendered(expectedRole, expectedMigratorRole)
 	if err != nil {
 		return fmt.Errorf("render migrations: %w", err)
@@ -131,9 +107,6 @@ func run() error {
 		fmt.Println(version)
 		return nil
 	default:
-		// We already validated command above, so this can never actually
-		// run - it's just here so the compiler (and future readers) can
-		// see that every case is handled.
 		panic("validated command was not handled")
 	}
 }

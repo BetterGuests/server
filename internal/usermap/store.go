@@ -103,10 +103,11 @@ func placeOf(latest *clerk.SessionActivity) Place {
 
 func memberFrom(found *clerk.User) Member {
 	member := Member{
-		ClerkUserID: found.ID,
-		Name:        displayName(found),
-		ImageURL:    valueOf(found.ImageURL),
-		JoinedAt:    time.UnixMilli(found.CreatedAt).UTC(),
+		ClerkUserID:         found.ID,
+		OriginalClerkUserID: valueOf(found.ExternalID),
+		Name:                displayName(found),
+		ImageURL:            valueOf(found.ImageURL),
+		JoinedAt:            time.UnixMilli(found.CreatedAt).UTC(),
 	}
 	if found.LastActiveAt != nil {
 		active := time.UnixMilli(*found.LastActiveAt).UTC()

@@ -67,7 +67,7 @@ func TestMainFileDeclaresOnlyMainAndRun(t *testing.T) {
 func TestMainFileDoesNotImportDomainPackages(t *testing.T) {
 	for _, spec := range parsePackageFiles(t)["main.go"].Imports {
 		path := strings.Trim(spec.Path.Value, `"`)
-		if strings.Contains(path, "/internal/") && !strings.HasSuffix(path, "/internal/logging") {
+		if strings.Contains(path, "/internal/") && !strings.HasSuffix(path, "/internal/logging") && !strings.HasSuffix(path, "/internal/deployment") {
 			t.Errorf("main.go imports %s; wiring belongs in wiring.go", path)
 		}
 	}

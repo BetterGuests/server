@@ -199,4 +199,47 @@ func TestReviewSummariesAreCachedUntilANewReviewIsPublished(t *testing.T) {
 			t.Fatalf("stranger overwrote the guest summary: %+v", after.Cached)
 		}
 	})
+
+	admin, err := pgx.Connect(ctx, os.Getenv("TEST_SUPERUSER_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = admin.Close(ctx) }()
+	asAdministrator := func(t *testing.T, query string, args ...any) {
+		t.Helper()
+		if _, err := admin.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expectPublicReviews := func(t *testing.T, want int) {
+		t.Helper()
+		found, err := fixture.service.ForListing(ctx, listing.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		summary, err := fixture.service.ListingSummary(ctx, listing.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if found.Count != want || len(found.Reviews) != want || summary.ReviewCount != want {
+			t.Fatalf("want %d public reviews, got %d listed of %d, summary %+v", want, len(found.Reviews), found.Count, summary)
+		}
+		if want == 0 && (summary.Summary != "" || found.Average != 0) {
+			t.Fatalf("hidden listing still shows %q rated %v", summary.Summary, found.Average)
+		}
+	}
+
+	t.Run("an unpublished listing shows no public reviews or summary", func(t *testing.T) {
+		asAdministrator(t, `UPDATE app.listings SET status = 'draft' WHERE id = $1`, listing.ID)
+		expectPublicReviews(t, 0)
+		asAdministrator(t, `UPDATE app.listings SET status = 'published' WHERE id = $1`, listing.ID)
+		expectPublicReviews(t, 5)
+	})
+
+	t.Run("a taken down listing shows no public reviews or summary", func(t *testing.T) {
+		asAdministrator(t, `INSERT INTO app.listing_suspensions (listing_id, host_id, reason, paused_by) VALUES ($1, $2, 'Fraud report', 'team')`, listing.ID, hostID)
+		expectPublicReviews(t, 0)
+		asAdministrator(t, `DELETE FROM app.listing_suspensions WHERE listing_id = $1`, listing.ID)
+		expectPublicReviews(t, 5)
+	})
 }

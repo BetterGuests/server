@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
 	"github.com/google/uuid"
 )
 
 var (
 	ErrUnauthenticated = errors.New("authentication required")
 	ErrBanned          = errors.New("your account is suspended")
+
+	errUnknownSigningKey = errors.New("unknown clerk signing key")
 )
 
 type AuthService struct {
@@ -43,7 +46,10 @@ func (service *AuthService) Authenticate(ctx context.Context, authorization stri
 		return uuid.Nil, ErrUnauthenticated
 	}
 
-	accountID, err := service.provisioner.EnsureAccount(ctx, identity.UserID)
+	accountID, err := service.provisioner.EnsureAccount(ctx, accounts.Identity{
+		ClerkUserID:         identity.UserID,
+		OriginalClerkUserID: identity.OriginalUserID,
+	})
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("provision account: %w", err)
 	}

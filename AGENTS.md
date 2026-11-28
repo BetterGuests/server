@@ -9,7 +9,8 @@ file style unless the change is specifically about fixing that file.
 - The server entrypoint is split by job, and `layout_test.go` enforces it:
   - `main.go` declares only `main` and `run`: load config, open the pool,
     call `buildRouteDeps`, create and run the server. It imports no
-    `internal/<domain>` package.
+    `internal/<domain>` package; only the `logging` and `deployment`
+    infrastructure packages are allowed.
   - `wiring.go` is the composition root. It constructs stores, services and
     handlers and returns them as `routeDeps`.
   - `routes.go` is the only file that registers routes (`Handle`/`HandleFunc`)

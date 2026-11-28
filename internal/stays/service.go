@@ -225,8 +225,11 @@ func cleanGuide(input GuideInput) (GuideInput, error) {
 			return input, fmt.Errorf("%w: check-in and check-out times must look like 16:00", ErrInvalidGuide)
 		}
 	}
-	if input.CheckOutTime >= input.CheckInTime {
-		return input, fmt.Errorf("%w: checkout must be earlier in the day than check-in, so one guest leaves before the next arrives", ErrInvalidGuide)
+	if input.CheckInTime < EarliestCheckInTime || input.CheckInTime > LatestCheckInTime {
+		return input, fmt.Errorf("%w: check-in must start between 2:00 PM and 6:00 PM", ErrInvalidGuide)
+	}
+	if input.CheckOutTime < EarliestCheckOutTime || input.CheckOutTime > LatestCheckOutTime {
+		return input, fmt.Errorf("%w: checkout must be between 10:00 AM and 12:00 PM", ErrInvalidGuide)
 	}
 	if !slices.Contains(supportedTimeZones, input.TimeZone) {
 		return input, fmt.Errorf("%w: choose a US time zone", ErrInvalidGuide)

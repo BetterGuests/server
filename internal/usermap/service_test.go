@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
 	"github.com/google/uuid"
 )
 
@@ -70,6 +71,20 @@ func TestSummaryCountsActivityAndPlaces(t *testing.T) {
 	}
 	if summary.Members[0].City != "Lisbon" || summary.Members[0].Country != "PT" {
 		t.Fatalf("first member place = %+v", summary.Members[0])
+	}
+}
+
+func TestAMovedMemberIsLinkedToTheAccountOfTheirFirstClerkID(t *testing.T) {
+	directory := &stubDirectory{members: []Member{{ClerkUserID: "user_live", OriginalClerkUserID: "user_sandbox", JoinedAt: time.Now()}}}
+	service := NewUserMapService(directory, stubAdmins{admin: true})
+
+	summary, err := service.Summary(context.Background(), uuid.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := summary.Members[0]
+	if member.ID != "user_live" || member.AccountID != accounts.DeterministicID("user_sandbox").String() {
+		t.Fatalf("member = %+v", member)
 	}
 }
 

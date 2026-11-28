@@ -165,13 +165,15 @@ func TestArrivalGuideValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	broken := map[string]func(*GuideInput){
-		"unpadded time":            func(g *GuideInput) { g.CheckInTime = "9:00" },
-		"not a time":               func(g *GuideInput) { g.CheckOutTime = "noon" },
-		"unknown zone":             func(g *GuideInput) { g.TimeZone = "Europe/Paris" },
-		"checkout after check-in":  func(g *GuideInput) { g.CheckOutTime = "16:00" },
-		"checkout equals check-in": func(g *GuideInput) { g.CheckOutTime = g.CheckInTime },
-		"no instructions":          func(g *GuideInput) { g.EntryInstructions = "  " },
-		"code is too long":         func(g *GuideInput) { g.EntryCode = string(make([]byte, 61)) },
+		"unpadded time":      func(g *GuideInput) { g.CheckInTime = "9:00" },
+		"not a time":         func(g *GuideInput) { g.CheckOutTime = "noon" },
+		"unknown zone":       func(g *GuideInput) { g.TimeZone = "Europe/Paris" },
+		"check-in too early": func(g *GuideInput) { g.CheckInTime = "13:59" },
+		"check-in too late":  func(g *GuideInput) { g.CheckInTime = "18:01" },
+		"checkout too early": func(g *GuideInput) { g.CheckOutTime = "09:59" },
+		"checkout too late":  func(g *GuideInput) { g.CheckOutTime = "12:01" },
+		"no instructions":    func(g *GuideInput) { g.EntryInstructions = "  " },
+		"code is too long":   func(g *GuideInput) { g.EntryCode = string(make([]byte, 61)) },
 	}
 	for name, change := range broken {
 		t.Run(name, func(t *testing.T) {

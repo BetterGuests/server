@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/BetterGuests/BetterGuests-Server/db"
+	"github.com/BetterGuests/BetterGuests-Server/internal/deployment"
 	"github.com/BetterGuests/BetterGuests-Server/internal/logging"
 )
 
@@ -61,18 +62,26 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	runJobs, err := deployment.BackgroundJobs(os.Getenv)
+	if err != nil {
+		return err
+	}
 	jobs, stopJobs := context.WithCancel(context.Background())
 	defer stopJobs()
-	go superviseJob(jobs, "id redaction", redaction.Run)
-	go superviseJob(jobs, "document retention", documents.Run)
-	if scan := buildProofScan(pool); scan != nil {
-		go superviseJob(jobs, "document scan", scan.Run)
+	if runJobs {
+		go superviseJob(jobs, "id redaction", redaction.Run)
+		go superviseJob(jobs, "document retention", documents.Run)
+		if scan := buildProofScan(pool); scan != nil {
+			go superviseJob(jobs, "document scan", scan.Run)
+		}
+		go superviseJob(jobs, "verification pauses", pauses.Run)
+		go superviseJob(jobs, "id recheck", rechecks.Run)
+		go superviseJob(jobs, "settlement", settlement.Run)
+		go superviseJob(jobs, "trip updates", deps.tripUpdates.Run)
+		go superviseJob(jobs, "calendar sync", deps.calendarSync.Run)
+	} else {
+		slog.Warn("Background jobs are off outside a deployment; set BACKGROUND_JOBS_ENABLED=true to run them against this database")
 	}
-	go superviseJob(jobs, "verification pauses", pauses.Run)
-	go superviseJob(jobs, "id recheck", rechecks.Run)
-	go superviseJob(jobs, "settlement", settlement.Run)
-	go superviseJob(jobs, "trip updates", deps.tripUpdates.Run)
-	go superviseJob(jobs, "calendar sync", deps.calendarSync.Run)
 
 	server, err := createServer(routes(deps))
 	if err != nil {

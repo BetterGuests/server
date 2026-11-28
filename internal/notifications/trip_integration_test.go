@@ -347,7 +347,7 @@ func TestNothingCanPullAListingOrABookingOutFromUnderAGuest(t *testing.T) {
 	if _, err := trip.stays.SaveGuide(ctx, trip.host, trip.listingID, guide); err != nil {
 		t.Fatalf("entry details must stay editable mid trip: %v", err)
 	}
-	guide.CheckOutTime = "08:00"
+	guide.CheckOutTime = "10:30"
 	if _, err := trip.stays.SaveGuide(ctx, trip.host, trip.listingID, guide); !errors.Is(err, stays.ErrScheduleLocked) {
 		t.Fatalf("checkout time moved on a staying guest: %v", err)
 	}

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
 	"github.com/BetterGuests/BetterGuests-Server/internal/auth"
 	"github.com/google/uuid"
 )
@@ -16,7 +17,7 @@ type provisionerStub struct {
 	err error
 }
 
-func (stub provisionerStub) EnsureAccount(context.Context, string) (uuid.UUID, error) {
+func (stub provisionerStub) EnsureAccount(context.Context, accounts.Identity) (uuid.UUID, error) {
 	return stub.id, stub.err
 }
 
@@ -61,7 +62,7 @@ func TestFirstSightOfAnAccountStoresItsClerkNameAndPhoto(t *testing.T) {
 	fetcher := &fetcherStub{name: "Maria S.", avatar: "https://img.clerk.com/maria"}
 	provisioner := newNamingProvisioner(provisionerStub{id: uuid.New()}, fetcher, names)
 
-	if _, err := provisioner.EnsureAccount(context.Background(), "user_1"); err != nil {
+	if _, err := provisioner.EnsureAccount(context.Background(), accounts.Identity{ClerkUserID: "user_1"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -81,7 +82,7 @@ func TestNameIsLookedUpOncePerAccount(t *testing.T) {
 	provisioner := newNamingProvisioner(provisionerStub{id: uuid.New()}, fetcher, names)
 
 	for range 3 {
-		if _, err := provisioner.EnsureAccount(context.Background(), "user_1"); err != nil {
+		if _, err := provisioner.EnsureAccount(context.Background(), accounts.Identity{ClerkUserID: "user_1"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -98,7 +99,7 @@ func TestAccountWithoutANameIsNotRetriedEveryRequest(t *testing.T) {
 	provisioner := newNamingProvisioner(provisionerStub{id: uuid.New()}, fetcher, &namesStub{stored: make(chan string, 1)})
 
 	for range 3 {
-		if _, err := provisioner.EnsureAccount(context.Background(), "user_1"); err != nil {
+		if _, err := provisioner.EnsureAccount(context.Background(), accounts.Identity{ClerkUserID: "user_1"}); err != nil {
 			t.Fatal(err)
 		}
 		waitFor(t, func() bool { return fetcher.calls.Load() >= 1 })
@@ -114,13 +115,13 @@ func TestTransientClerkFailureIsRetriedOnTheNextRequest(t *testing.T) {
 	fetcher := &fetcherStub{err: errors.New("clerk down")}
 	provisioner := newNamingProvisioner(provisionerStub{id: uuid.New()}, fetcher, &namesStub{stored: make(chan string, 1)})
 
-	if _, err := provisioner.EnsureAccount(context.Background(), "user_1"); err != nil {
+	if _, err := provisioner.EnsureAccount(context.Background(), accounts.Identity{ClerkUserID: "user_1"}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return fetcher.calls.Load() == 1 })
 	time.Sleep(20 * time.Millisecond)
 
-	if _, err := provisioner.EnsureAccount(context.Background(), "user_1"); err != nil {
+	if _, err := provisioner.EnsureAccount(context.Background(), accounts.Identity{ClerkUserID: "user_1"}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return fetcher.calls.Load() == 2 })
@@ -131,7 +132,7 @@ func TestProvisioningFailureSkipsNameLookup(t *testing.T) {
 	failure := errors.New("database down")
 	provisioner := newNamingProvisioner(provisionerStub{err: failure}, fetcher, &namesStub{stored: make(chan string, 1)})
 
-	if _, err := provisioner.EnsureAccount(context.Background(), "user_1"); !errors.Is(err, failure) {
+	if _, err := provisioner.EnsureAccount(context.Background(), accounts.Identity{ClerkUserID: "user_1"}); !errors.Is(err, failure) {
 		t.Fatalf("expected provisioning error, got %v", err)
 	}
 	time.Sleep(30 * time.Millisecond)
