@@ -27,6 +27,18 @@ const (
 	EventDisputeCreated = "charge.dispute.created"
 	EventDisputeUpdated = "charge.dispute.updated"
 	EventDisputeClosed  = "charge.dispute.closed"
+
+	EventRefundCreated = "refund.created"
+	EventRefundUpdated = "refund.updated"
+	EventRefundFailed  = "refund.failed"
+)
+
+const (
+	RefundSourceCancellation = "cancellation"
+	RefundSourceReport       = "report"
+	RefundSourceSettlement   = "settlement"
+	refundMetadataSuffix     = "_booking_id"
+	recheckBatchSize         = 50
 )
 
 const (
@@ -93,6 +105,22 @@ type Event struct {
 	GuestID    uuid.UUID
 	OccurredAt time.Time
 	Dispute    *Dispute
+	Refund     *RefundNotice
+}
+
+type RefundNotice struct {
+	ID          string
+	IntentID    string
+	Status      string
+	Source      string
+	AmountCents int
+}
+
+type UnconfirmedPayment struct {
+	BookingID uuid.UUID
+	GuestID   uuid.UUID
+	IntentID  string
+	Status    Status
 }
 
 type Dispute struct {
@@ -118,6 +146,11 @@ type Store interface {
 	ApplyOutcome(ctx context.Context, guestID uuid.UUID, intentID string, status Status, occurredAt time.Time) error
 	HoldForBooking(ctx context.Context, actorID, bookingID uuid.UUID) (PaymentHold, bool, error)
 	RecordDispute(ctx context.Context, dispute Dispute, occurredAt time.Time) (bool, error)
+	RecordRefund(ctx context.Context, notice RefundNotice) (bool, error)
+	UnconfirmedPayments(ctx context.Context, limit int) ([]UnconfirmedPayment, error)
+	MarkPaymentRechecked(ctx context.Context, intentID string) error
+	RefundsToCheck(ctx context.Context, limit int) ([]SentRefund, error)
+	MarkRefundChecked(ctx context.Context, refundID string) error
 }
 
 type PaymentHold struct {
@@ -131,6 +164,16 @@ type IntentState struct {
 	Status        Status
 	AmountCents   int
 	ManualCapture bool
+}
+
+type RefundReader interface {
+	LookupRefund(ctx context.Context, refundID string) (RefundNotice, bool, error)
+}
+
+type SentRefund struct {
+	ID       string
+	IntentID string
+	Source   string
 }
 
 type IntentController interface {

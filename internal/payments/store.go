@@ -91,6 +91,58 @@ func (store *PostgresPaymentStore) RecordDispute(ctx context.Context, dispute Di
 	return matched, nil
 }
 
+func (store *PostgresPaymentStore) RecordRefund(ctx context.Context, notice RefundNotice) (bool, error) {
+	var matched bool
+	err := store.DB.QueryRow(ctx,
+		`SELECT app.record_refund_event($1, $2, $3, $4, $5)`,
+		notice.ID, notice.IntentID, notice.Status, notice.AmountCents, notice.Source,
+	).Scan(&matched)
+	if err != nil {
+		return false, fmt.Errorf("record refund: %w", err)
+	}
+	return matched, nil
+}
+
+func (store *PostgresPaymentStore) RefundsToCheck(ctx context.Context, limit int) ([]SentRefund, error) {
+	rows, err := store.DB.Query(ctx,
+		`SELECT refund_id, payment_intent_id, source FROM app.refunds_to_check($1)`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query refunds to check: %w", err)
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (SentRefund, error) {
+		var sent SentRefund
+		err := row.Scan(&sent.ID, &sent.IntentID, &sent.Source)
+		return sent, err
+	})
+}
+
+func (store *PostgresPaymentStore) MarkRefundChecked(ctx context.Context, refundID string) error {
+	if _, err := store.DB.Exec(ctx, `SELECT app.mark_refund_checked($1)`, refundID); err != nil {
+		return fmt.Errorf("mark refund checked: %w", err)
+	}
+	return nil
+}
+
+func (store *PostgresPaymentStore) UnconfirmedPayments(ctx context.Context, limit int) ([]UnconfirmedPayment, error) {
+	rows, err := store.DB.Query(ctx,
+		`SELECT booking_id, guest_id, payment_intent_id, status FROM app.unconfirmed_payments($1)`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query unconfirmed payments: %w", err)
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (UnconfirmedPayment, error) {
+		var payment UnconfirmedPayment
+		err := row.Scan(&payment.BookingID, &payment.GuestID, &payment.IntentID, &payment.Status)
+		return payment, err
+	})
+}
+
+func (store *PostgresPaymentStore) MarkPaymentRechecked(ctx context.Context, intentID string) error {
+	if _, err := store.DB.Exec(ctx, `SELECT app.mark_payment_rechecked($1)`, intentID); err != nil {
+		return fmt.Errorf("mark payment rechecked: %w", err)
+	}
+	return nil
+}
+
 func (store *PostgresPaymentStore) ApplyOutcome(ctx context.Context, guestID uuid.UUID, intentID string, status Status, occurredAt time.Time) error {
 	return db.WithUserTx(ctx, store.DB, guestID.String(), func(tx pgx.Tx) error {
 		var bookingID uuid.UUID

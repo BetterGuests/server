@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -38,6 +39,7 @@ type CancellationService struct {
 	publisher Publisher
 	photos    PhotoSigner
 	now       func() time.Time
+	sending   sync.Map
 }
 
 func NewCancellationService(store Store, gateway Gateway, holds HoldReleaser, publisher Publisher) *CancellationService {
@@ -358,15 +360,31 @@ func (service *CancellationService) SendPendingRefunds(ctx context.Context) (int
 }
 
 func (service *CancellationService) refund(ctx context.Context, refund PendingRefund) bool {
-	refundID, err := service.gateway.Refund(ctx, refund)
+	attempt := string(refund.Source) + refund.BookingID.String()
+	if _, busy := service.sending.LoadOrStore(attempt, struct{}{}); busy {
+		return false
+	}
+	defer service.sending.Delete(attempt)
+	result, err := service.gateway.Refund(ctx, refund)
 	if err == nil {
-		err = service.store.MarkRefunded(ctx, refund, refundID)
+		err = service.recordRefund(ctx, refund, result)
 	}
 	if err != nil {
 		slog.Error("Refund booking", "booking_id", refund.BookingID, "source", refund.Source, "error", err)
 		return false
 	}
-	return true
+	return result.Status == RefundSucceeded
+}
+
+func (service *CancellationService) recordRefund(ctx context.Context, refund PendingRefund, result RefundResult) error {
+	switch result.Status {
+	case RefundSucceeded:
+		return service.store.MarkRefunded(ctx, refund, result.ID)
+	case RefundFailed:
+		slog.Error("Refund failed at Stripe", "booking_id", refund.BookingID, "source", refund.Source, "refund_id", result.ID)
+		return service.store.MarkRefundFailed(ctx, refund, result.ID)
+	}
+	return nil
 }
 
 func (service *CancellationService) requireAdmin(ctx context.Context, accountID uuid.UUID) error {

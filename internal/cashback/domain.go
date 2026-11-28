@@ -98,6 +98,7 @@ type ReviewTarget struct {
 type SettlementState struct {
 	Status        string
 	RefundedCents int
+	RefundStatus  string
 }
 
 type Schedule struct {
@@ -141,6 +142,7 @@ type Money struct {
 	CapCents         int    `json:"cap_cents"`
 	ExpectedCents    int    `json:"expected_cents"`
 	SettlementStatus string `json:"settlement_status,omitempty"`
+	CashbackRefund   string `json:"cashback_refund,omitempty"`
 }
 
 type PendingSubmission struct {

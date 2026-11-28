@@ -23,7 +23,7 @@ func (store *PostgresSettlementStore) ListDue(ctx context.Context, earliestEndsO
 		`SELECT booking_id, guest_id, host_id, payment_intent_id, amount_cents, currency, accepted_task_keys,
 		        earlier_refund_cents, host_stripe_account_id, settlement_id, fee_cents, cashback_cents,
 		        refund_due_cents, payout_cents, stripe_refund_id, stripe_transfer_id, adjustment_cents, guest_fee_cents,
-		        app.settlement_chore_plan(booking_id)
+		        app.settlement_chore_plan(booking_id), app.settlement_refund_returned(booking_id)
 		 FROM app.bookings_due_for_settlement($1, $2, $3)`,
 		earliestEndsOn, latestEndsOn, batchSize)
 	if err != nil {
@@ -38,7 +38,7 @@ func (store *PostgresSettlementStore) ListDue(ctx context.Context, earliestEndsO
 		var refundID, transferID *string
 		if err := rows.Scan(&booking.BookingID, &booking.GuestID, &booking.HostID, &booking.PaymentIntentID,
 			&booking.AmountCents, &booking.Currency, &booking.AcceptedTaskKeys, &booking.EarlierRefundCents,
-			&booking.HostAccountID, &settlementID, &fee, &total, &refundDue, &payout, &refundID, &transferID, &booking.AdjustmentCents, &booking.GuestFeeCents, &booking.ChorePlan); err != nil {
+			&booking.HostAccountID, &settlementID, &fee, &total, &refundDue, &payout, &refundID, &transferID, &booking.AdjustmentCents, &booking.GuestFeeCents, &booking.ChorePlan, &booking.RefundReturned); err != nil {
 			return nil, fmt.Errorf("scan due settlement: %w", err)
 		}
 		if settlementID != nil {
@@ -206,6 +206,43 @@ func (store *PostgresSettlementStore) RecordReversal(ctx context.Context, adminI
 		return false, fmt.Errorf("record reversal: %w", err)
 	}
 	return recorded, nil
+}
+
+func (store *PostgresSettlementStore) ListFailedRefunds(ctx context.Context, adminID uuid.UUID, limit int) ([]FailedRefund, error) {
+	refunds := []FailedRefund{}
+	err := db.WithUserTx(ctx, store.DB, adminID.String(), func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT refund_id, listing_title, guest_name, amount_cents, currency, failed_at, can_resolve
+			 FROM app.team_failed_refunds($1)`, limit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var item FailedRefund
+			if err := rows.Scan(&item.ID, &item.ListingTitle, &item.GuestName, &item.AmountCents, &item.Currency,
+				&item.FailedAt, &item.CanResolve); err != nil {
+				return err
+			}
+			refunds = append(refunds, item)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list failed refunds: %w", err)
+	}
+	return refunds, nil
+}
+
+func (store *PostgresSettlementStore) ResolveFailedRefund(ctx context.Context, adminID uuid.UUID, refundID, note string) (bool, error) {
+	var resolved bool
+	err := db.WithUserTx(ctx, store.DB, adminID.String(), func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT app.resolve_failed_refund($1, $2)`, refundID, note).Scan(&resolved)
+	})
+	if err != nil {
+		return false, fmt.Errorf("resolve failed refund: %w", err)
+	}
+	return resolved, nil
 }
 
 func textOrEmpty(value *string) string {

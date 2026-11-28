@@ -18,7 +18,11 @@ const (
 
 const MetadataBookingID = "settlement_booking_id"
 
-const maxListedBlocked = 100
+const (
+	maxListedBlocked       = 100
+	maxResolutionNoteRunes = 500
+	maxRequestBodyBytes    = 4 << 10
+)
 
 type Config struct {
 	Enabled   bool
@@ -56,7 +60,18 @@ type Due struct {
 	EarlierRefundCents int
 	AdjustmentCents    int
 	HostAccountID      string
+	RefundReturned     bool
 	Saved              *Settlement
+}
+
+type FailedRefund struct {
+	ID           string    `json:"id"`
+	ListingTitle string    `json:"listing_title"`
+	GuestName    string    `json:"guest_name"`
+	AmountCents  int       `json:"amount_cents"`
+	Currency     string    `json:"currency"`
+	FailedAt     time.Time `json:"failed_at"`
+	CanResolve   bool      `json:"can_resolve"`
 }
 
 type Charge struct {
@@ -137,6 +152,8 @@ type Reverser interface {
 }
 
 type ReviewStore interface {
+	ListFailedRefunds(ctx context.Context, adminID uuid.UUID, limit int) ([]FailedRefund, error)
+	ResolveFailedRefund(ctx context.Context, adminID uuid.UUID, refundID, note string) (bool, error)
 	ListDisputes(ctx context.Context, adminID uuid.UUID, onlyDispute string, limit int) ([]PaymentDispute, error)
 	RecordReversal(ctx context.Context, adminID uuid.UUID, disputeID, reversalID string, cents int) (bool, error)
 	IsAdmin(ctx context.Context, accountID uuid.UUID) (bool, error)
@@ -145,6 +162,8 @@ type ReviewStore interface {
 }
 
 type BlockedReviewer interface {
+	FailedRefunds(ctx context.Context, adminID uuid.UUID) ([]FailedRefund, error)
+	ResolveFailedRefund(ctx context.Context, adminID uuid.UUID, refundID, note string) error
 	Disputes(ctx context.Context, adminID uuid.UUID) ([]PaymentDispute, error)
 	Reverse(ctx context.Context, adminID uuid.UUID, disputeID string) error
 	Blocked(ctx context.Context, adminID uuid.UUID) ([]BlockedSettlement, error)

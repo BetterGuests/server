@@ -317,6 +317,7 @@ func moneyFor(plan chores.Plan, endsOn time.Time, paidCents int, submissions []S
 		CapCents:         CapCents(paidCents),
 		ExpectedCents:    EarnableCents(plan, accepted, paidCents),
 		SettlementStatus: settlement.Status,
+		CashbackRefund:   settlement.RefundStatus,
 	}
 }
 

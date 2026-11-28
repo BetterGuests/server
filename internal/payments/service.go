@@ -41,6 +41,7 @@ type PaymentService struct {
 	intents    IntentCreator
 	parser     EventParser
 	controller IntentController
+	refunds    RefundReader
 	publisher  Publisher
 	currency   string
 	now        func() time.Time
@@ -82,6 +83,11 @@ func NewPaymentService(store Store, intents IntentCreator, parser EventParser, c
 
 func (service *PaymentService) WithController(controller IntentController) *PaymentService {
 	service.controller = controller
+	return service
+}
+
+func (service *PaymentService) WithRefundReader(refunds RefundReader) *PaymentService {
+	service.refunds = refunds
 	return service
 }
 
@@ -263,6 +269,9 @@ func (service *PaymentService) HandleWebhook(ctx context.Context, signature stri
 	if isDisputeEvent(event.Type) {
 		return service.recordDispute(ctx, event)
 	}
+	if isRefundEvent(event.Type) {
+		return service.recordRefund(ctx, event)
+	}
 	status, relevant := statusForEvent(event.Type)
 	if !relevant {
 		return nil
@@ -309,6 +318,103 @@ func (service *PaymentService) recordDispute(ctx context.Context, event Event) e
 
 func isDisputeEvent(eventType string) bool {
 	return eventType == EventDisputeCreated || eventType == EventDisputeUpdated || eventType == EventDisputeClosed
+}
+
+func (service *PaymentService) recordRefund(ctx context.Context, event Event) error {
+	if event.Refund == nil || event.Refund.ID == "" {
+		return ErrInvalidPayload
+	}
+	if event.Refund.IntentID == "" {
+		slog.Warn("Ignoring a Stripe refund without a payment intent", "event_id", event.ID, "refund_id", event.Refund.ID)
+		return nil
+	}
+	matched, err := service.store.RecordRefund(ctx, *event.Refund)
+	if err != nil {
+		return err
+	}
+	if !matched {
+		slog.Warn("Stripe refund matches no recorded payment", "event_id", event.ID, "refund_id", event.Refund.ID, "intent_id", event.Refund.IntentID)
+	}
+	return nil
+}
+
+func isRefundEvent(eventType string) bool {
+	return eventType == EventRefundCreated || eventType == EventRefundUpdated || eventType == EventRefundFailed
+}
+
+func (service *PaymentService) RecheckUnconfirmed(ctx context.Context) (int, error) {
+	if service.controller == nil {
+		return 0, nil
+	}
+	waiting, err := service.store.UnconfirmedPayments(ctx, recheckBatchSize)
+	if err != nil {
+		return 0, fmt.Errorf("list unconfirmed payments: %w", err)
+	}
+	corrected := 0
+	var failures []error
+	for _, payment := range waiting {
+		changed, err := service.recheck(ctx, payment)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("recheck booking %s: %w", payment.BookingID, err))
+		}
+		if changed {
+			corrected++
+		}
+	}
+	return corrected, errors.Join(failures...)
+}
+
+func (service *PaymentService) recheck(ctx context.Context, payment UnconfirmedPayment) (bool, error) {
+	if err := service.store.MarkPaymentRechecked(ctx, payment.IntentID); err != nil {
+		return false, err
+	}
+	state, exists, err := service.controller.Lookup(ctx, payment.IntentID)
+	if err != nil || !exists || !isDecided(state.Status) || state.Status == payment.Status {
+		return false, err
+	}
+	if err := service.store.ApplyOutcome(ctx, payment.GuestID, payment.IntentID, state.Status, service.now().UTC()); err != nil {
+		return false, err
+	}
+	slog.Warn("Corrected a payment that Stripe had already decided", "booking_id", payment.BookingID, "status", state.Status)
+	service.announce(ctx, Event{BookingID: payment.BookingID, GuestID: payment.GuestID}, state.Status)
+	return true, nil
+}
+
+func isDecided(status Status) bool {
+	return status == StatusAuthorized || status == StatusSucceeded || status == StatusCanceled
+}
+
+func (service *PaymentService) RecheckRefunds(ctx context.Context) (int, error) {
+	if service.refunds == nil {
+		return 0, nil
+	}
+	sent, err := service.store.RefundsToCheck(ctx, recheckBatchSize)
+	if err != nil {
+		return 0, fmt.Errorf("list refunds to check: %w", err)
+	}
+	checked := 0
+	var failures []error
+	for _, refund := range sent {
+		if err := service.recheckRefund(ctx, refund); err != nil {
+			failures = append(failures, fmt.Errorf("check refund %s: %w", refund.ID, err))
+			continue
+		}
+		checked++
+	}
+	return checked, errors.Join(failures...)
+}
+
+func (service *PaymentService) recheckRefund(ctx context.Context, sent SentRefund) error {
+	if err := service.store.MarkRefundChecked(ctx, sent.ID); err != nil {
+		return err
+	}
+	notice, exists, err := service.refunds.LookupRefund(ctx, sent.ID)
+	if err != nil || !exists {
+		return err
+	}
+	notice.IntentID, notice.Source = sent.IntentID, sent.Source
+	_, err = service.store.RecordRefund(ctx, notice)
+	return err
 }
 
 func reportUnmatched(ctx context.Context, event Event, status Status) {

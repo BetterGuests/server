@@ -130,6 +130,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 	paymentStore := payments.NewPostgresPaymentStore(pool)
 	paymentService := payments.NewPaymentService(paymentStore, stripeGateway, stripeGateway, paymentConfig).
 		WithController(stripeGateway).
+		WithRefundReader(stripeGateway).
 		WithPublisher(tripPublisher)
 	cancellationService := cancellations.NewCancellationService(
 		cancellations.NewPostgresCancellationStore(pool),
@@ -137,7 +138,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		paymentService,
 		tripPublisher,
 	)
-	journeyService.WithUpkeep(cancellationService).WithTeamAlerts(notificationStore)
+	journeyService.WithUpkeep(cancellationService).WithPaymentRecheck(paymentService).WithTeamAlerts(notificationStore)
 	mailConfig, mailEnabled, err := email.ConfigFromEnv()
 	if err != nil {
 		return routeDeps{}, fmt.Errorf("email configuration: %w", err)

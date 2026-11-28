@@ -271,10 +271,13 @@ func (store *PostgresCashbackStore) Settlement(ctx context.Context, actingID, bo
 	err := db.WithUserTx(ctx, store.DB, actingID.String(), func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
 			`SELECT status,
-			        CASE WHEN stripe_refund_id IS NOT NULL AND status <> 'blocked' THEN refund_due_cents ELSE 0 END
+			        CASE WHEN refund_status = 'returned'
+			                  OR (refund_status = 'succeeded' AND stripe_refund_id IS NOT NULL AND status <> 'blocked')
+			             THEN refund_due_cents ELSE 0 END,
+			        CASE WHEN refund_due_cents > 0 THEN refund_status ELSE '' END
 			 FROM app.booking_settlements WHERE booking_id = $1`,
 			bookingID,
-		).Scan(&state.Status, &state.RefundedCents)
+		).Scan(&state.Status, &state.RefundedCents, &state.RefundStatus)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SettlementState{}, nil

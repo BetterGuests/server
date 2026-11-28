@@ -10,22 +10,50 @@ import (
 )
 
 type fakeStore struct {
-	disputes   []Dispute
-	quote      Quote
-	quoteErr   error
-	existing   Payment
-	hasPayment bool
-	created    []Payment
-	applied    []appliedOutcome
-	applyErr   error
-	hold       PaymentHold
-	hasHold    bool
+	sent        []SentRefund
+	checked     []string
+	refunds     []RefundNotice
+	unconfirmed []UnconfirmedPayment
+	rechecked   []string
+	disputes    []Dispute
+	quote       Quote
+	quoteErr    error
+	existing    Payment
+	hasPayment  bool
+	created     []Payment
+	applied     []appliedOutcome
+	applyErr    error
+	hold        PaymentHold
+	hasHold     bool
 }
 
 type appliedOutcome struct {
 	guestID  uuid.UUID
 	intentID string
 	status   Status
+}
+
+func (store *fakeStore) RecordRefund(_ context.Context, notice RefundNotice) (bool, error) {
+	store.refunds = append(store.refunds, notice)
+	return true, nil
+}
+
+func (store *fakeStore) UnconfirmedPayments(context.Context, int) ([]UnconfirmedPayment, error) {
+	return store.unconfirmed, nil
+}
+
+func (store *fakeStore) MarkPaymentRechecked(_ context.Context, intentID string) error {
+	store.rechecked = append(store.rechecked, intentID)
+	return nil
+}
+
+func (store *fakeStore) RefundsToCheck(context.Context, int) ([]SentRefund, error) {
+	return store.sent, nil
+}
+
+func (store *fakeStore) MarkRefundChecked(_ context.Context, refundID string) error {
+	store.checked = append(store.checked, refundID)
+	return nil
 }
 
 func (store *fakeStore) RecordDispute(_ context.Context, dispute Dispute, _ time.Time) (bool, error) {

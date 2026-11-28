@@ -273,6 +273,11 @@ type AutomaticMessages interface {
 	SendDue(ctx context.Context) (int, error)
 }
 
+type PaymentRecheck interface {
+	RecheckUnconfirmed(ctx context.Context) (int, error)
+	RecheckRefunds(ctx context.Context) (int, error)
+}
+
 type BookingUpkeep interface {
 	ExpireRequests(ctx context.Context) (int, error)
 	ReleaseStrandedHolds(ctx context.Context) (int, error)

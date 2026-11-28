@@ -39,6 +39,7 @@ func (service *NotificationService) MarkAllRead(ctx context.Context, actorID uui
 }
 
 type JourneyService struct {
+	payments  PaymentRecheck
 	store     JourneyStore
 	stays     StayCompleter
 	reviews   ReviewPublisher
@@ -70,6 +71,11 @@ func (service *JourneyService) WithLifecycle(stays StayCompleter, reviews Review
 
 func (service *JourneyService) WithUpkeep(upkeep BookingUpkeep) *JourneyService {
 	service.upkeep = upkeep
+	return service
+}
+
+func (service *JourneyService) WithPaymentRecheck(payments PaymentRecheck) *JourneyService {
+	service.payments = payments
 	return service
 }
 
@@ -115,6 +121,14 @@ func (service *JourneyService) Run(ctx context.Context) {
 
 func (service *JourneyService) Sweep(ctx context.Context) error {
 	var failures []error
+	if service.payments != nil {
+		if _, err := service.payments.RecheckUnconfirmed(ctx); err != nil {
+			failures = append(failures, err)
+		}
+		if _, err := service.payments.RecheckRefunds(ctx); err != nil {
+			failures = append(failures, err)
+		}
+	}
 	if service.upkeep != nil {
 		if _, err := service.upkeep.ExpireRequests(ctx); err != nil {
 			failures = append(failures, err)

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stripe/stripe-go/v82"
 	"github.com/stripe/stripe-go/v82/paymentintent"
+	"github.com/stripe/stripe-go/v82/refund"
 	"github.com/stripe/stripe-go/v82/webhook"
 )
 
@@ -150,6 +151,14 @@ func (gateway *StripeGateway) ParseEvent(body []byte, signature string) (Event, 
 		}
 		return parsed, nil
 	}
+	if isRefundEvent(parsed.Type) {
+		var changed stripe.Refund
+		if err := json.Unmarshal(event.Data.Raw, &changed); err != nil {
+			return Event{}, errors.Join(ErrInvalidPayload, err)
+		}
+		parsed.Refund = refundNotice(changed)
+		return parsed, nil
+	}
 	if _, relevant := statusForEvent(parsed.Type); !relevant {
 		return parsed, nil
 	}
@@ -166,4 +175,35 @@ func (gateway *StripeGateway) ParseEvent(body []byte, signature string) (Event, 
 		parsed.BookingID = bookingID
 	}
 	return parsed, nil
+}
+
+func (gateway *StripeGateway) LookupRefund(ctx context.Context, refundID string) (RefundNotice, bool, error) {
+	params := &stripe.RefundParams{}
+	params.Context = ctx
+	client := refund.Client{B: stripe.GetBackend(stripe.APIBackend), Key: gateway.secretKey}
+	found, err := client.Get(refundID, params)
+	if missingIntent(err) {
+		return RefundNotice{}, false, nil
+	}
+	if err != nil {
+		return RefundNotice{}, false, fmt.Errorf("stripe get refund: %w", err)
+	}
+	return *refundNotice(*found), true, nil
+}
+
+func refundNotice(item stripe.Refund) *RefundNotice {
+	notice := &RefundNotice{ID: item.ID, Status: string(item.Status), Source: refundSource(item.Metadata), AmountCents: int(item.Amount)}
+	if item.PaymentIntent != nil {
+		notice.IntentID = item.PaymentIntent.ID
+	}
+	return notice
+}
+
+func refundSource(metadata map[string]string) string {
+	for _, source := range []string{RefundSourceCancellation, RefundSourceReport, RefundSourceSettlement} {
+		if metadata[source+refundMetadataSuffix] != "" {
+			return source
+		}
+	}
+	return ""
 }

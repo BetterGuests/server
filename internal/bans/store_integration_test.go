@@ -27,9 +27,9 @@ type money struct {
 	released []uuid.UUID
 }
 
-func (log *money) Refund(_ context.Context, pending cancellations.PendingRefund) (string, error) {
+func (log *money) Refund(_ context.Context, pending cancellations.PendingRefund) (cancellations.RefundResult, error) {
 	log.refunded = append(log.refunded, pending)
-	return "re_" + uuid.NewString(), nil
+	return cancellations.RefundResult{ID: "re_" + uuid.NewString(), Status: cancellations.RefundSucceeded}, nil
 }
 
 func (log *money) Release(_ context.Context, _, bookingID uuid.UUID) error {

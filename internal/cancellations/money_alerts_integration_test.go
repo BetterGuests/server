@@ -37,11 +37,11 @@ func (w *world) settle(booking, guest uuid.UUID, status string, refundDue, payou
 	w.t.Helper()
 	w.sql(`INSERT INTO app.booking_settlements
 	         (id, booking_id, guest_id, host_id, fee_cents, cashback_cents, refund_due_cents, payout_cents,
-	          stripe_refund_id, stripe_transfer_id, status)
+	          stripe_refund_id, stripe_transfer_id, status, refund_status)
 	       VALUES ($1, $2, $3, $4, 1000, $5, $5, $6,
 	               CASE WHEN $7 = 'settled' AND $5 > 0 THEN 're_' || gen_random_uuid() END,
 	               CASE WHEN $7 = 'settled' AND $6 > 0 THEN 'tr_' || gen_random_uuid() END,
-	               $7)`,
+	               $7, 'succeeded')`,
 		uuid.New(), booking, guest, w.host, refundDue, payout, status)
 }
 

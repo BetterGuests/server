@@ -36,6 +36,8 @@ const (
 	RefundNone      RefundStatus = "none"
 	RefundPending   RefundStatus = "pending"
 	RefundSucceeded RefundStatus = "succeeded"
+	RefundFailed    RefundStatus = "failed"
+	RefundReturned  RefundStatus = "returned"
 )
 
 type ReportStatus string
@@ -221,6 +223,7 @@ type Store interface {
 	Resolve(ctx context.Context, adminID, bookingID uuid.UUID, decision Decision, at time.Time) (Report, error)
 	PendingRefunds(ctx context.Context, limit int) ([]PendingRefund, error)
 	MarkRefunded(ctx context.Context, refund PendingRefund, refundID string) error
+	MarkRefundFailed(ctx context.Context, refund PendingRefund, refundID string) error
 	AdminListings(ctx context.Context, adminID uuid.UUID, cancellationsSince time.Time, limit int) ([]AdminListing, error)
 	PopularListings(ctx context.Context, adminID uuid.UUID, bookedSince time.Time, cities []string, limit int) ([]PopularListing, error)
 	PauseListing(ctx context.Context, adminID, listingID uuid.UUID, reason string) (uuid.UUID, error)
@@ -228,7 +231,12 @@ type Store interface {
 }
 
 type Gateway interface {
-	Refund(ctx context.Context, refund PendingRefund) (string, error)
+	Refund(ctx context.Context, refund PendingRefund) (RefundResult, error)
+}
+
+type RefundResult struct {
+	ID     string
+	Status RefundStatus
 }
 
 type HoldReleaser interface {

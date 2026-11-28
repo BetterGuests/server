@@ -24,9 +24,9 @@ import (
 
 type refunds struct{ sent []cancellations.PendingRefund }
 
-func (stub *refunds) Refund(_ context.Context, pending cancellations.PendingRefund) (string, error) {
+func (stub *refunds) Refund(_ context.Context, pending cancellations.PendingRefund) (cancellations.RefundResult, error) {
 	stub.sent = append(stub.sent, pending)
-	return "re_" + uuid.NewString(), nil
+	return cancellations.RefundResult{ID: "re_" + uuid.NewString(), Status: cancellations.RefundSucceeded}, nil
 }
 
 type noHold struct{}

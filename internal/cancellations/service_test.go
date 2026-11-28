@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -105,6 +106,7 @@ type storeStub struct {
 	cancelled []Cancellation
 	expired   []ExpiredRequest
 	marked    []PendingRefund
+	failed    []PendingRefund
 	stranded  []StrandedHold
 }
 
@@ -135,10 +137,22 @@ func (stub *storeStub) MarkRefunded(_ context.Context, refund PendingRefund, _ s
 	return nil
 }
 
-type gatewayStub struct{ err error }
+func (stub *storeStub) MarkRefundFailed(_ context.Context, refund PendingRefund, _ string) error {
+	stub.failed = append(stub.failed, refund)
+	return nil
+}
 
-func (stub gatewayStub) Refund(context.Context, PendingRefund) (string, error) {
-	return "re_1", stub.err
+type gatewayStub struct {
+	err    error
+	status RefundStatus
+}
+
+func (stub gatewayStub) Refund(context.Context, PendingRefund) (RefundResult, error) {
+	status := stub.status
+	if status == "" {
+		status = RefundSucceeded
+	}
+	return RefundResult{ID: "re_1", Status: status}, stub.err
 }
 
 type holdStub struct{ err error }
@@ -179,6 +193,58 @@ func TestAFailedRefundStaysPendingForTheJob(t *testing.T) {
 	}
 	if len(store.marked) != 0 || store.cancelled[0].RefundStatus != RefundPending {
 		t.Fatalf("refund recorded despite failing: %+v", store.marked)
+	}
+}
+
+func TestARefundIsOnlyRecordedAsSentOnceStripeSaysSo(t *testing.T) {
+	cases := map[RefundStatus]struct{ sent, failed int }{
+		RefundSucceeded: {sent: 1},
+		RefundPending:   {},
+		RefundFailed:    {failed: 1},
+	}
+	for status, want := range cases {
+		t.Run(string(status), func(t *testing.T) {
+			store := &storeStub{booking: paidBooking(checkIn.Add(-30 * 24 * time.Hour))}
+			service := serviceWith(store, gatewayStub{status: status}, holdStub{})
+			if _, err := service.Cancel(context.Background(), store.booking.HostID, store.booking.BookingID, store.booking.AmountCents); err != nil {
+				t.Fatal(err)
+			}
+			if len(store.marked) != want.sent || len(store.failed) != want.failed {
+				t.Fatalf("marked = %+v failed = %+v", store.marked, store.failed)
+			}
+		})
+	}
+}
+
+type slowGateway struct {
+	calls   atomic.Int32
+	started chan struct{}
+	finish  chan struct{}
+}
+
+func (gateway *slowGateway) Refund(context.Context, PendingRefund) (RefundResult, error) {
+	gateway.calls.Add(1)
+	gateway.started <- struct{}{}
+	<-gateway.finish
+	return RefundResult{ID: "re_1", Status: RefundSucceeded}, nil
+}
+
+func TestTheSameRefundIsNeverSentTwiceAtOnce(t *testing.T) {
+	gateway := &slowGateway{started: make(chan struct{}, 2), finish: make(chan struct{})}
+	service := serviceWith(&storeStub{}, gateway, holdStub{})
+	pending := PendingRefund{BookingID: uuid.New(), Source: SourceCancellation}
+	done := make(chan bool)
+	go func() { done <- service.refund(context.Background(), pending) }()
+	<-gateway.started
+
+	second := service.refund(context.Background(), pending)
+	close(gateway.finish)
+
+	if first := <-done; !first || second || gateway.calls.Load() != 1 {
+		t.Fatalf("first = %v, second = %v, calls = %d", first, second, gateway.calls.Load())
+	}
+	if !service.refund(context.Background(), pending) {
+		t.Fatal("a finished attempt still blocks the next one")
 	}
 }
 

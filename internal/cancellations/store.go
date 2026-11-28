@@ -349,6 +349,16 @@ func (store *PostgresCancellationStore) MarkRefunded(ctx context.Context, refund
 	})
 }
 
+func (store *PostgresCancellationStore) MarkRefundFailed(ctx context.Context, refund PendingRefund, refundID string) error {
+	if _, err := store.DB.Exec(ctx,
+		`SELECT app.record_refund_event($1, $2, $3, $4, $5)`,
+		refundID, refund.PaymentIntentID, string(RefundFailed), refund.AmountCents, string(refund.Source),
+	); err != nil {
+		return fmt.Errorf("record failed refund: %w", err)
+	}
+	return nil
+}
+
 func (store *PostgresCancellationStore) AdminListings(ctx context.Context, adminID uuid.UUID, cancellationsSince time.Time, limit int) ([]AdminListing, error) {
 	listings := []AdminListing{}
 	err := db.WithUserTx(ctx, store.DB, adminID.String(), func(tx pgx.Tx) error {

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/cashback"
 	"github.com/BetterGuests/BetterGuests-Server/internal/chores"
@@ -39,6 +40,8 @@ var (
 	ErrNotBlocked         = errors.New("this payout is not blocked")
 	ErrOwnBooking         = errors.New("someone else on the team has to retry a payout for your own booking")
 	ErrCannotReverse      = errors.New("this payout cannot be taken back")
+	ErrCannotResolve      = errors.New("this refund cannot be marked as sent")
+	ErrNoteRequired       = errors.New("say how the money was sent, in 500 characters or fewer")
 )
 
 type SettlementService struct {
@@ -181,7 +184,7 @@ func blockReason(due Due, settlement Settlement, charge Charge) string {
 		return reasonDisputed
 	case charge.CapturedCents != due.AmountCents:
 		return reasonWrongCapture
-	case charge.SettlementRefundDead:
+	case charge.SettlementRefundDead && !due.RefundReturned:
 		return reasonRefundFailed
 	case charge.RefundedCents-charge.SettlementRefundCents > due.EarlierRefundCents+due.AdjustmentCents:
 		return reasonOutsideRefund
@@ -402,6 +405,32 @@ func (service *SettlementReviewService) Retry(ctx context.Context, adminID, book
 		return ErrNotBlocked
 	}
 	slog.Info("Blocked settlement queued again", "booking_id", bookingID, "admin_id", adminID)
+	return nil
+}
+
+func (service *SettlementReviewService) FailedRefunds(ctx context.Context, adminID uuid.UUID) ([]FailedRefund, error) {
+	if err := service.requireAdmin(ctx, adminID); err != nil {
+		return nil, err
+	}
+	return service.store.ListFailedRefunds(ctx, adminID, maxListedBlocked)
+}
+
+func (service *SettlementReviewService) ResolveFailedRefund(ctx context.Context, adminID uuid.UUID, refundID, note string) error {
+	if err := service.requireAdmin(ctx, adminID); err != nil {
+		return err
+	}
+	note = strings.TrimSpace(note)
+	if note == "" || utf8.RuneCountInString(note) > maxResolutionNoteRunes || !utf8.ValidString(note) {
+		return ErrNoteRequired
+	}
+	resolved, err := service.store.ResolveFailedRefund(ctx, adminID, refundID, note)
+	if err != nil {
+		return err
+	}
+	if !resolved {
+		return ErrCannotResolve
+	}
+	slog.Info("Failed refund marked as sent", "refund_id", refundID, "admin_id", adminID)
 	return nil
 }
 

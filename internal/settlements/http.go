@@ -3,6 +3,7 @@ package settlements
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 
@@ -84,6 +85,42 @@ func (handler *HTTPHandler) ReversePayout(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]string{"status": "reversed"})
 }
 
+func (handler *HTTPHandler) ListFailedRefunds(w http.ResponseWriter, r *http.Request) {
+	adminID, ok := accounts.UserID(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	refunds, err := handler.blocked.FailedRefunds(r.Context(), adminID)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string][]FailedRefund{"refunds": refunds})
+}
+
+func (handler *HTTPHandler) ResolveFailedRefund(w http.ResponseWriter, r *http.Request) {
+	adminID, ok := accounts.UserID(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	var body struct {
+		Note string `json:"note"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBodyBytes))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&body) != nil || decoder.Decode(&struct{}{}) != io.EOF {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON request"})
+		return
+	}
+	if err := handler.blocked.ResolveFailedRefund(r.Context(), adminID, r.PathValue("refund_id"), body.Note); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "returned"})
+}
+
 func (handler *HTTPHandler) GetPayouts(w http.ResponseWriter, r *http.Request) {
 	hostID, ok := accounts.UserID(r.Context())
 	if !ok {
@@ -121,7 +158,10 @@ func writeServiceError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrNotAdmin):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
-	case errors.Is(err, ErrNotBlocked), errors.Is(err, ErrOwnBooking), errors.Is(err, ErrCannotReverse):
+	case errors.Is(err, ErrNoteRequired):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	case errors.Is(err, ErrNotBlocked), errors.Is(err, ErrOwnBooking), errors.Is(err, ErrCannotReverse), errors.Is(err, ErrCannotResolve):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	}
