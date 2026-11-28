@@ -17,7 +17,7 @@ type stubObjects struct {
 	signedKey string
 }
 
-func (objects *stubObjects) PresignUpload(_ context.Context, key, _ string, _ time.Duration) (string, error) {
+func (objects *stubObjects) PresignUpload(_ context.Context, key, _ string, _ int64, _ time.Duration) (string, error) {
 	objects.signedKey = key
 	return "https://upload.test/" + key, nil
 }

@@ -535,7 +535,7 @@ func (service *ListingService) RequestPhotoUpload(ctx context.Context, hostID, l
 		return PhotoTicket{}, ErrTooManyPhotos
 	}
 	key := photoKeyPrefix(listingID) + service.newID().String() + extension
-	url, err := service.objects.PresignUpload(ctx, key, contentType, photoUploadLifetime)
+	url, err := service.objects.PresignUpload(ctx, key, contentType, sizeBytes, photoUploadLifetime)
 	if err != nil {
 		return PhotoTicket{}, fmt.Errorf("presign listing photo: %w", err)
 	}

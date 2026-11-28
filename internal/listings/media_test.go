@@ -92,7 +92,7 @@ type photoObjectsStub struct {
 	written map[string][]byte
 }
 
-func (stub *photoObjectsStub) PresignUpload(_ context.Context, key, _ string, _ time.Duration) (string, error) {
+func (stub *photoObjectsStub) PresignUpload(_ context.Context, key, _ string, _ int64, _ time.Duration) (string, error) {
 	return "https://storage.test/put/" + key, nil
 }
 

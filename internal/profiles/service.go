@@ -46,7 +46,7 @@ func (service *ProfileService) RequestBannerUpload(ctx context.Context, userID u
 		return UploadTicket{}, ErrBannerRejected
 	}
 	key := bannerKeyPrefix(userID) + service.newID().String() + extension
-	url, err := service.objects.PresignUpload(ctx, key, contentType, uploadURLLifetime)
+	url, err := service.objects.PresignUpload(ctx, key, contentType, sizeBytes, uploadURLLifetime)
 	if err != nil {
 		return UploadTicket{}, fmt.Errorf("presign banner upload: %w", err)
 	}

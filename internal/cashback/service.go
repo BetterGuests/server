@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 	"time"
@@ -131,7 +132,7 @@ func (service *CashbackService) RequestUpload(ctx context.Context, guestID, book
 		return UploadTicket{}, err
 	}
 	key := photoKeyPrefix(bookingID, taskKey) + service.newID().String() + extension
-	url, err := service.objects.PresignUpload(ctx, key, contentType, uploadURLLifetime)
+	url, err := service.objects.PresignUpload(ctx, key, contentType, sizeBytes, uploadURLLifetime)
 	if err != nil {
 		return UploadTicket{}, fmt.Errorf("presign upload: %w", err)
 	}
@@ -202,6 +203,7 @@ func (service *CashbackService) SubmitPhoto(ctx context.Context, guestID, bookin
 		return Submission{}, ErrPhotoNotUploaded
 	}
 	if _, allowed := allowedPhotoTypes[info.ContentType]; !allowed || info.Size <= 0 || info.Size > maxPhotoBytes {
+		service.discard(ctx, photoKey)
 		return Submission{}, ErrPhotoRejected
 	}
 	now := service.now().UTC()
@@ -636,6 +638,7 @@ func (service *CashbackService) requireUploadedExamples(ctx context.Context, cur
 				return ErrPhotoNotUploaded
 			}
 			if _, allowed := examplePhotoTypes[info.ContentType]; !allowed || info.Size <= 0 || info.Size > maxPhotoBytes {
+				service.discard(ctx, chore.PhotoKey)
 				return ErrPhotoRejected
 			}
 		}
@@ -655,7 +658,7 @@ func (service *CashbackService) RequestExampleUpload(ctx context.Context, hostID
 		return UploadTicket{}, err
 	}
 	key := choreKeyPrefix(listingID) + service.newID().String() + extension
-	url, err := service.objects.PresignUpload(ctx, key, contentType, uploadURLLifetime)
+	url, err := service.objects.PresignUpload(ctx, key, contentType, sizeBytes, uploadURLLifetime)
 	if err != nil {
 		return UploadTicket{}, fmt.Errorf("presign upload: %w", err)
 	}
@@ -678,4 +681,20 @@ func customChoreKey(id uuid.UUID) string {
 		letters[index] = 'a' + id[index]%26
 	}
 	return customChorePrefix + string(letters)
+}
+
+type objectRemover interface {
+	Remove(ctx context.Context, key string) error
+}
+
+// discard deletes an upload that failed its checks, when the object store
+// supports deletion, so rejected files don't stay in the bucket.
+func (service *CashbackService) discard(ctx context.Context, key string) {
+	remover, ok := service.objects.(objectRemover)
+	if !ok {
+		return
+	}
+	if err := remover.Remove(ctx, key); err != nil {
+		slog.Warn("Could not remove a rejected chore photo", "error", err)
+	}
 }

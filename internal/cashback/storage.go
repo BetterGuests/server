@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -81,9 +82,15 @@ func NewS3ObjectStore(config StorageConfig) (*S3ObjectStore, error) {
 	return &S3ObjectStore{client: client, bucket: config.Bucket}, nil
 }
 
-func (store *S3ObjectStore) PresignUpload(ctx context.Context, key, contentType string, expires time.Duration) (string, error) {
+// PresignUpload signs Content-Type and Content-Length, so the storage service
+// refuses any upload whose size differs from the size the server approved.
+func (store *S3ObjectStore) PresignUpload(ctx context.Context, key, contentType string, sizeBytes int64, expires time.Duration) (string, error) {
+	if sizeBytes <= 0 {
+		return "", fmt.Errorf("presign put: size must be positive")
+	}
 	headers := make(map[string][]string)
 	headers["Content-Type"] = []string{contentType}
+	headers["Content-Length"] = []string{strconv.FormatInt(sizeBytes, 10)}
 	signed, err := store.client.PresignHeader(ctx, "PUT", store.bucket, key, expires, nil, headers)
 	if err != nil {
 		return "", fmt.Errorf("presign put: %w", err)
@@ -109,12 +116,41 @@ func (store *S3ObjectStore) PresignCacheableDownload(ctx context.Context, key st
 	return signed.String(), nil
 }
 
+// Stat reports an object's size and content type. The content type is the
+// one the uploader declared only when the file's first bytes match it;
+// otherwise Stat reports unknownContentType, so every caller's allow-list
+// rejects files that are merely labeled as images or PDFs.
 func (store *S3ObjectStore) Stat(ctx context.Context, key string) (ObjectInfo, error) {
 	info, err := store.client.StatObject(ctx, store.bucket, key, minio.StatObjectOptions{})
 	if err != nil {
 		return ObjectInfo{}, fmt.Errorf("stat object: %w", err)
 	}
-	return ObjectInfo{Size: info.Size, ContentType: info.ContentType}, nil
+	head, err := store.readHead(ctx, key)
+	if err != nil {
+		return ObjectInfo{}, err
+	}
+	contentType := info.ContentType
+	if !contentMatches(head, contentType) {
+		contentType = unknownContentType
+	}
+	return ObjectInfo{Size: info.Size, ContentType: contentType}, nil
+}
+
+func (store *S3ObjectStore) readHead(ctx context.Context, key string) ([]byte, error) {
+	options := minio.GetObjectOptions{}
+	if err := options.SetRange(0, sniffBytes-1); err != nil {
+		return nil, fmt.Errorf("read object head: %w", err)
+	}
+	object, err := store.client.GetObject(ctx, store.bucket, key, options)
+	if err != nil {
+		return nil, fmt.Errorf("read object head: %w", err)
+	}
+	defer object.Close()
+	head, err := io.ReadAll(io.LimitReader(object, sniffBytes))
+	if err != nil {
+		return nil, fmt.Errorf("read object head: %w", err)
+	}
+	return head, nil
 }
 
 func (store *S3ObjectStore) Remove(ctx context.Context, key string) error {

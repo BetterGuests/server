@@ -299,7 +299,7 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.Handle("PUT /api/v1/listings/{listing_id}/chores", deps.compliance.RequireAdult(http.HandlerFunc(deps.cashback.SavePlan)))
 	api.Handle("POST /api/v1/listings/{listing_id}/chores/photo-upload", perAccount(photoUploadBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.cashback.RequestExampleUpload))))
 	api.HandleFunc("GET /api/v1/bookings/{booking_id}/cashback", deps.cashback.GetTrip)
-	api.HandleFunc("POST /api/v1/bookings/{booking_id}/cashback/tasks/{task_key}/photo-upload", deps.cashback.RequestUpload)
+	api.Handle("POST /api/v1/bookings/{booking_id}/cashback/tasks/{task_key}/photo-upload", perAccountFunc(photoUploadBudget, deps.cashback.RequestUpload))
 	api.HandleFunc("POST /api/v1/bookings/{booking_id}/cashback/tasks/{task_key}/photo", deps.cashback.SubmitPhoto)
 	api.HandleFunc("GET /api/v1/hosting/bookings/{booking_id}/cashback", deps.cashback.GetHostTrip)
 	api.HandleFunc("GET /api/v1/hosting/cashback/pending", deps.cashback.ListPending)
@@ -311,7 +311,7 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 		api.HandleFunc("GET /api/v1/account/deletion", deps.accountDeletion.Preview)
 		api.HandleFunc("DELETE /api/v1/account", deps.accountDeletion.Delete)
 	}
-	api.HandleFunc("POST /api/v1/profile/banner/upload", deps.profiles.RequestUpload)
+	api.Handle("POST /api/v1/profile/banner/upload", perAccountFunc(photoUploadBudget, deps.profiles.RequestUpload))
 	api.HandleFunc("PUT /api/v1/profile/banner", deps.profiles.SaveBanner)
 	api.HandleFunc("DELETE /api/v1/profile/banner", deps.profiles.RemoveBanner)
 	api.HandleFunc("GET /api/v1/verification/status", deps.verification.GetStatus)

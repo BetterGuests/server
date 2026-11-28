@@ -437,8 +437,8 @@ func bannerObjectsFrom(store cashback.ObjectStore) profiles.ObjectStore {
 	return bannerObjects{store: store}
 }
 
-func (objects bannerObjects) PresignUpload(ctx context.Context, key, contentType string, expires time.Duration) (string, error) {
-	return objects.store.PresignUpload(ctx, key, contentType, expires)
+func (objects bannerObjects) PresignUpload(ctx context.Context, key, contentType string, sizeBytes int64, expires time.Duration) (string, error) {
+	return objects.store.PresignUpload(ctx, key, contentType, sizeBytes, expires)
 }
 
 func (objects bannerObjects) PresignDownload(ctx context.Context, key string, expires time.Duration) (string, error) {
@@ -470,8 +470,8 @@ func proofObjectsFrom(store cashback.ObjectStore) proofs.ObjectStore {
 	return proofObjects{store: store}
 }
 
-func (objects proofObjects) PresignUpload(ctx context.Context, key, contentType string, expires time.Duration) (string, error) {
-	return objects.store.PresignUpload(ctx, key, contentType, expires)
+func (objects proofObjects) PresignUpload(ctx context.Context, key, contentType string, sizeBytes int64, expires time.Duration) (string, error) {
+	return objects.store.PresignUpload(ctx, key, contentType, sizeBytes, expires)
 }
 
 func (objects proofObjects) PresignDownload(ctx context.Context, key string, expires time.Duration) (string, error) {
@@ -524,8 +524,8 @@ func listingObjectsFrom(store cashback.ObjectStore) listings.PhotoObjects {
 	return listingObjects{store: store, downloads: listings.NewReusedPhotoSigner(cacheableDownloads{store: store})}
 }
 
-func (objects listingObjects) PresignUpload(ctx context.Context, key, contentType string, expires time.Duration) (string, error) {
-	return objects.store.PresignUpload(ctx, key, contentType, expires)
+func (objects listingObjects) PresignUpload(ctx context.Context, key, contentType string, sizeBytes int64, expires time.Duration) (string, error) {
+	return objects.store.PresignUpload(ctx, key, contentType, sizeBytes, expires)
 }
 
 func (objects listingObjects) PresignDownload(ctx context.Context, key string, expires time.Duration) (string, error) {

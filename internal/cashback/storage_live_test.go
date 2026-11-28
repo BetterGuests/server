@@ -32,7 +32,7 @@ func TestLiveBucketUploadStatAndDownload(t *testing.T) {
 	key := photoKeyPrefix(uuid.New(), "run_dishwasher") + uuid.NewString() + ".jpg"
 	payload := bytes.Repeat([]byte{0xFF, 0xD8, 0xFF}, 100)
 
-	uploadURL, err := store.PresignUpload(ctx, key, "image/jpeg", time.Minute)
+	uploadURL, err := store.PresignUpload(ctx, key, "image/jpeg", int64(len(payload)), time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestLiveBucketRejectsUnsignedAndWrongTypeUploads(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	key := photoKeyPrefix(uuid.New(), "run_dishwasher") + uuid.NewString() + ".jpg"
-	uploadURL, err := store.PresignUpload(ctx, key, "image/jpeg", time.Minute)
+	uploadURL, err := store.PresignUpload(ctx, key, "image/jpeg", int64(len("<html>")), time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

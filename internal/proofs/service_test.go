@@ -76,7 +76,7 @@ type objectsStub struct {
 	removed    []string
 }
 
-func (objects *objectsStub) PresignUpload(_ context.Context, key, contentType string, _ time.Duration) (string, error) {
+func (objects *objectsStub) PresignUpload(_ context.Context, key, contentType string, _ int64, _ time.Duration) (string, error) {
 	objects.uploadKey, objects.uploadType = key, contentType
 	return "https://storage.test/upload/" + key, nil
 }
