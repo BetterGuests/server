@@ -59,7 +59,7 @@ func (store *PostgresPaymentStore) ExistingPayment(ctx context.Context, guestID,
 
 func (store *PostgresPaymentStore) CreatePayment(ctx context.Context, payment Payment) error {
 	return db.WithUserTx(ctx, store.DB, payment.GuestID.String(), func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx,
+		tag, err := tx.Exec(ctx,
 			`INSERT INTO app.payments (id, booking_id, guest_id, host_id, stripe_payment_intent_id, amount_cents, guest_fee_cents, currency, status, created_at, updated_at)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 			 ON CONFLICT (booking_id) DO UPDATE
@@ -75,8 +75,30 @@ func (store *PostgresPaymentStore) CreatePayment(ctx context.Context, payment Pa
 		if err != nil {
 			return fmt.Errorf("insert payment: %w", err)
 		}
+		if tag.RowsAffected() == 0 {
+			return ErrAlreadyPaid
+		}
 		return nil
 	})
+}
+
+func (store *PostgresPaymentStore) ChargeStranded(ctx context.Context, guestID, bookingID uuid.UUID, intentID string) (bool, error) {
+	var stranded bool
+	err := db.WithUserTx(ctx, store.DB, guestID.String(), func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`SELECT EXISTS (
+			     SELECT 1 FROM app.payments p
+			     JOIN app.bookings b ON b.id = p.booking_id
+			     WHERE p.booking_id = $1 AND p.guest_id = $2 AND p.stripe_payment_intent_id = $3
+			       AND p.status = 'succeeded' AND b.status IN ('cancelled', 'declined')
+			       AND NOT EXISTS (SELECT 1 FROM app.booking_cancellations c
+			                       WHERE c.booking_id = b.id AND c.amount_cents > 0))`,
+			bookingID, guestID, intentID).Scan(&stranded)
+	})
+	if err != nil {
+		return false, fmt.Errorf("check for a stranded charge: %w", err)
+	}
+	return stranded, nil
 }
 
 func (store *PostgresPaymentStore) RecordDispute(ctx context.Context, dispute Dispute, occurredAt time.Time) (bool, error) {

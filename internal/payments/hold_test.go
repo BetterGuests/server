@@ -16,6 +16,13 @@ type controllerStub struct {
 	captureState Status
 	earlier      IntentState
 	missing      bool
+	returned     []string
+	returnErr    error
+}
+
+func (stub *controllerStub) ReturnCharge(_ context.Context, intentID string, _ uuid.UUID) error {
+	stub.returned = append(stub.returned, intentID)
+	return stub.returnErr
 }
 
 func (stub *controllerStub) Lookup(context.Context, string) (IntentState, bool, error) {

@@ -39,6 +39,7 @@ const (
 	RefundSourceSettlement   = "settlement"
 	refundMetadataSuffix     = "_booking_id"
 	recheckBatchSize         = 50
+	returnedChargePrefix     = "returned-charge-"
 )
 
 const (
@@ -151,6 +152,7 @@ type Store interface {
 	MarkPaymentRechecked(ctx context.Context, intentID string) error
 	RefundsToCheck(ctx context.Context, limit int) ([]SentRefund, error)
 	MarkRefundChecked(ctx context.Context, refundID string) error
+	ChargeStranded(ctx context.Context, guestID, bookingID uuid.UUID, intentID string) (bool, error)
 }
 
 type PaymentHold struct {
@@ -180,6 +182,7 @@ type IntentController interface {
 	Lookup(ctx context.Context, intentID string) (IntentState, bool, error)
 	Capture(ctx context.Context, intentID string) (Status, error)
 	Cancel(ctx context.Context, intentID string) error
+	ReturnCharge(ctx context.Context, intentID string, bookingID uuid.UUID) error
 }
 
 type Publisher interface {

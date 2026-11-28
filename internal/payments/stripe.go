@@ -131,6 +131,23 @@ func alreadyCanceled(err error) bool {
 		failure.PaymentIntent.Status == stripe.PaymentIntentStatusCanceled
 }
 
+func (gateway *StripeGateway) ReturnCharge(ctx context.Context, intentID string, bookingID uuid.UUID) error {
+	params := &stripe.RefundParams{PaymentIntent: stripe.String(intentID)}
+	params.Context = ctx
+	params.AddMetadata(RefundSourceCancellation+refundMetadataSuffix, bookingID.String())
+	params.SetIdempotencyKey(returnedChargePrefix + intentID)
+	client := refund.Client{B: stripe.GetBackend(stripe.APIBackend), Key: gateway.secretKey}
+	if _, err := client.New(params); err != nil && !alreadyReturned(err) {
+		return fmt.Errorf("stripe refund payment intent: %w", err)
+	}
+	return nil
+}
+
+func alreadyReturned(err error) bool {
+	var failure *stripe.Error
+	return errors.As(err, &failure) && failure.Code == stripe.ErrorCodeChargeAlreadyRefunded
+}
+
 func (gateway *StripeGateway) ParseEvent(body []byte, signature string) (Event, error) {
 	event, err := webhook.ConstructEventWithOptions(body, signature, gateway.webhookSecret, webhook.ConstructEventOptions{
 		IgnoreAPIVersionMismatch: true,

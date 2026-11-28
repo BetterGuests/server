@@ -199,8 +199,14 @@ func (service *PaymentService) StartCheckout(ctx context.Context, guestID, booki
 			UpdatedAt:             now,
 		})
 		if err != nil {
+			if errors.Is(err, ErrAlreadyPaid) {
+				service.abandon(ctx, intent.ID, bookingID)
+			}
 			return CheckoutResult{}, fmt.Errorf("record payment: %w", err)
 		}
+	}
+	if err := service.confirmStillPayable(ctx, guestID, bookingID, intent.ID); err != nil {
+		return CheckoutResult{}, err
 	}
 
 	return CheckoutResult{
@@ -209,6 +215,60 @@ func (service *PaymentService) StartCheckout(ctx context.Context, guestID, booki
 		AmountCents:     amount,
 		Currency:        service.currency,
 	}, nil
+}
+
+func (service *PaymentService) confirmStillPayable(ctx context.Context, guestID, bookingID uuid.UUID, intentID string) error {
+	quote, err := service.store.QuoteBooking(ctx, guestID, bookingID)
+	if err != nil {
+		return err
+	}
+	if quote.BookingStatus == bookingRequested || quote.BookingStatus == bookingApproved {
+		return nil
+	}
+	service.abandon(ctx, intentID, bookingID)
+	return ErrBookingNotPayable
+}
+
+func (service *PaymentService) abandon(ctx context.Context, intentID string, bookingID uuid.UUID) {
+	if service.controller == nil {
+		return
+	}
+	if err := service.controller.Cancel(ctx, intentID); err != nil {
+		slog.Error("Cancel a payment that cannot be used", "error", err, "booking_id", bookingID, "intent_id", intentID)
+	}
+}
+
+func (service *PaymentService) returnReplacedCharge(ctx context.Context, event Event) error {
+	if service.controller == nil || event.BookingID == uuid.Nil {
+		return nil
+	}
+	current, found, err := service.store.ExistingPayment(ctx, event.GuestID, event.BookingID)
+	if err != nil {
+		return fmt.Errorf("look up current payment: %w", err)
+	}
+	if !found || current.StripePaymentIntentID == event.IntentID {
+		return nil
+	}
+	return service.returnCharge(ctx, event, "replaced payment")
+}
+
+func (service *PaymentService) returnStrandedCharge(ctx context.Context, event Event) error {
+	if service.controller == nil || event.BookingID == uuid.Nil {
+		return nil
+	}
+	stranded, err := service.store.ChargeStranded(ctx, event.GuestID, event.BookingID, event.IntentID)
+	if err != nil || !stranded {
+		return err
+	}
+	return service.returnCharge(ctx, event, "cancelled booking")
+}
+
+func (service *PaymentService) returnCharge(ctx context.Context, event Event, reason string) error {
+	if err := service.controller.ReturnCharge(ctx, event.IntentID, event.BookingID); err != nil {
+		return fmt.Errorf("return charge on %s: %w", reason, err)
+	}
+	slog.Error("Returned a charge that should not have happened", "reason", reason, "booking_id", event.BookingID, "intent_id", event.IntentID)
+	return nil
 }
 
 func (service *PaymentService) settleEarlierIntent(ctx context.Context, existing Payment, request IntentParams) (IntentState, bool, error) {
@@ -289,10 +349,18 @@ func (service *PaymentService) HandleWebhook(ctx context.Context, signature stri
 		if status == StatusAuthorized {
 			return service.releaseReplacedHold(ctx, event)
 		}
+		if status == StatusSucceeded {
+			return service.returnReplacedCharge(ctx, event)
+		}
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if status == StatusSucceeded {
+		if err := service.returnStrandedCharge(ctx, event); err != nil {
+			return err
+		}
 	}
 	service.announce(ctx, event, status)
 	return nil
@@ -376,7 +444,13 @@ func (service *PaymentService) recheck(ctx context.Context, payment UnconfirmedP
 		return false, err
 	}
 	slog.Warn("Corrected a payment that Stripe had already decided", "booking_id", payment.BookingID, "status", state.Status)
-	service.announce(ctx, Event{BookingID: payment.BookingID, GuestID: payment.GuestID}, state.Status)
+	decided := Event{BookingID: payment.BookingID, GuestID: payment.GuestID, IntentID: payment.IntentID}
+	if state.Status == StatusSucceeded {
+		if err := service.returnStrandedCharge(ctx, decided); err != nil {
+			return true, err
+		}
+	}
+	service.announce(ctx, decided, state.Status)
 	return true, nil
 }
 

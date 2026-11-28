@@ -10,6 +10,9 @@ import (
 )
 
 type fakeStore struct {
+	stranded    bool
+	laterStatus string
+	createErr   error
 	sent        []SentRefund
 	checked     []string
 	refunds     []RefundNotice
@@ -61,7 +64,16 @@ func (store *fakeStore) RecordDispute(_ context.Context, dispute Dispute, _ time
 	return true, nil
 }
 
+func (store *fakeStore) ChargeStranded(context.Context, uuid.UUID, uuid.UUID, string) (bool, error) {
+	return store.stranded, nil
+}
+
 func (store *fakeStore) QuoteBooking(context.Context, uuid.UUID, uuid.UUID) (Quote, error) {
+	if store.laterStatus != "" && len(store.created) > 0 {
+		later := store.quote
+		later.BookingStatus = store.laterStatus
+		return later, store.quoteErr
+	}
 	return store.quote, store.quoteErr
 }
 
@@ -71,7 +83,7 @@ func (store *fakeStore) ExistingPayment(context.Context, uuid.UUID, uuid.UUID) (
 
 func (store *fakeStore) CreatePayment(_ context.Context, payment Payment) error {
 	store.created = append(store.created, payment)
-	return nil
+	return store.createErr
 }
 
 func (store *fakeStore) ApplyOutcome(_ context.Context, guestID uuid.UUID, intentID string, status Status, _ time.Time) error {
