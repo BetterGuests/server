@@ -66,6 +66,8 @@ func TestSettlementAgainstPostgres(t *testing.T) {
 	for _, task := range []string{"strip_beds", "towels_in_hamper"} {
 		asUser(guestID, `INSERT INTO app.booking_task_submissions (id, booking_id, guest_id, task_key, photo_url, status, created_at, updated_at) VALUES ($1,$2,$3,$4,'cashback/photo.jpg','checking',now(),now())`, uuid.New(), bookingID, guestID, task)
 	}
+	// The host approves one chore; the other is never reviewed and must not count.
+	asUser(hostID, `UPDATE app.booking_task_submissions SET status = 'approved', reviewed_at = now(), updated_at = now() WHERE booking_id = $1 AND task_key = 'strip_beds'`, bookingID)
 
 	store := NewPostgresSettlementStore(pool)
 	window := func(earliest, latest string) []Due {
@@ -113,7 +115,7 @@ func TestSettlementAgainstPostgres(t *testing.T) {
 			t.Fatalf("due = %+v", found)
 		}
 		due = found[0]
-		if due.HostID != hostID || due.GuestID != guestID || due.AmountCents != 60000 || due.GuestFeeCents != 1515 || due.PaymentIntentID != intentID || len(due.AcceptedTaskKeys) != 2 || due.HostAccountID == "" || due.Saved != nil {
+		if due.HostID != hostID || due.GuestID != guestID || due.AmountCents != 60000 || due.GuestFeeCents != 1515 || due.PaymentIntentID != intentID || len(due.AcceptedTaskKeys) != 1 || due.AcceptedTaskKeys[0] != "strip_beds" || due.HostAccountID == "" || due.Saved != nil {
 			t.Fatalf("due = %+v", due)
 		}
 	})
