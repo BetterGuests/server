@@ -29,7 +29,7 @@ checked by the named owner. Engineering can't check legal gates.
 | Photos deleted on account deletion | done | `TestNativeIdentityDeletedAccountsLoseTheirPhotos` |
 | Desktop QR, mobile camera, passport option | built, off by default (`NATIVE_ID_CHECK`) | BetterGuests/web #7 |
 | Disclosures and consent screen, policy version | built; wording needs counsel | web #7 `src/lib/identity/disclosure.ts` |
-| Accessibility (WCAG 2.2 AA), upload alternative | built; **not yet audited** with a screen reader | web #7 |
+| Accessibility (WCAG 2.2 AA), upload alternative | built; axe-core automated audit: 0 violations on the real page; **manual screen-reader pass still needed** | web #7, TESTING.md |
 | No analytics, session replay or Sentry on ID pages | done (analytics not loaded on ID pages; no Sentry or replay in the web app) | web #7 |
 | Replay protection across replicas | done | `TestReplayIsRefusedAcrossReplicas` |
 | Dedicated database role | **open** (needs Railway DB admin) | `THREAT_MODEL.md` |

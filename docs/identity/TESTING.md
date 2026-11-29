@@ -74,9 +74,25 @@ slight tilt and blur, sent through the upload intake first):
   Before this fix, real passports would have come back unreadable.
 - Each read took 1–3 s.
 
-**Not covered yet:** camera permissions, desktop and mobile UI in a browser,
-accessibility audit, staging end-to-end, real (non-synthetic) document
-variety: fonts, lighting, laminate glare, worn barcodes.
+**Pages in a browser and automated accessibility (29 Nov 2026).** The real web
+components (web PR #7) were mounted through a temporary local preview, since
+signed-in pages need Clerk keys this machine doesn't have. They were
+screenshotted at 390 px and 1280 px in Edge (reduced motion on) and checked
+with axe-core against WCAG 2.0/2.1/2.2 A and AA rules:
+- `/verify/id` disclosure: **0 violations** (phone and desktop).
+- Capture flow and every result state (in review, verified, rejected,
+  expired): one finding each, a missing `<title>` that came from the preview
+  wrapper, not the product (the real pages set one).
+- Seen as intended: disclosure before anything else; Continue disabled until
+  consent; license, state ID and passport as equal choices; alignment frame;
+  "Choose a photo instead" alternative.
+
+Automated checks find only part of accessibility problems. A manual pass with
+VoiceOver (iOS) and TalkBack (Android) is still needed.
+
+**Not covered yet:** camera permissions on real phones, a manual
+screen-reader pass, staging end-to-end, real (non-synthetic) document variety:
+fonts, lighting, laminate glare, worn barcodes.
 
 ## Results (29 November 2026, Windows, Go 1.26.11, local PostgreSQL 17)
 
