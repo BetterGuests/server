@@ -16,6 +16,15 @@ type WorkerStore interface {
 	MarkDeleted(ctx context.Context, documentID uuid.UUID) error
 }
 
+// auditPurger is optional: stores that keep an audit trail trim it.
+type auditPurger interface {
+	PurgeAudit(ctx context.Context, keep time.Duration) (int, error)
+}
+
+// DefaultAuditRetention keeps audit events for 3 years (proposed; pending
+// counsel, docs/identity/DATA_RETENTION.md).
+const DefaultAuditRetention = 3 * 365 * 24 * time.Hour
+
 // nonceForgetter is optional: stores that keep request nonces drop old ones
 // on each run.
 type nonceForgetter interface {
@@ -35,13 +44,20 @@ type Worker struct {
 	store       WorkerStore
 	objects     Objects
 	reviewLimit time.Duration
+	auditKeep   time.Duration
+}
+
+// WithAuditRetention sets how long audit events are kept (at least a year).
+func (worker *Worker) WithAuditRetention(keep time.Duration) *Worker {
+	worker.auditKeep = keep
+	return worker
 }
 
 func NewWorker(store WorkerStore, objects Objects, reviewLimit time.Duration) *Worker {
 	if reviewLimit <= 0 {
 		reviewLimit = DefaultReviewLimit
 	}
-	return &Worker{store: store, objects: objects, reviewLimit: reviewLimit}
+	return &Worker{store: store, objects: objects, reviewLimit: reviewLimit, auditKeep: DefaultAuditRetention}
 }
 
 // RunReport is logged after each run and feeds the Railway alerts.
@@ -58,6 +74,11 @@ func (worker *Worker) RunOnce(ctx context.Context) (RunReport, error) {
 		return report, err
 	}
 	report.Closed = closed
+	if purger, ok := worker.store.(auditPurger); ok {
+		if _, err := purger.PurgeAudit(ctx, worker.auditKeep); err != nil {
+			return report, err
+		}
+	}
 	if forgetter, ok := worker.store.(nonceForgetter); ok {
 		if _, err := forgetter.ForgetOldNonces(ctx); err != nil {
 			return report, err

@@ -474,3 +474,84 @@ func TestNativeIdentityDeletedAccountsLoseTheirPhotos(t *testing.T) {
 		t.Fatalf("deleted account's session: state %s, reason %s, photo queued for deletion %v", state, reason, queued)
 	}
 }
+
+func TestNativeIdentityLegalHoldsAndAuditRetention(t *testing.T) {
+	f := newFixture(t)
+	ids := f.accounts(t, 3)
+	guest, stranger, reviewer := ids[0], ids[1], ids[2]
+	f.makeAdmin(t, reviewer)
+	service := NewService(f.store, f.objects, scriptedReader{})
+	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionID := started.Session.ID
+	if _, _, err := service.Upload(f.ctx, guest, sessionID, Passport, SidePassport, syntheticPhoto(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Submit(f.ctx, guest, sessionID); err != nil {
+		t.Fatal(err)
+	}
+	queued := func() bool {
+		t.Helper()
+		candidates, err := f.store.DocumentsToDelete(f.ctx, 200)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, candidate := range candidates {
+			if candidate.SessionID == sessionID {
+				return true
+			}
+		}
+		return false
+	}
+
+	if err := service.SetLegalHold(f.ctx, stranger, sessionID, true, "case 1"); !errors.Is(err, ErrNotReviewer) {
+		t.Fatalf("non-admin hold err = %v", err)
+	}
+	if err := service.SetLegalHold(f.ctx, reviewer, sessionID, true, ""); !errors.Is(err, ErrDecisionReason) {
+		t.Fatalf("hold without a reason err = %v", err)
+	}
+	if err := service.SetLegalHold(f.ctx, reviewer, sessionID, true, "Fraud investigation"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Decide(f.ctx, reviewer, sessionID, ActionReject, DecisionSuspectedTampering); err != nil {
+		t.Fatal(err)
+	}
+	if queued() {
+		t.Fatal("a held session's photos were queued for deletion")
+	}
+
+	// Old audit events go, except for held sessions.
+	if _, err := f.admin.Exec(f.ctx, `INSERT INTO app.identity_audit_events (id, session_id, account_id, event, created_at) VALUES
+		($1, $2, $3, 'old_held_event', now() - interval '4 years'), ($4, NULL, $3, 'old_loose_event', now() - interval '4 years')`,
+		uuid.New(), sessionID, guest, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.PurgeAudit(f.ctx, DefaultAuditRetention); err != nil {
+		t.Fatal(err)
+	}
+	var held, loose int
+	if err := f.admin.QueryRow(f.ctx, `SELECT count(*) FILTER (WHERE event = 'old_held_event'), count(*) FILTER (WHERE event = 'old_loose_event' AND account_id = $1)
+		FROM app.identity_audit_events`, guest).Scan(&held, &loose); err != nil {
+		t.Fatal(err)
+	}
+	if held != 1 || loose != 0 {
+		t.Fatalf("after purge: held-session events %d (want 1), unheld %d (want 0)", held, loose)
+	}
+
+	if err := service.SetLegalHold(f.ctx, reviewer, sessionID, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !queued() {
+		t.Fatal("photos weren't queued for deletion after the hold was released")
+	}
+	var placed, released int
+	if err := f.admin.QueryRow(f.ctx, `SELECT count(*) FILTER (WHERE event = 'legal_hold_placed' AND actor_id = $2), count(*) FILTER (WHERE event = 'legal_hold_released')
+		FROM app.identity_audit_events WHERE session_id = $1`, sessionID, reviewer).Scan(&placed, &released); err != nil {
+		t.Fatal(err)
+	}
+	if placed != 1 || released != 1 {
+		t.Fatalf("hold audit: placed %d released %d", placed, released)
+	}
+}

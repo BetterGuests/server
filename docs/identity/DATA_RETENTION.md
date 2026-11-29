@@ -13,7 +13,7 @@ strictly necessary"; that's the standard applied here.
 | Photo metadata (side, size, dimensions, quality numbers) | `app.identity_documents` | show capture problems; prove deletion | owner, admins | kept with the session, `deleted_at` set when the photo is removed |
 | Session (state, document type, assurance, review reasons, non-identifying signals, issuing country/state, expiry **month**, policy version, consent time, decision, reviewer) | `app.identity_sessions` | the outcome, appeals, audit | owner, admins | **proposed:** life of the account, deleted with it (FK cascade on account deletion) |
 | Handoff token **hash** | `app.identity_handoffs` | single-use QR | owner | **proposed:** with the session; useless after 10 minutes |
-| Audit events (who did what, no document data) | `app.identity_audit_events` | security and appeals | admins | **proposed:** 3 years, then delete (not yet automated) |
+| Audit events (who did what, no document data) | `app.identity_audit_events` | security and appeals | admins | **proposed:** 3 years (`IDENTITY_AUDIT_RETENTION_DAYS`, 365–3650), deleted by the worker; kept while the session is under a legal hold |
 | Verification outcome | `app.identity_verifications` (`native_<session>`) | existing "passed" checks across the product | owner, existing admin tools | follows the existing verification retention (redaction worker) |
 
 **Not stored anywhere:** name, document number, birth date, address, MRZ or
@@ -43,6 +43,7 @@ and delete when they finish.
   its next run (`TestNativeIdentityDeletedAccountsLoseTheirPhotos`). Session
   metadata then follows the account-deletion policy. **Counsel:** confirm
   whether it should be erased as well.
-- **Legal hold**: not implemented for native sessions. The existing
-  `identity_verification_holds` covers vendor checks only. Follow-up before
-  launch if counsel requires holds.
+- **Legal hold**: an admin can place a hold with a reason
+  (`POST /api/v1/admin/identity/reviews/{id}/hold`). Held sessions' photos and
+  audit events aren't deleted until the hold is released; placing and releasing
+  are audited (`TestNativeIdentityLegalHoldsAndAuditRetention`).

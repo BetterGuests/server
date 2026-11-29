@@ -77,6 +77,7 @@ can continue on any device signed in to the same account.
 | `GET /api/v1/admin/identity/reviews` | | 200 `{"reviews": [session…]}` (oldest first, max 100) | 403 not an admin |
 | `GET /api/v1/admin/identity/reviews/{id}` | | 200 `{"session", "documents": [{id, side, size_bytes, width, height, quality, created_at, deleted}]}` | 403 not an admin or own check |
 | `GET /api/v1/admin/identity/reviews/{id}/documents/{document_id}` | | 200 `image/jpeg`, inline | 403; 409 not in review or photos deleted |
+| `POST /api/v1/admin/identity/reviews/{id}/hold` | `{"hold": true, "reason": "…"}` or `{"hold": false}` | 200 `{"held": bool}` | 403 not an admin; 422 hold without a reason |
 | `POST /api/v1/admin/identity/reviews/{id}/decision` | `{"action": "approve\|reject\|revoke", "reason": "<decision_reason>"}` | 200 session | 403; 422 reason doesn't fit the action; 409 not decidable now |
 
 `approve` needs `document_reviewed`. `reject` needs `unreadable`, `expired`,

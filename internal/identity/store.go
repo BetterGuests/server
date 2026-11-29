@@ -647,6 +647,36 @@ func (store *PostgresStore) MarkDeleted(ctx context.Context, documentID uuid.UUI
 	return err
 }
 
+// SetLegalHold places or releases a hold that keeps a session's photos from
+// being deleted. Only an admin can; the database checks and audits it.
+func (store *PostgresStore) SetLegalHold(ctx context.Context, reviewerID, sessionID uuid.UUID, hold bool, reason string) error {
+	return db.WithUserTx(ctx, store.DB, reviewerID.String(), func(tx pgx.Tx) error {
+		admin, err := isAdmin(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if !admin {
+			return ErrNotReviewer
+		}
+		var found bool
+		if err := tx.QueryRow(ctx, `SELECT app.identity_set_legal_hold($1, $2, NULLIF($3, ''))`, sessionID, hold, reason).Scan(&found); err != nil {
+			return fmt.Errorf("legal hold: %w", err)
+		}
+		if !found {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
+// PurgeAudit deletes audit events older than keep (at least one year),
+// except for sessions under a legal hold.
+func (store *PostgresStore) PurgeAudit(ctx context.Context, keep time.Duration) (int, error) {
+	var removed int
+	err := store.DB.QueryRow(ctx, `SELECT app.identity_purge_audit($1)`, keep).Scan(&removed)
+	return removed, err
+}
+
 // RememberNonce records a signed request's nonce; false means it was seen
 // before (a replay), possibly by another replica.
 func (store *PostgresStore) RememberNonce(ctx context.Context, nonce string) (bool, error) {

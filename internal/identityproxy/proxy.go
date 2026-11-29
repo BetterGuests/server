@@ -314,6 +314,24 @@ func (handler *HTTPHandler) ReviewPhoto(w http.ResponseWriter, r *http.Request) 
 	handler.client.forward(w, r, account, http.MethodGet, path, nil, nil)
 }
 
+// LegalHold places or releases a hold on a session's photos (admin only,
+// checked and audited by the service).
+func (handler *HTTPHandler) LegalHold(w http.ResponseWriter, r *http.Request) {
+	account, ok := signedIn(w, r)
+	if !ok {
+		return
+	}
+	path, ok := reviewPath(w, r, "/hold")
+	if !ok {
+		return
+	}
+	body, ok := readJSON(w, r)
+	if !ok {
+		return
+	}
+	handler.client.forward(w, r, account, http.MethodPost, path, nil, body)
+}
+
 func (handler *HTTPHandler) Decide(w http.ResponseWriter, r *http.Request) {
 	account, ok := signedIn(w, r)
 	if !ok {

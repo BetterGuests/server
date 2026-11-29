@@ -209,6 +209,7 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 		api.Handle("GET /api/v1/admin/identity/reviews/{session_id}", perAccountFunc(idReviewBudget, deps.identity.ReviewItem))
 		api.Handle("GET /api/v1/admin/identity/reviews/{session_id}/documents/{document_id}", perAccountFunc(idReviewBudget, deps.identity.ReviewPhoto))
 		api.Handle("POST /api/v1/admin/identity/reviews/{session_id}/decision", perAccountFunc(idReviewBudget, deps.identity.Decide))
+		api.Handle("POST /api/v1/admin/identity/reviews/{session_id}/hold", perAccountFunc(idReviewBudget, deps.identity.LegalHold))
 	}
 	if deps.pms != nil {
 		api.HandleFunc("GET /api/v1/hosting/pms/providers", deps.pms.Providers)
