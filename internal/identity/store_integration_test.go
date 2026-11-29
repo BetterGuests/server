@@ -134,6 +134,10 @@ func (f fixture) makeAdmin(t *testing.T, accountID uuid.UUID) {
 		accountID, accountID.String()+"@team.test"); err != nil {
 		t.Fatal(err)
 	}
+	// Other packages' tests alert every admin, so don't leave test admins behind.
+	t.Cleanup(func() {
+		_, _ = f.admin.Exec(context.Background(), `DELETE FROM app.admin_accounts WHERE account_id = $1`, accountID)
+	})
 }
 
 func (f fixture) passedVerification(t *testing.T, accountID uuid.UUID) bool {
