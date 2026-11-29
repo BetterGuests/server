@@ -143,17 +143,21 @@ func (store *PostgresNotificationStore) PostNote(ctx context.Context, bookingID,
 	return posted, true, nil
 }
 
+// teamAlertColumns lists the columns taken from each queue_*_alerts function,
+// so a function that adds or reorders a column can't shift the UNION ALL below.
+const teamAlertColumns = `account_id, booking_id, kind, title, body, for_team`
+
 func (store *PostgresNotificationStore) QueueTeamAlerts(ctx context.Context) ([]TeamAlert, error) {
 	rows, err := store.DB.Query(ctx,
 		`SELECT account_id, COALESCE(booking_id, '00000000-0000-0000-0000-000000000000'::uuid), kind, title, body, for_team
 		 FROM (
-		     SELECT * FROM app.queue_team_alerts()
+		     SELECT `+teamAlertColumns+` FROM app.queue_team_alerts()
 		     UNION ALL
-		     SELECT * FROM app.queue_user_report_alerts()
+		     SELECT `+teamAlertColumns+` FROM app.queue_user_report_alerts()
 		     UNION ALL
-		     SELECT * FROM app.queue_rejected_photo_alerts()
+		     SELECT `+teamAlertColumns+` FROM app.queue_rejected_photo_alerts()
 		     UNION ALL
-		     SELECT * FROM app.queue_persona_review_alerts()
+		     SELECT `+teamAlertColumns+` FROM app.queue_persona_review_alerts()
 		 ) alerts`)
 	if err != nil {
 		return nil, fmt.Errorf("queue team alerts: %w", err)
