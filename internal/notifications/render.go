@@ -72,8 +72,10 @@ func buttonLabel(item PendingEmail) string {
 		return "Review photos"
 	case kindPhotoRetake:
 		return "Retake photo"
-	case kindIDExpiring, kindIdentityInReview:
+	case kindIDExpiring, kindIdentityInReview, kindNativeIDResult:
 		return "Check your ID"
+	case kindNativeIDReview:
+		return "Review ID checks"
 	case kindListingPaused, kindListingUnpaused:
 		return "Open hosting"
 	case KindArrivalReady:

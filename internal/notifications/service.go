@@ -367,10 +367,12 @@ func emailPath(item PendingEmail) string {
 			return adminListingsPath
 		}
 		return hostingPath
-	case kindIDExpiring, kindIdentityInReview:
+	case kindIDExpiring, kindIdentityInReview, kindNativeIDResult:
 		return verifyPath
 	case kindIdentityReview:
 		return identityReviewsPath
+	case kindNativeIDReview:
+		return nativeReviewsPath
 	case KindBookingRequested:
 		return hostRequestsPath
 	case kindPhotosWaiting:
