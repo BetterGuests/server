@@ -6,7 +6,7 @@
 > |---|---|
 > | Type | Data retention policy (draft) |
 > | Legal review | **Not reviewed by a lawyer. Not legal advice.** Nothing here states that BetterGuest complies with any law. Periods are engineering defaults, not approved retention periods. |
-> | Code | Describes server PRs #17–#28 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
+> | Code | Describes server PRs #17–#30 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
 > | Verified | Deletion behaviour is tested (worker, account deletion, legal holds). |
 > | Not verified | Retention periods (counsel, question 7); backup retention; bucket lifecycle rule not yet created. |
 > | Last updated | 29 November 2026 |

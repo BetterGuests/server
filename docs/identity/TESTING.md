@@ -6,7 +6,7 @@
 > |---|---|
 > | Type | Test plan and recorded results |
 > | Legal review | **Not reviewed by a lawyer. Not legal advice.** Nothing here states that BetterGuest complies with any law. |
-> | Code | Describes server PRs #17–#28 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
+> | Code | Describes server PRs #17–#30 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
 > | Verified | Results are copied from real local runs on 29 Nov 2026 (Windows, Go 1.26.11, PostgreSQL 17). |
 > | Not verified | Real ZXingReader and tesseract, real browsers and cameras, CI, staging. |
 > | Last updated | 29 November 2026 |
@@ -73,6 +73,13 @@ slight tilt and blur, sent through the upload intake first):
   repairs characters by MRZ position, and check digits confirm the repair.
   Before this fix, real passports would have come back unreadable.
 - Each read took 1–3 s.
+
+**CI with the real Railway packages (29 Nov 2026, PR #30).** GitHub Actions
+installed `zxing-cpp-tools` 2.3.0 (the real `ZXingReader` CLI) and
+Tesseract 5.5.0 on Ubuntu 24.04 and ran `TestRealReadersOnSyntheticDocuments`
+and the repair tests: all passed. The same run's `test` job applied every
+migration through 00087 and passed the full suite (unit and integration) on
+Linux. CI now runs on every pull request, including stacked ones.
 
 **Pages in a browser and automated accessibility (29 Nov 2026).** The real web
 components (web PR #7) were mounted through a temporary local preview, since

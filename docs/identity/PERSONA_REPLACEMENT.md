@@ -6,7 +6,7 @@
 > |---|---|
 > | Type | Migration plan (draft) |
 > | Legal review | **Not reviewed by a lawyer. Not legal advice.** Nothing here states that BetterGuest complies with any law. |
-> | Code | Describes server PRs #17–#28 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off, `NATIVE_ID_CHECK_ONLY` unset). |
+> | Code | Describes server PRs #17–#30 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off, `NATIVE_ID_CHECK_ONLY` unset). |
 > | Verified | The switch and the re-verification fix are tested (`TestNativeOnlyNeedsTheNativeService`, `TestVendorCheckRetiredPointsToTheNativeCheck`, `TestNativeIdentityStaleApprovalCanVerifyAgain`). |
 > | Not verified | Never run on staging. What Persona still holds for past checks must be confirmed with Persona. |
 > | Last updated | 29 November 2026 |

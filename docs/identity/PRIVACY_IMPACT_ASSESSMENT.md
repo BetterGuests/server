@@ -6,7 +6,7 @@
 > |---|---|
 > | Type | Privacy impact assessment (draft) |
 > | Legal review | **Not reviewed by a lawyer. Not legal advice.** Nothing here states that BetterGuest complies with any law. |
-> | Code | Describes server PRs #17–#28 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
+> | Code | Describes server PRs #17–#30 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
 > | Verified | Describes the built system. |
 > | Not verified | **Not signed off**: the sign-off table is empty. |
 > | Last updated | 29 November 2026 |
