@@ -1,0 +1,121 @@
+# Native identity verification: architecture
+
+Status: **design, in progress** (branch `konner/identity-service`). Nothing
+here is enabled for real users. See `LEGAL_REVIEW_CHECKLIST.md` for the release
+gates.
+
+## 1. What already exists (inspected on `main` @ `78e6dcc`)
+
+| Area | What's there | Where |
+|---|---|---|
+| Provider ID checks | Persona (default) and Stripe Identity, chosen by `IDENTITY_PROVIDER`; webhooks verified by HMAC and Stripe's SDK | `internal/verification/{persona,stripeidentity,provider}.go` |
+| Status model | `created → pending → needs_review → completed / failed / declined / expired`, plus `review_state` (`pending`/`cleared`/`rejected`), `revoked_at`, redaction and deletion requests | migrations 00006, 00019, 00020, 00024, 00034, 00039 |
+| "Passed" definition | `status = 'completed' AND revoked_at IS NULL AND (review_state IS NULL OR review_state = 'cleared')` | `internal/verification/store.go` |
+| Desktop-to-phone handoff | `?handoff=true` on start returns a provider link; the website shows it as a QR code | `internal/verification/{http,service}.go`, web `SandQr.svelte`, `lib/auth/qr.ts` |
+| Manual review | Admin queue, ID preview, decide, overturn, erase | `internal/verification/{review,preview}.go`, web `routes/admin/identity-reviews` |
+| In-house check (started) | AAMVA driver's-license barcode parser and a photo reader that shells out to `ZXingReader` | `internal/verification/{barcode,barcodephoto}.go`; **not wired to any route or service** |
+| Test shortcut | ID skip, gated by `TEST_TIME_SKIP` (allow-list proposed in PR #3) | `internal/testskip` |
+| Deployment pattern | One repo; each Railway service has its own `cmd/<name>` and `deploy/railway.<name>.json` | `RAILWAY.md`, `deploy/` |
+
+No biometric processing exists in the server. Persona and Stripe Identity may
+run selfie or face checks **on their side**, depending on template settings.
+That's in scope for `BIPA_ASSESSMENT.md`.
+
+## 2. Target architecture
+
+```
+ Browser (desktop)                          Browser (phone)
+   │  start, consent, QR, live status          │  claim QR token, camera, upload, submit
+   ▼                                           ▼
+ Main API  (Server | betterguests, public)  ── authenticates the user (Clerk),
+   │                                           applies rate limits, forwards
+   │  private network only: http://identity-verification.railway.internal
+   │  every request signed: HMAC-SHA256 over method, path, body hash,
+   │  timestamp and account ID (IDENTITY_SERVICE_SECRET)
+   ▼
+ identity-verification  (new Railway service, no public domain)
+   ├─ sessions, single-use QR tokens, state machine, audit events
+   ├─ document intake: size and dimension limits, signature check,
+   │  decode → re-encode (drops EXIF), decompression-bomb guard
+   ├─ processing: AAMVA PDF417 (Jason's parser + ZXing), passport MRZ
+   │  (ICAO 9303 TD3, check digits), expiry, cross-field checks,
+   │  quality signals (blur, glare, crop)
+   ├─ decision: never "verified" from automation alone → manual review
+   ├─ deletion worker: removes document images when no longer needed
+   └─ writes the outcome to app.identity_verifications (provider "native")
+   │
+   ├──► PostgreSQL: own least-privilege role, own tables (app.identity_*),
+   │    RLS forced, no access to unrelated tables
+   └──► Private bucket (separate from listing photos): documents under
+        identity/<session>/…, server-side encryption, deleted automatically
+```
+
+Why a separate service (Jason: "server on a separate job on Railway"):
+
+- **Blast radius.** Document images and the image and barcode decoders never
+  run inside the public API process.
+- **Credentials.** Only this service holds the document-bucket keys and the
+  service secret, and only its database role can touch identity tables.
+- **Resources.** Image decoding and ZXing are CPU and memory heavy. They scale
+  and fail independently, so a decoder crash can't take bookings down.
+- **Not public.** The service has no Railway domain. The main API is the only
+  caller, over private networking.
+
+## 3. Request flow
+
+1. **Desktop start.** `POST /api/v1/identity/sessions` (main API, signed in).
+   The user has already seen the disclosures and given consent, which is
+   recorded with the policy version. The service creates a session
+   (`awaiting_document`) and a **handoff token**: 32 random bytes, stored only
+   as a SHA-256 hash, valid 10 minutes, single use, bound to session and
+   account.
+2. **QR.** The website renders `https://<site>/verify/continue#t=<token>`. The
+   token sits in the URL **fragment**, so it never reaches server logs,
+   proxies or analytics. No personal data is in the QR. A typed short code is
+   the accessible alternative.
+3. **Phone claim.** The phone signs in as the **same account** (Clerk). It
+   calls `POST /api/v1/identity/sessions/claim` with the token. The service
+   checks the hash, expiry, unused state and **account match**, then marks it
+   used. A replay, or a different account, is refused and audited.
+4. **Capture and upload.** The phone picks a document type (license, state
+   ID, passport), captures with alignment guides and quality hints, and
+   uploads each side through the main API (`…/sessions/{id}/upload`). Images
+   are re-encoded server-side before storage.
+5. **Submit.** `…/sessions/{id}/submit` is idempotent and locked per session.
+   Processing runs. The session moves to `processing`, then `manual_review`
+   or `rejected` (for example, expired or unreadable after retries).
+6. **Live status.** The desktop polls `…/sessions/{id}/status`. It shows the
+   state only, never document data.
+7. **Review.** An admin decides in the existing ID-review screen. Approval
+   writes a `completed` row to `app.identity_verifications` with provider
+   `native`, so all existing "passed" checks keep working unchanged.
+8. **Deletion.** The worker deletes document images after the decision (or
+   when the session expires), within `DATA_RETENTION.md` limits. Only the
+   minimal outcome record stays.
+
+## 4. State machine (server-controlled)
+
+```
+not_started → awaiting_document → document_received → processing
+                     │                    │                 │
+                     ├── cancelled ◄──────┤                 ├─► manual_review ─► verified
+                     └── expired  ◄───────┘                 │        │
+                                                            └────────┴─► rejected
+verified ─► revoked (admin)        rejected ─► awaiting_document (appeal / retry)
+```
+
+Transitions are checked inside one database transaction
+(`SELECT … FOR UPDATE`). A client never sends a target state, and a request
+that would make an invalid transition is refused.
+
+## 5. Decisions
+
+| Decision | Choice | Reason |
+|---|---|---|
+| Language | Go for the service and all logic; ZXing CLI (already used by Jason) for PDF417 | Matches the repo; no Python needed |
+| OCR | Not used for decisions. MRZ text is read from a dedicated MRZ crop when available; otherwise manual review | General OCR on ID photos is error-prone and adds a large dependency. The MRZ and PDF417 carry the needed fields |
+| Biometrics | **None.** No face detection, matching, embeddings or liveness | Illinois BIPA (740 ILCS 14). See `BIPA_ASSESSMENT.md` |
+| Ownership | **Not claimed by automation.** Assurance stops at "document reviewed" unless a legally approved ownership method is enabled | See `VERIFICATION_ASSURANCE.md` |
+| Storage of document fields | Not persisted. Only the outcome, method, assurance level, document type, expiry month, issuing country/state and policy version are kept | Data minimisation; Illinois driver's-license restrictions (625 ILCS 5/6-117.1) |
+| Fail mode | Fail closed: any error leaves the session not verified | Requirement 11 |
+| Test shortcuts | The native service has none. Existing shortcuts are gated by the PR #3 allow-list | Requirement 11 |
