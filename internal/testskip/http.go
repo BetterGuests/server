@@ -20,11 +20,11 @@ func NewHTTPHandler(skipper Skipper) *HTTPHandler {
 }
 
 func (handler *HTTPHandler) Stages(w http.ResponseWriter, r *http.Request) {
-	adminID, bookingID, ok := adminAndBooking(w, r)
+	memberID, bookingID, ok := memberAndBooking(w, r)
 	if !ok {
 		return
 	}
-	stages, err := handler.skipper.Stages(r.Context(), adminID, bookingID)
+	stages, err := handler.skipper.Stages(r.Context(), memberID, bookingID)
 	if err != nil {
 		fail(w, err)
 		return
@@ -33,7 +33,7 @@ func (handler *HTTPHandler) Stages(w http.ResponseWriter, r *http.Request) {
 }
 
 func (handler *HTTPHandler) Skip(w http.ResponseWriter, r *http.Request) {
-	adminID, bookingID, ok := adminAndBooking(w, r)
+	memberID, bookingID, ok := memberAndBooking(w, r)
 	if !ok {
 		return
 	}
@@ -46,15 +46,15 @@ func (handler *HTTPHandler) Skip(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON request")
 		return
 	}
-	if err := handler.skipper.Skip(r.Context(), adminID, bookingID, request.Stage); err != nil {
+	if err := handler.skipper.Skip(r.Context(), memberID, bookingID, request.Stage); err != nil {
 		fail(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func adminAndBooking(w http.ResponseWriter, r *http.Request) (adminID, bookingID uuid.UUID, ok bool) {
-	adminID, ok = accounts.UserID(r.Context())
+func memberAndBooking(w http.ResponseWriter, r *http.Request) (memberID, bookingID uuid.UUID, ok bool) {
+	memberID, ok = accounts.UserID(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "authentication required")
 		return uuid.Nil, uuid.Nil, false
@@ -64,7 +64,7 @@ func adminAndBooking(w http.ResponseWriter, r *http.Request) (adminID, bookingID
 		writeError(w, http.StatusNotFound, ErrNotTestBooking.Error())
 		return uuid.Nil, uuid.Nil, false
 	}
-	return adminID, bookingID, true
+	return memberID, bookingID, true
 }
 
 func fail(w http.ResponseWriter, err error) {

@@ -39,8 +39,8 @@ type Move struct {
 }
 
 type Store interface {
-	Booking(ctx context.Context, adminID, bookingID uuid.UUID) (Booking, error)
-	Move(ctx context.Context, adminID, bookingID uuid.UUID, move Move) error
+	Booking(ctx context.Context, memberID, bookingID uuid.UUID) (Booking, error)
+	Move(ctx context.Context, memberID, bookingID uuid.UUID, move Move) error
 }
 
 type StayCompleter interface {
@@ -48,6 +48,6 @@ type StayCompleter interface {
 }
 
 type Skipper interface {
-	Stages(ctx context.Context, adminID, bookingID uuid.UUID) ([]Stage, error)
-	Skip(ctx context.Context, adminID, bookingID uuid.UUID, stage Stage) error
+	Stages(ctx context.Context, memberID, bookingID uuid.UUID) ([]Stage, error)
+	Skip(ctx context.Context, memberID, bookingID uuid.UUID, stage Stage) error
 }

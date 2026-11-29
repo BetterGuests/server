@@ -130,8 +130,9 @@ The dashboard cannot override a value the config file sets.
     the server has to ask Persona for each pass, and holds it for review when
     that answer has no readable name and birth date.
   - `TEST_TIME_SKIP=true` is for testing only and goes on this service. It
-    needs a Stripe test key, or the server refuses to start. It lets admins move
-    the dates of bookings between admin accounts, and lets anyone signed in pass
+    needs a Stripe test key, or the server refuses to start. It lets any guest or
+    host move the dates of their own bookings, which can also change that
+    listing's checkout time, and lets anyone signed in pass
     their own ID check without a provider, so turn it off before the site opens
     to the public. Those test passes stay in the database after it is
     turned off.

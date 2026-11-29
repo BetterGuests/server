@@ -315,7 +315,7 @@ func buildTimeSkip(pool *pgxpool.Pool, stayService *stays.StayService, stripeKey
 	if err != nil || !enabled {
 		return nil, err
 	}
-	slog.Warn("test time skip is on: admins can move the dates of bookings between admin accounts")
+	slog.Warn("test time skip is on: guests and hosts can move the dates of their own bookings")
 	return testskip.NewHTTPHandler(testskip.NewTimeSkipService(testskip.NewPostgresTimeSkipStore(pool), stayService)), nil
 }
 

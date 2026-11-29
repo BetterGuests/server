@@ -17,7 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func TestOnlyABookingBetweenTwoAdminsCanBeSkippedAhead(t *testing.T) {
+func TestOnlyTheGuestOrHostCanSkipABookingAhead(t *testing.T) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("set TEST_DATABASE_URL through go run ./cmd/dev test")
@@ -40,13 +40,6 @@ func TestOnlyABookingBetweenTwoAdminsCanBeSkippedAhead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	makeAdmin := func(account uuid.UUID) {
-		run(`INSERT INTO app.admin_accounts (account_id, email) VALUES ($1, $2)`, account, account.String()+"@example.test")
-		t.Cleanup(func() {
-			_, _ = superuser.Exec(context.Background(), `DELETE FROM app.admin_accounts WHERE account_id = $1`, account)
-		})
-	}
-
 	host, guest, outsider := dbtest.SignedUpAccount(t, ctx, pool), dbtest.SignedUpAccount(t, ctx, pool), dbtest.SignedUpAccount(t, ctx, pool)
 	listing, err := listings.NewListingService(listings.NewPostgresListingStore(pool)).CreateListing(ctx, host, listings.CreateListingInput{
 		Title: "Skip House", Description: "A complete listing used by the time skip integration test.",
@@ -77,12 +70,7 @@ func TestOnlyABookingBetweenTwoAdminsCanBeSkippedAhead(t *testing.T) {
 		}
 	}
 
-	makeAdmin(host)
-	refused(host, "the guest is a real member")
-	refused(guest, "the caller is not an admin")
-	makeAdmin(guest)
-	makeAdmin(outsider)
-	refused(outsider, "an admin who is not on the booking")
+	refused(outsider, "a member who is not on the booking")
 
 	for _, step := range []struct {
 		stage testskip.Stage
@@ -93,7 +81,11 @@ func TestOnlyABookingBetweenTwoAdminsCanBeSkippedAhead(t *testing.T) {
 		{testskip.StageReviews, stays.PhaseCompleted},
 		{testskip.StagePayout, stays.PhaseCompleted},
 	} {
-		if err := service.Skip(ctx, guest, booking.ID, step.stage); err != nil {
+		actor := guest
+		if step.stage == testskip.StageReviews {
+			actor = host
+		}
+		if err := service.Skip(ctx, actor, booking.ID, step.stage); err != nil {
 			t.Fatalf("skip to %s: %v", step.stage, err)
 		}
 		view, err := stayService.Stay(ctx, guest, booking.ID)

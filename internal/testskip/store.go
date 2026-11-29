@@ -22,9 +22,9 @@ func NewPostgresTimeSkipStore(pool *pgxpool.Pool) *PostgresTimeSkipStore {
 	return &PostgresTimeSkipStore{DB: pool}
 }
 
-func (store *PostgresTimeSkipStore) Booking(ctx context.Context, adminID, bookingID uuid.UUID) (Booking, error) {
+func (store *PostgresTimeSkipStore) Booking(ctx context.Context, memberID, bookingID uuid.UUID) (Booking, error) {
 	var booking Booking
-	err := db.WithUserTx(ctx, store.DB, adminID.String(), func(tx pgx.Tx) error {
+	err := db.WithUserTx(ctx, store.DB, memberID.String(), func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
 			`SELECT status, nights, time_zone FROM app.test_booking($1)`, bookingID,
 		).Scan(&booking.Status, &booking.Nights, &booking.TimeZone)
@@ -38,9 +38,9 @@ func (store *PostgresTimeSkipStore) Booking(ctx context.Context, adminID, bookin
 	return booking, nil
 }
 
-func (store *PostgresTimeSkipStore) Move(ctx context.Context, adminID, bookingID uuid.UUID, move Move) error {
+func (store *PostgresTimeSkipStore) Move(ctx context.Context, memberID, bookingID uuid.UUID, move Move) error {
 	var moved bool
-	err := db.WithUserTx(ctx, store.DB, adminID.String(), func(tx pgx.Tx) error {
+	err := db.WithUserTx(ctx, store.DB, memberID.String(), func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
 			`SELECT app.move_test_booking($1, $2, $3, $4::time)`,
 			bookingID, move.StartsOn, move.EndsOn, move.CheckOutTime,

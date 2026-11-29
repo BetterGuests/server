@@ -43,16 +43,16 @@ func NewTimeSkipService(store Store, stays StayCompleter) *TimeSkipService {
 	return &TimeSkipService{store: store, stays: stays, now: time.Now}
 }
 
-func (service *TimeSkipService) Stages(ctx context.Context, adminID, bookingID uuid.UUID) ([]Stage, error) {
-	booking, err := service.store.Booking(ctx, adminID, bookingID)
+func (service *TimeSkipService) Stages(ctx context.Context, memberID, bookingID uuid.UUID) ([]Stage, error) {
+	booking, err := service.store.Booking(ctx, memberID, bookingID)
 	if err != nil {
 		return nil, fmt.Errorf("read test booking: %w", err)
 	}
 	return stagesFor(booking.Status), nil
 }
 
-func (service *TimeSkipService) Skip(ctx context.Context, adminID, bookingID uuid.UUID, stage Stage) error {
-	booking, err := service.store.Booking(ctx, adminID, bookingID)
+func (service *TimeSkipService) Skip(ctx context.Context, memberID, bookingID uuid.UUID, stage Stage) error {
+	booking, err := service.store.Booking(ctx, memberID, bookingID)
 	if err != nil {
 		return fmt.Errorf("read test booking: %w", err)
 	}
@@ -63,10 +63,10 @@ func (service *TimeSkipService) Skip(ctx context.Context, adminID, bookingID uui
 	if err != nil {
 		return err
 	}
-	if err := service.store.Move(ctx, adminID, bookingID, move); err != nil {
+	if err := service.store.Move(ctx, memberID, bookingID, move); err != nil {
 		return fmt.Errorf("move test booking: %w", err)
 	}
-	slog.Info("Test booking skipped ahead", "booking_id", bookingID, "stage", stage, "admin_id", adminID)
+	slog.Info("Test booking skipped ahead", "booking_id", bookingID, "stage", stage, "account_id", memberID)
 	if _, err := service.stays.CompleteFinished(ctx); err != nil {
 		slog.Error("Complete stays after a time skip", "booking_id", bookingID, "error", err)
 	}

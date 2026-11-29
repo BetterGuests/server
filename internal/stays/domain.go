@@ -37,7 +37,7 @@ const (
 const (
 	ArrivalLeadTime         = 48 * time.Hour
 	CheckOutLeadTime        = 3 * time.Hour
-	DefaultCheckInTime      = "16:00"
+	DefaultCheckInTime      = "15:00"
 	DefaultCheckOutTime     = "11:00"
 	EarliestCheckInTime     = "14:00"
 	LatestCheckInTime       = "18:00"
