@@ -283,7 +283,7 @@ func TestMoneyBackWorkflowAgainstPostgres(t *testing.T) {
 
 	t.Run("nothing is earned before settlement", func(t *testing.T) {
 		trip, err := service.Trip(ctx, guestID, bookingID)
-		if err != nil || trip.EarnedCents != 0 || trip.ExpectedCents != 0 || trip.CapCents != 6000 || trip.Bundles[0].Status != TaskRejected {
+		if err != nil || trip.EarnedCents != 0 || trip.ExpectedCents != 3333 || trip.CapCents != 6000 || trip.Bundles[0].Status != TaskRejected {
 			t.Fatalf("trip = %+v, err = %v", trip, err)
 		}
 	})

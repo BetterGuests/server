@@ -443,7 +443,7 @@ func TestSettlementBecomesDueExactlyWhenReviewCloses(t *testing.T) {
 	}
 }
 
-func TestEarnableCashbackCountsOnlyFullBundlesAndIsCapped(t *testing.T) {
+func TestEachAcceptedPhotoEarnsItsShareOfTheBundleUpToTheCap(t *testing.T) {
 	kitchen := []string{"run_dishwasher", "empty_fridge", "wipe_counters"}
 	everything := append([]string{"strip_beds", "towels_in_hamper", "take_out_trash", "lights_thermostat"}, kitchen...)
 	cases := map[string]struct {
@@ -452,7 +452,7 @@ func TestEarnableCashbackCountsOnlyFullBundlesAndIsCapped(t *testing.T) {
 		want int
 	}{
 		"nothing submitted":           {nil, 60000, 0},
-		"two of three kitchen photos": {kitchen[:2], 60000, 0},
+		"two of three kitchen photos": {kitchen[:2], 60000, 3333},
 		"one full bundle":             {kitchen, 60000, 5000},
 		"all bundles on a long stay":  {everything, 60000, 15000},
 		"all bundles on a cheap stay": {everything, 10000, 2500},
@@ -474,7 +474,7 @@ func TestSilenceCountsTowardCashbackAndRejectionDoesNot(t *testing.T) {
 	h.submit(t, "take_out_trash")
 	h.review(t, h.submit(t, "lights_thermostat"), DecisionReject, "Thermostat left at 65")
 	trip, err := h.service.Trip(context.Background(), h.guestID, h.booking)
-	if err != nil || trip.ExpectedCents != 5000 || trip.EarnedCents != 0 || trip.CapCents != 15000 {
+	if err != nil || trip.ExpectedCents != 7500 || trip.EarnedCents != 0 || trip.CapCents != 15000 {
 		t.Fatalf("trip = %+v, err = %v", trip, err)
 	}
 	if trip.Bundles[2].Status != TaskRejected {

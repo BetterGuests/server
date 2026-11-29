@@ -103,9 +103,7 @@ func CapCents(paidCents int) int {
 func EarnableCents(plan chores.Plan, acceptedTaskKeys []string, paidCents int) int {
 	earned := 0
 	for _, group := range plan.Offered() {
-		if groupComplete(group, acceptedTaskKeys) {
-			earned += group.AmountCents
-		}
+		earned += groupShareCents(group, acceptedTaskKeys)
 	}
 	return min(earned, CapCents(paidCents))
 }
@@ -451,17 +449,21 @@ func bundleStatus(statuses []TaskStatus) TaskStatus {
 	return TaskTodo
 }
 
-func groupComplete(group chores.Group, approvedKeys []string) bool {
-	approved := map[string]bool{}
-	for _, key := range approvedKeys {
-		approved[key] = true
+func groupShareCents(group chores.Group, acceptedKeys []string) int {
+	if len(group.Chores) == 0 {
+		return 0
 	}
+	accepted := map[string]bool{}
+	for _, key := range acceptedKeys {
+		accepted[key] = true
+	}
+	done := 0
 	for _, chore := range group.Chores {
-		if !approved[chore.Key] {
-			return false
+		if accepted[chore.Key] {
+			done++
 		}
 	}
-	return true
+	return group.AmountCents * done / len(group.Chores)
 }
 
 func isEarning(state BookingState) bool {
