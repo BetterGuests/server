@@ -27,15 +27,15 @@ type DocumentReader struct {
 }
 
 const (
-	mrzTool        = "tesseract"
-	mrzDeadline    = 30 * time.Second
-	mrzBandShare   = 0.28 // the MRZ sits in the bottom ~quarter of the data page
-	mrzAlphabet    = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<"
-	isoDateLayout  = "2006-01-02"
+	mrzTool       = "tesseract"
+	mrzDeadline   = 30 * time.Second
+	mrzBandShare  = 0.28 // the MRZ sits in the bottom ~quarter of the data page
+	mrzAlphabet   = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<"
+	isoDateLayout = "2006-01-02"
 	// maxMRZBandWidth caps the upscaled band so a huge photo can't make a huge
 	// temporary image.
 	maxMRZBandWidth = 6000
-	maxReaderBytes = MaxUploadBytes
+	maxReaderBytes  = MaxUploadBytes
 )
 
 func NewDocumentReader() *DocumentReader {
@@ -129,4 +129,3 @@ func mrzBand(page []byte) ([]byte, error) {
 	}
 	return out.Bytes(), nil
 }
-
