@@ -109,12 +109,41 @@ func (store *S3ObjectStore) PresignCacheableDownload(ctx context.Context, key st
 	return signed.String(), nil
 }
 
+// Stat reports an object's size and content type. The content type is the
+// one the uploader declared only when the file's first bytes match it;
+// otherwise Stat reports unknownContentType, so every caller's allow-list
+// rejects files that are merely labeled as images or PDFs.
 func (store *S3ObjectStore) Stat(ctx context.Context, key string) (ObjectInfo, error) {
 	info, err := store.client.StatObject(ctx, store.bucket, key, minio.StatObjectOptions{})
 	if err != nil {
 		return ObjectInfo{}, fmt.Errorf("stat object: %w", err)
 	}
-	return ObjectInfo{Size: info.Size, ContentType: info.ContentType}, nil
+	head, err := store.readHead(ctx, key)
+	if err != nil {
+		return ObjectInfo{}, err
+	}
+	contentType := info.ContentType
+	if !contentMatches(head, contentType) {
+		contentType = unknownContentType
+	}
+	return ObjectInfo{Size: info.Size, ContentType: contentType}, nil
+}
+
+func (store *S3ObjectStore) readHead(ctx context.Context, key string) ([]byte, error) {
+	options := minio.GetObjectOptions{}
+	if err := options.SetRange(0, sniffBytes-1); err != nil {
+		return nil, fmt.Errorf("read object head: %w", err)
+	}
+	object, err := store.client.GetObject(ctx, store.bucket, key, options)
+	if err != nil {
+		return nil, fmt.Errorf("read object head: %w", err)
+	}
+	defer object.Close()
+	head, err := io.ReadAll(io.LimitReader(object, sniffBytes))
+	if err != nil {
+		return nil, fmt.Errorf("read object head: %w", err)
+	}
+	return head, nil
 }
 
 func (store *S3ObjectStore) Remove(ctx context.Context, key string) error {
