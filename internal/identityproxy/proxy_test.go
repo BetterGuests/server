@@ -1,0 +1,151 @@
+package identityproxy
+
+import (
+	"bytes"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
+	"github.com/BetterGuests/BetterGuests-Server/internal/identity"
+	"github.com/google/uuid"
+)
+
+const secret = "0123456789abcdef0123456789abcdef-proxy-test"
+
+func lookup(values map[string]string) func(string) string {
+	return func(key string) string { return values[key] }
+}
+
+func TestConfigOnlyAcceptsPrivateOrTLSAddresses(t *testing.T) {
+	if _, enabled, err := ConfigFromLookup(lookup(nil)); enabled || err != nil {
+		t.Fatalf("unset: enabled %v err %v", enabled, err)
+	}
+	good := []string{"http://identity-verification.railway.internal:8090", "http://localhost:8090", "https://identity.example.test"}
+	for _, raw := range good {
+		if _, enabled, err := ConfigFromLookup(lookup(map[string]string{"IDENTITY_SERVICE_URL": raw, "IDENTITY_SERVICE_SECRET": secret})); !enabled || err != nil {
+			t.Errorf("%s: enabled %v err %v", raw, enabled, err)
+		}
+	}
+	bad := map[string]map[string]string{
+		"public plain http":  {"IDENTITY_SERVICE_URL": "http://identity.example.test", "IDENTITY_SERVICE_SECRET": secret},
+		"path":               {"IDENTITY_SERVICE_URL": "https://identity.example.test/api", "IDENTITY_SERVICE_SECRET": secret},
+		"user info":          {"IDENTITY_SERVICE_URL": "https://a:b@identity.example.test", "IDENTITY_SERVICE_SECRET": secret},
+		"short secret":       {"IDENTITY_SERVICE_URL": "http://localhost:8090", "IDENTITY_SERVICE_SECRET": "short"},
+		"secret without url": {"IDENTITY_SERVICE_SECRET": secret},
+		"url without secret": {"IDENTITY_SERVICE_URL": "http://localhost:8090"},
+		"non-http scheme":    {"IDENTITY_SERVICE_URL": "file:///etc/passwd", "IDENTITY_SERVICE_SECRET": secret},
+		"query in the url":   {"IDENTITY_SERVICE_URL": "https://identity.example.test?x=1", "IDENTITY_SERVICE_SECRET": secret},
+		"railway lookalike":  {"IDENTITY_SERVICE_URL": "http://railway.internal.example.test", "IDENTITY_SERVICE_SECRET": secret},
+	}
+	for name, values := range bad {
+		if _, _, err := ConfigFromLookup(lookup(values)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func handlerFor(t *testing.T, service http.Handler) (*HTTPHandler, func()) {
+	t.Helper()
+	server := httptest.NewServer(service)
+	config, _, err := ConfigFromLookup(lookup(map[string]string{"IDENTITY_SERVICE_URL": strings.Replace(server.URL, "127.0.0.1", "localhost", 1), "IDENTITY_SERVICE_SECRET": secret}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewHTTPHandler(NewClient(config)), server.Close
+}
+
+func asAccount(request *http.Request, account uuid.UUID) *http.Request {
+	return request.WithContext(accounts.WithUserID(request.Context(), account))
+}
+
+func TestForwardsSignedRequestsForTheSignedInAccount(t *testing.T) {
+	verifier, err := identity.NewVerifier([]byte(secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := uuid.New()
+	var gotPath, gotQuery string
+	var gotAccount uuid.UUID
+	handler, closeService := handlerFor(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		signedFor, err := verifier.Verify(r, body)
+		if err != nil {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		gotPath, gotQuery, gotAccount = r.URL.Path, r.URL.RawQuery, signedFor
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`{"state":"document_received"}`))
+	}))
+	defer closeService()
+
+	sessionID := uuid.New()
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/identity/sessions/"+sessionID.String()+"/upload?side=back&document_type=state_id", bytes.NewReader([]byte{0xFF, 0xD8, 0xFF}))
+	request.SetPathValue("session_id", sessionID.String())
+	response := httptest.NewRecorder()
+	handler.Upload(response, asAccount(request, account))
+
+	if response.Code != http.StatusOK || gotAccount != account {
+		t.Fatalf("status %d, signed for %s", response.Code, gotAccount)
+	}
+	if gotPath != "/internal/v1/sessions/"+sessionID.String()+"/documents/back" || gotQuery != (url.Values{"document_type": {"state_id"}}).Encode() {
+		t.Fatalf("forwarded to %s?%s", gotPath, gotQuery)
+	}
+	if response.Header().Get("Content-Type") != "application/json" || response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("headers = %v", response.Header())
+	}
+}
+
+func TestRefusesBeforeForwarding(t *testing.T) {
+	forwarded := 0
+	handler, closeService := handlerFor(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { forwarded++ }))
+	defer closeService()
+	account := uuid.New()
+
+	signedOut := httptest.NewRecorder()
+	handler.Status(signedOut, httptest.NewRequest(http.MethodGet, "/api/v1/identity/status", nil))
+
+	badID := httptest.NewRequest(http.MethodPost, "/x", nil)
+	badID.SetPathValue("session_id", "../reviews")
+	badIDResponse := httptest.NewRecorder()
+	handler.Submit(badIDResponse, asAccount(badID, account))
+
+	badSide := httptest.NewRequest(http.MethodPost, "/x?side=selfie&document_type=passport", nil)
+	badSide.SetPathValue("session_id", uuid.NewString())
+	badSideResponse := httptest.NewRecorder()
+	handler.Upload(badSideResponse, asAccount(badSide, account))
+
+	badJSON := httptest.NewRecorder()
+	handler.Start(badJSON, asAccount(httptest.NewRequest(http.MethodPost, "/x", strings.NewReader("{not json")), account))
+
+	if signedOut.Code != http.StatusUnauthorized || badIDResponse.Code != http.StatusNotFound ||
+		badSideResponse.Code != http.StatusUnprocessableEntity || badJSON.Code != http.StatusBadRequest || forwarded != 0 {
+		t.Fatalf("codes %d %d %d %d, forwarded %d", signedOut.Code, badIDResponse.Code, badSideResponse.Code, badJSON.Code, forwarded)
+	}
+}
+
+func TestFailsClosedWhenTheServiceIsDownOrRedirects(t *testing.T) {
+	account := uuid.New()
+	handler, closeService := handlerFor(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closeService()
+	down := httptest.NewRecorder()
+	handler.Status(down, asAccount(httptest.NewRequest(http.MethodGet, "/api/v1/identity/status", nil), account))
+	if down.Code != http.StatusServiceUnavailable || !strings.Contains(down.Body.String(), "nothing was approved") {
+		t.Fatalf("down: %d %s", down.Code, down.Body.String())
+	}
+
+	elsewhere := 0
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { elsewhere++ }))
+	defer other.Close()
+	redirecting, closeRedirect := handlerFor(t, http.RedirectHandler(other.URL, http.StatusTemporaryRedirect))
+	defer closeRedirect()
+	moved := httptest.NewRecorder()
+	redirecting.Status(moved, asAccount(httptest.NewRequest(http.MethodGet, "/api/v1/identity/status", nil), account))
+	if elsewhere != 0 || moved.Code != http.StatusTemporaryRedirect {
+		t.Fatalf("a signed request followed a redirect: elsewhere %d, code %d", elsewhere, moved.Code)
+	}
+}

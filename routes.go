@@ -14,6 +14,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/cashback"
 	"github.com/BetterGuests/BetterGuests-Server/internal/compliance"
 	"github.com/BetterGuests/BetterGuests-Server/internal/feedback"
+	"github.com/BetterGuests/BetterGuests-Server/internal/identityproxy"
 	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
 	"github.com/BetterGuests/BetterGuests-Server/internal/messages"
 	"github.com/BetterGuests/BetterGuests-Server/internal/middleware"
@@ -49,6 +50,7 @@ type routeDeps struct {
 	bookings            *bookings.HTTPHandler
 	cashback            *cashback.HTTPHandler
 	verification        *verification.HTTPHandler
+	identity            *identityproxy.HTTPHandler
 	payments            *payments.HTTPHandler
 	payouts             *settlements.HTTPHandler
 	compliance          *compliance.HTTPHandler
@@ -191,6 +193,18 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 		api.Handle("POST /api/v1/listings/{listing_id}/calendar-sync/feeds/{feed_id}/refresh", perAccount(calendarSyncBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.calendars.Refresh))))
 		api.Handle("DELETE /api/v1/listings/{listing_id}/calendar-sync/feeds/{feed_id}", deps.compliance.RequireAdult(http.HandlerFunc(deps.calendars.RemoveFeed)))
 		api.Handle("POST /api/v1/listings/{listing_id}/calendar-sync/link", perAccount(calendarSyncBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.calendars.ResetLink))))
+	}
+	if deps.identity != nil {
+		// Native ID check (docs/identity/API_REFERENCE.md). Mounted only when
+		// IDENTITY_SERVICE_URL is set; every call is forwarded, signed, to the
+		// private identity-verification service.
+		api.Handle("POST /api/v1/identity/sessions", perAccountFunc(idSessionBudget, deps.identity.Start))
+		api.Handle("POST /api/v1/identity/sessions/claim", perAccountFunc(idClaimBudget, deps.identity.Claim))
+		api.HandleFunc("GET /api/v1/identity/sessions/{session_id}/status", deps.identity.SessionStatus)
+		api.Handle("POST /api/v1/identity/sessions/{session_id}/upload", perAccountFunc(idUploadBudget, deps.identity.Upload))
+		api.Handle("POST /api/v1/identity/sessions/{session_id}/submit", perAccountFunc(idSessionBudget, deps.identity.Submit))
+		api.Handle("POST /api/v1/identity/sessions/{session_id}/cancel", perAccountFunc(idSessionBudget, deps.identity.Cancel))
+		api.HandleFunc("GET /api/v1/identity/status", deps.identity.Status)
 	}
 	if deps.pms != nil {
 		api.HandleFunc("GET /api/v1/hosting/pms/providers", deps.pms.Providers)
