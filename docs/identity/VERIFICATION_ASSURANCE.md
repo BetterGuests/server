@@ -53,9 +53,9 @@ This is an open product decision (see `LEGAL_REVIEW_CHECKLIST.md`).
 
 `signals` stores only non-identifying results: `barcode_read`, `mrz_read`,
 `mrz_checks_pass`, `mrz_failed_fields` (field names, not values),
-`fields_consistent`, `quality_problems`. The issuing country or state, the
-expiry **month**, and the document type are kept for the reviewer and for
-retention decisions.
+`fields_consistent`, `quality_problems`. For passports, the issuing country
+and expiry **month** are kept for the reviewer. Nothing read from a license
+barcode is kept (California Civ. Code 1798.90.1, Texas Transp. Code 521.126).
 
 ## Tampering
 

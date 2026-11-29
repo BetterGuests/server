@@ -47,6 +47,24 @@ func TestAssessNeverApprovesAndExplainsWhatToCheck(t *testing.T) {
 	}
 }
 
+func TestAssessKeepsNothingFromALicenseBarcode(t *testing.T) {
+	outcome := Assess(DriversLicense, nil, LicenseFacts{
+		Read: true, ExpiresOn: assessNow.AddDate(2, 0, 0), BirthDate: time.Date(1990, 5, 1, 0, 0, 0, 0, time.UTC),
+		Jurisdiction: "CA", Country: "USA",
+	}, PassportFacts{}, assessNow)
+	if outcome.IssuingRegion != "" || outcome.IssuingCountry != "" || outcome.DocumentExpires != nil {
+		t.Fatalf("license barcode data would be stored: %+v", outcome)
+	}
+	for key, value := range outcome.Signals {
+		if _, isBool := value.(bool); !isBool {
+			t.Fatalf("signal %s is %T; only yes/no results may be kept from a license", key, value)
+		}
+	}
+	if outcome.Assurance != AssuranceFormatValidated {
+		t.Fatalf("assurance = %s", outcome.Assurance)
+	}
+}
+
 func TestAssessKeepsOnlyNonIdentifyingFacts(t *testing.T) {
 	outcome := Assess(Passport, nil, LicenseFacts{}, PassportFacts{Read: true, MRZ: MRZ{
 		IssuingState: "GBR", Surname: "SAMPLE", GivenNames: "TEST", DocumentNumber: "123456789",

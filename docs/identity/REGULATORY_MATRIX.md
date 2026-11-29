@@ -1,42 +1,201 @@
 # Regulatory matrix: native ID check
 
-**Not legal advice. Nothing here is a finding of compliance.** Technical
-controls support legal obligations; they don't satisfy them on their own.
+**Not legal advice. Nothing here is a finding of compliance.** It's an
+engineering map of which laws touch the ID check, what the code does about
+each, and what's still open. Updated 29 November 2026.
 
-**Sources.** "Retrieved" rows were read from the official text on ilga.gov on
-29 November 2026, with the source line shown. Rows marked **"not retrieved"**
-are listed from general knowledge as items to research; their sections,
-wording and effective dates must be verified against the official source
-before anyone relies on them.
+**How sources were checked.** "Statute text" means the section was read from
+the official legislature site or a verbatim mirror (public.law) on the date
+shown. "Secondary" means only law-firm or press summaries were read; verify
+before relying on it.
 
-Legal review status for every row: **pending**.
+## Summary for BetterGuest
+
+| Law | Applies to the native check? | Status |
+|---|---|---|
+| Illinois BIPA | Designed not to: no face geometry is computed | Low for native; **high for vendor selfie checks** |
+| Illinois driver's-license law (625 ILCS 5/6-117.1) | Yes | Met by design: no license data stored, photos deleted after review |
+| Illinois PIPA (815 ILCS 530) | Yes | Security and breach-notice duties; operational |
+| California Civ. Code 1798.90.1 (license "swipe" law) | Yes, if Californians use a California license | Purpose fits; no barcode data kept (this PR) |
+| Texas Transp. Code 521.126 | Yes, for Texas licenses | Identity-verification exception covers reading; no database kept (this PR) |
+| CCPA/CPRA | Probably not yet (revenue threshold) | Re-check as the company grows |
+| Colorado biometric amendment (HB24-1130) | No for native (no biometrics) | Vendor checks: check |
+| Washington My Health My Data Act | No for native (no biometrics) | **Vendor selfie checks: check** |
+| Texas TDPSA | Small-business exemption likely | No sale of data, so the sale rule isn't triggered |
+| FTC Act § 5 + FTC biometric policy statement | Yes (claims and security) | Copy rules in VERIFICATION_ASSURANCE.md |
+| ADA Title III / WCAG 2.2 | Likely (website accessibility) | Built for it; needs a screen-reader audit |
+| GDPR | Only if EU/UK residents verify | Not assessed |
 
 ## Illinois
 
-| Law | Section | Source | Effective (per source) | Applies? | Technical controls | Where | Tests | Open risk |
-|---|---|---|---|---|---|---|---|---|
-| Biometric Information Privacy Act, 740 ILCS 14 | §§ 10, 15, 20 | ilga.gov (retrieved) | §§ 10, 20: P.A. 103-769, eff. 8-2-24; § 15: P.A. 95-994, eff. 10-3-08 | **Designed not to apply** to the native check: no face geometry is computed. Likely applies to vendor checks with selfie/liveness | No face detection, matching or liveness; MRZ band and barcode only; no selfie | `internal/identity/{intake,reader}.go` | `TestPassportReaderUsesOnlyTheMRZBand` | Human review of ID photos; vendor flows. See `BIPA_ASSESSMENT.md` |
-| Driver's license information, 625 ILCS 5/6-117.1 | (a)–(g) | ilga.gov (retrieved) | P.A. 104-821, eff. 8-7-26 | **Yes** when a license is presented | Fields read in memory only and not stored; photos deleted after decision; no third parties | `assess.go`, `worker.go`, `DATA_RETENTION.md` | "the worker deletes finished photos" | "strictly necessary" period for unreviewed photos; vendor transfers under (a)/(c)/(e) |
-| Personal Information Protection Act, 815 ILCS 530 | § 5 (definitions) | ilga.gov (retrieved) | P.A. 99-503, eff. 1-1-17 | **Yes**: "personal information" includes name + "Driver's license number or State identification card number" and "Unique biometric data" | Numbers aren't stored; photos encrypted at rest in a private bucket and deleted | `DATA_RETENTION.md` | — | Photos themselves show name + number until deleted |
-| PIPA | § 10 (breach notice; Attorney General notice when > 500 Illinois residents) | ilga.gov (retrieved) | P.A. 100-201, eff. 8-18-17; 101-343, eff. 1-1-20 | Yes | Audit trail, minimal storage | `INCIDENT_RESPONSE.md` | — | Notice process is operational, not code |
-| PIPA | § 40 (disposal "unreadable, unusable, and undecipherable") | ilga.gov (retrieved) | P.A. 97-483, eff. 1-1-12 | Yes | Object deletion; no bucket versions | `worker.go`, `RAILWAY_DEPLOYMENT.md` | worker tests | Backup ageing |
-| PIPA | § 45 (reasonable security; contracts must require it) | ilga.gov (retrieved) | P.A. 99-503, eff. 1-1-17 | Yes | RLS, signed internal calls, isolated service, encryption at rest | `THREAT_MODEL.md` | security tests | Bucket vendor contract terms |
+### Biometric Information Privacy Act, 740 ILCS 14
 
-## United States (federal), **not retrieved**
+- **Statute text** (ilga.gov, 29 Nov 2026): §§ 10, 15, 20. A "biometric
+  identifier" includes a "scan of … face geometry" and excludes "photographs".
+  § 15(b) requires written notice and a written release **before** collection.
+  § 20: $1,000 negligent / $5,000 intentional or reckless per violation.
+- **2024 amendment** (P.A. 103-769, eff. 2 Aug 2024): repeated collection from
+  the same person by the same method is one violation; electronic signatures
+  count as a written release. **Secondary:** the Seventh Circuit held in April
+  2026 that the damages change applies to cases pending when it took effect
+  ([Paul Hastings](https://www.paulhastings.com/insights/ph-privacy/7th-circuit-confirms-bipa-amendment-has-retroactive-application),
+  [WilmerHale](https://www.wilmerhale.com/en/insights/blogs/wilmerhale-privacy-and-cybersecurity-law/20260514-seventh-circuit-weighs-in-on-critical-bipa-retroactivity-question)).
+  No Illinois state appellate ruling on this was found.
+- **ID verification is an active litigation target. Secondary:**
+  - *Sosa v. Onfido* (N.D. Ill.): the court held selfie-to-ID "faceprints"
+    plausibly are face-geometry scans and rejected a First Amendment defence;
+    Onfido settled for **$28.5 million**
+    ([National Law Review](https://natlawreview.com/article/selfie-id-biometric-verification-vendor-s-bid-dismissal-bipa-class-action-rejected),
+    [settlement notice](https://docs.simpluris.com/websites/7b7dd14e-22b5-401d-9ad5-b760385a9e9b/documents/3123f7d9-f650-485c-9684-2353c41e07bf/Onfido_Sosa_LongFormNotice_1.pdf)).
+  - *Davis v. Jumio* (N.D. Ill.): dismissal denied for ID + selfie verification
+    done for a crypto exchange; the financial-institution exemption didn't
+    save it at that stage ([Mondaq](https://www.mondaq.com/unitedstates/privacy-protection/1311022/selfie-id-biometric-verification-vendors-bid-for-dismissal-of-bipa-class-action-rejected)).
+  - *Zellmer v. Meta*, 104 F.4th 1117 (9th Cir. 2024): face data is covered
+    only if it can identify a person
+    ([opinion](https://cdn.ca9.uscourts.gov/datastore/opinions/2024/06/17/22-16925.pdf)).
+    Not binding in Illinois courts.
+- **Native check:** computes nothing from faces, asks for no selfie, and
+  reads only the barcode and the passport MRZ band
+  (`TestPassportReaderUsesOnlyTheMRZBand`). Human review of a photo is the
+  open question for counsel (`BIPA_ASSESSMENT.md`).
+- **Biggest open risk:** the existing Persona / Stripe Identity flows. If the
+  live templates use a selfie or face match for Illinois users, the cases
+  above are the pattern. Check the templates; if they do, either confirm the
+  § 15 safeguards (written policy, notice, release, vendor contract) or route
+  Illinois users to the native check.
 
-| Law | Likely relevance | Controls | Status |
-|---|---|---|---|
-| FTC Act § 5 (unfair or deceptive practices) | Claims about what verification proves; data security | `VERIFICATION_ASSURANCE.md` copy rules | Research needed |
-| FTC guidance "Protecting Personal Information: A Guide for Business" | Security practices benchmark | `THREAT_MODEL.md` | Research needed |
-| Americans with Disabilities Act, Title III | Accessible alternatives to camera capture | Upload alternative, manual review, no auto-rejection on quality | Web UI must meet WCAG 2.2 AA |
+### Driver's license information, 625 ILCS 5/6-117.1
 
-## Other jurisdictions, **not retrieved**
+- **Statute text** (ilga.gov, 29 Nov 2026; P.A. 104-821, eff. 7 Aug 2026):
+  information from a license used for identification "may not be maintained
+  or stored for longer than what is strictly necessary" and may not be
+  "otherwise provided to any third party" (a); actual damages, at least $250
+  per violation (b); includes mobile licenses (g).
+- **Native check:** barcode fields are used in memory and **nothing from the
+  barcode is stored** (`TestAssessKeepsNothingFromALicenseBarcode`); photos
+  are deleted after review; nothing goes to third parties.
+- **Open:** the 30-day limit for unreviewed photos; vendor transfers.
 
-| Law | Likely relevance | Status |
-|---|---|---|
-| California CCPA/CPRA (Civil Code 1798.100 et seq.; CPPA regulations) | Government ID numbers as sensitive personal information; notice at collection; right to delete and limit | Research needed if California residents are served |
-| Texas Capture or Use of Biometric Identifier Act (Bus. & Com. Code § 503.001) | Biometrics, if ever added | Research before any biometric feature |
-| Washington biometric identifiers law (RCW 19.375); Washington My Health My Data Act | Biometrics | Research before any biometric feature |
-| Other state privacy laws with sensitive-data rules (e.g. Colorado, Connecticut, Virginia) | ID numbers / biometrics as sensitive data | Research needed |
-| EU/UK GDPR (Reg. 2016/679), Arts. 5, 6, 9, 25, 32, 35 | If EU/UK guests verify: lawful basis, minimisation, security, DPIA; Art. 9 if biometrics | Research needed; `PRIVACY_IMPACT_ASSESSMENT.md` is structured to extend into a DPIA |
-| WCAG 2.2 (W3C Recommendation) | Engineering accessibility target | Applies to the web UI |
+### Personal Information Protection Act, 815 ILCS 530
+
+- **Statute text** (ilga.gov, 29 Nov 2026): § 5 "personal information"
+  includes name plus "Driver's license number or State identification card
+  number" and "Unique biometric data" (P.A. 99-503, eff. 1-1-17); § 10 breach
+  notice to residents, and to the Attorney General if more than 500 Illinois
+  residents (P.A. 100-201; 101-343); § 40 disposal must make data
+  "unreadable, unusable, and undecipherable" (P.A. 97-483); § 45 reasonable
+  security, and contracts that disclose the data must require it (P.A. 99-503).
+- **Native check:** photos carry name and number until deleted, so they're
+  PIPA data: private bucket, separate keys, deletion within minutes,
+  `INCIDENT_RESPONSE.md` for § 10. **Open:** the bucket provider's contract
+  terms (§ 45(b)).
+
+## Other states
+
+### California Civil Code § 1798.90.1 (license scanning)
+
+- **Statute text** (california.public.law, 29 Nov 2026): a business "may scan
+  or swipe" a DMV license or ID only (a)(1) "(A) To verify age or the
+  authenticity of the driver's license or identification card", (B) to meet a
+  legal recording requirement, (C) for check services, or "(D) To collect or
+  disclose personal information that is required for reporting,
+  investigating, or preventing fraud, abuse, or material misrepresentation."
+  (a)(3): it "shall not retain or use any of the information obtained by that
+  electronic means for any purpose other than as provided herein." (c):
+  misdemeanor, up to one year or $10,000.
+- "Swipe" and "scan" aren't defined; reading the PDF417 barcode should be
+  assumed to be covered.
+- **Native check:** reading the barcode to check the license is (A)/(D).
+  **Changed in this PR:** the issuing state and expiry month read from the
+  barcode are no longer stored; only yes/no results are kept.
+
+### Texas Transportation Code § 521.126
+
+- **Statute text** (texas.public.law, verified 26 May 2025): (b)(1) accessing
+  or using electronically readable license information, and (b)(2) compiling
+  or maintaining a database of it, are offences unless an exception applies;
+  (c) Class A misdemeanor. (e)(1): (b)(1) "does not apply to a financial
+  institution or a business that … accesses or uses electronically readable
+  information for purposes of identification verification of an individual".
+  (e)(1) doesn't lift (b)(2).
+- **Native check:** reading for identity verification fits (e)(1). **Changed
+  in this PR:** no barcode-derived data is kept per account, so nothing
+  resembling a database under (b)(2).
+
+### California CCPA/CPRA
+
+- **Statute text:** § 1798.140(ae) makes driver's license, state ID and
+  passport numbers "sensitive personal information" (cppa.ca.gov statute PDF).
+- **Official:** the gross-revenue threshold is **$26,625,000**, effective 1 Jan
+  2025 ([CPPA](https://cppa.ca.gov/regulations/cpi_adjustment.html)). The other
+  thresholds (100,000 consumers or households; 50% of revenue from selling or
+  sharing) weren't re-read.
+- **Assessment:** BetterGuest likely isn't a covered "business" yet. If it
+  becomes one: notice at collection, right to limit use of sensitive data, and
+  the CPPA's risk-assessment rules.
+
+### Colorado HB24-1130 (biometric identifiers)
+
+- **Official bill page:** effective 1 July 2025; controllers of biometric
+  identifiers need a public written policy, retention schedule, deletion
+  dates, incident protocol, and notice and consent before collection.
+  Whether it applies below the Colorado Privacy Act thresholds wasn't
+  confirmed (the signed act PDF couldn't be read).
+- **Native check:** not triggered (no biometric identifiers). Vendor selfie
+  checks for Colorado residents: check.
+
+### Washington My Health My Data Act, RCW 19.373
+
+- **Statute text** (app.leg.wa.gov, 29 Nov 2026): "consumer health data"
+  includes "(ix) Biometric data" (.010(8)(b)); "biometric data" includes face
+  imagery "from which an identifier template can be extracted" (.010(4)).
+  Small businesses are covered, with later compliance dates.
+- **Native check:** not triggered. **Vendor selfie checks may be consumer
+  health data** for anyone whose data is collected in Washington; the Act is
+  enforced through the Washington Consumer Protection Act. Check before
+  serving Washington users with a selfie flow.
+
+### Texas Data Privacy and Security Act
+
+- **Secondary** ([Texas AG](https://www.texasattorneygeneral.gov/consumer-protection/file-consumer-complaint/consumer-privacy-rights/texas-data-privacy-and-security-act),
+  [DLA Piper](https://www.dlapiper.com/en-us/insights/publications/2023/05/texass-tough-new-consumer-privacy-law)):
+  SBA-defined small businesses are generally exempt but may not **sell**
+  sensitive data without consent.
+- **Native check:** no data is sold. Not triggered.
+
+## Federal
+
+### FTC Act § 5 and the FTC Policy Statement on Biometric Information (18 May 2023)
+
+- **Official:** [policy statement](https://www.ftc.gov/system/files/ftc_gov/pdf/p225402biometricpolicystatement.pdf).
+  Unsubstantiated claims about a biometric or verification technology's
+  accuracy or effectiveness can be deceptive; failing to assess foreseeable
+  harms can be unfair. Whether it's been withdrawn since wasn't checked.
+- **Native check:** no biometrics, and `VERIFICATION_ASSURANCE.md` limits
+  claims to "ID reviewed". Never say "identity verified", "background
+  checked" or "fraud-proof".
+
+### ADA Title III / WCAG 2.2
+
+- Not re-researched here. Courts have applied Title III to websites unevenly;
+  WCAG 2.2 AA is the working target. The web pages provide an upload
+  alternative and manual review; **a screen-reader audit is still needed.**
+
+### GDPR
+
+- Not assessed. Needed only if EU/UK residents verify.
+
+## What changed because of this research
+
+1. **No license-barcode data is stored** (California 1798.90.1(a)(3), Texas
+   521.126(b)(2), Illinois 6-117.1(a)). Passports aren't DMV documents, so
+   their issuing country and expiry month are still kept for reviewers.
+2. Vendor selfie checks are flagged as the main legal exposure (BIPA, the
+   Washington MHMDA, the Colorado biometric amendment).
+
+## Still to verify
+
+- Colorado HB24-1130's applicability below the CPA thresholds (signed act text).
+- Other states with license-scanning laws (vendor guides list more; not checked).
+- Current status of the FTC biometric policy statement.
+- ADA case law in the Seventh Circuit for websites.
