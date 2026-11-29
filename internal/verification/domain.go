@@ -36,6 +36,11 @@ type Config struct {
 	WebhookSecret  string
 	BaseURL        string
 	FingerprintKey string
+
+	Provider            string
+	StripeKey           string
+	StripeWebhookSecret string
+	WebURL              string
 }
 
 type ReviewState string
@@ -106,6 +111,7 @@ type Inquiry struct {
 	ID           string
 	SessionToken string
 	OneTimeLink  string
+	HostedURL    string
 }
 
 type StartResult struct {
@@ -113,6 +119,7 @@ type StartResult struct {
 	SessionToken string `json:"session_token"`
 	Status       Status `json:"status"`
 	OneTimeLink  string `json:"one_time_link,omitempty"`
+	HostedURL    string `json:"hosted_url,omitempty"`
 }
 
 type WebhookEvent struct {

@@ -129,6 +129,30 @@ The dashboard cannot override a value the config file sets.
     shows it to proof reviewers. Without it, reviewers see "No ID name on file",
     the server has to ask Persona for each pass, and holds it for review when
     that answer has no readable name and birth date.
+  - `TEST_TIME_SKIP=true` is for testing only and goes on this service. It
+    needs a Stripe test key, or the server refuses to start. It lets admins move
+    the dates of bookings between admin accounts, and lets anyone signed in pass
+    their own ID check without a provider, so turn it off before the site opens
+    to the public. Those test passes stay in the database after it is
+    turned off.
+  - Optional Stripe Identity, off by default. `IDENTITY_PROVIDER` is `persona`
+    (default) or `stripe` and picks who runs new ID checks. Persona settings stay
+    required either way, and each existing check is still read and deleted at the
+    provider that made it. `stripe` also needs `APP_WEB_URL`,
+    `STRIPE_IDENTITY_SECRET_KEY` and `STRIPE_IDENTITY_WEBHOOK_SECRET`.
+    - Use a restricted key with Identity verification sessions write access and
+      read access to "Identity Verification Results" and "Recent Detailed
+      Verification Results", so the server can read names and birth dates.
+    - Stripe lets a restricted key read those for 48 hours. Older previews in the
+      admin review need IP restrictions on the key and "All Detailed
+      Verification Results".
+    - Add a separate webhook endpoint, `/api/v1/webhooks/stripe-identity`, with
+      `identity.verification_session.processing`, `.verified`,
+      `.requires_input` and `.canceled`.
+    - Keep the two Stripe settings in place after switching back to `persona`
+      while any Stripe check still has to be read or deleted.
+    - Admin previews show no ID or selfie photos for Stripe checks; open the
+      session in the Stripe dashboard.
   - Optional `ID_FINGERPRINT_KEY` (at least 32 random characters) turns on
     detection of one person on several accounts. Keep it stable: changing it
     stops new checks matching earlier ones.

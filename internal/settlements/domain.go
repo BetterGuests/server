@@ -19,6 +19,24 @@ const (
 const MetadataBookingID = "settlement_booking_id"
 
 const (
+	payoutCurrency  = "usd"
+	activityMonths  = 12
+	maxRecentShown  = 8
+	activityMonth   = "2006-01"
+	payoutsPageSize = 100
+)
+
+type PayoutState string
+
+const (
+	PayoutPending   PayoutState = "pending"
+	PayoutInTransit PayoutState = "in_transit"
+	PayoutPaid      PayoutState = "paid"
+	PayoutFailed    PayoutState = "failed"
+	PayoutCanceled  PayoutState = "canceled"
+)
+
+const (
 	maxListedBlocked       = 100
 	maxResolutionNoteRunes = 500
 	maxRequestBodyBytes    = 4 << 10
@@ -111,6 +129,88 @@ type PayoutStatus struct {
 	Ready         bool `json:"ready"`
 	FeePercent    int  `json:"fee_percent"`
 	FeeFixedCents int  `json:"fee_fixed_cents"`
+}
+
+type BankPayout struct {
+	ID          string      `json:"id"`
+	AmountCents int         `json:"amount_cents"`
+	ArrivesOn   string      `json:"arrives_on"`
+	Status      PayoutState `json:"status"`
+}
+
+type PayoutSchedule struct {
+	Interval    string   `json:"interval"`
+	WeeklyDays  []string `json:"weekly_days"`
+	MonthlyDays []int    `json:"monthly_days"`
+}
+
+type Bank struct {
+	Name  string `json:"name"`
+	Last4 string `json:"last4"`
+}
+
+type HostMoney struct {
+	AvailableCents int
+	ClearingCents  int
+	Payouts        []BankPayout
+	Schedule       PayoutSchedule
+	Bank           *Bank
+}
+
+type StayState string
+
+const (
+	StayInReview StayState = "in_review"
+	StaySending  StayState = "sending"
+	StayOnHold   StayState = "on_hold"
+)
+
+type UnsentStay struct {
+	Due          Due
+	ListingTitle string
+	EndsOn       time.Time
+	Held         bool
+}
+
+type PendingStay struct {
+	BookingID    uuid.UUID `json:"booking_id"`
+	ListingTitle string    `json:"listing_title"`
+	EndsOn       string    `json:"ends_on"`
+	ReviewEndsOn string    `json:"review_ends_on"`
+	PayoutCents  int       `json:"payout_cents"`
+	State        StayState `json:"state"`
+}
+
+type StayReader interface {
+	UnsentStays(ctx context.Context, hostID uuid.UUID, earliestEndsOn, latestEndsOn time.Time) ([]UnsentStay, error)
+}
+
+type MonthSent struct {
+	Month     string `json:"month"`
+	SentCents int    `json:"sent_cents"`
+}
+
+type PayoutActivity struct {
+	HasAccount     bool           `json:"has_account"`
+	Currency       string         `json:"currency"`
+	AvailableCents int            `json:"available_cents"`
+	ClearingCents  int            `json:"clearing_cents"`
+	OnTheWayCents  int            `json:"on_the_way_cents"`
+	SentCents      int            `json:"sent_cents"`
+	StaysCents     int            `json:"stays_cents"`
+	Stays          []PendingStay  `json:"stays"`
+	Months         []MonthSent    `json:"months"`
+	Recent         []BankPayout   `json:"recent"`
+	Schedule       PayoutSchedule `json:"schedule"`
+	Bank           *Bank          `json:"bank"`
+}
+
+type MoneyReader interface {
+	Money(ctx context.Context, accountID string, arrivingSince time.Time) (HostMoney, error)
+}
+
+type ActivityReader interface {
+	Activity(ctx context.Context, hostID uuid.UUID) (PayoutActivity, error)
 }
 
 type BlockedSettlement struct {

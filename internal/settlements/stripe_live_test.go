@@ -143,3 +143,22 @@ func TestSandboxSettlesAStayAndPaysTheHostWhenReady(t *testing.T) {
 	}
 	t.Logf("booking %s ended %s", booking.BookingID, want)
 }
+
+func TestSandboxReadsAHostsMoney(t *testing.T) {
+	gateway := sandboxGateway(t)
+	accountID := os.Getenv("STRIPE_TEST_HOST_ACCOUNT")
+	if accountID == "" {
+		t.Skip("STRIPE_TEST_HOST_ACCOUNT names the sandbox account to read")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	money, err := gateway.Money(ctx, accountID, time.Now().AddDate(-1, 0, 0))
+	if err != nil {
+		t.Fatalf("Money() error = %v", err)
+	}
+	t.Logf("available %d, clearing %d, payouts %d, schedule %+v, bank %+v", money.AvailableCents, money.ClearingCents, len(money.Payouts), money.Schedule, money.Bank)
+	if money.Schedule.Interval == "" {
+		t.Fatalf("a connected account has a payout schedule: %+v", money.Schedule)
+	}
+}

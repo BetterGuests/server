@@ -74,6 +74,11 @@ func configFromLookup(lookup func(string) string) (Config, error) {
 		WebhookSecret:  lookup("PERSONA_WEBHOOK_SECRET"),
 		BaseURL:        lookup("PERSONA_BASE_URL"),
 		FingerprintKey: lookup("ID_FINGERPRINT_KEY"),
+
+		Provider:            strings.ToLower(strings.TrimSpace(lookup("IDENTITY_PROVIDER"))),
+		StripeKey:           lookup("STRIPE_IDENTITY_SECRET_KEY"),
+		StripeWebhookSecret: lookup("STRIPE_IDENTITY_WEBHOOK_SECRET"),
+		WebURL:              strings.TrimRight(strings.TrimSpace(lookup("APP_WEB_URL")), "/"),
 	}
 	for name, value := range map[string]string{
 		"PERSONA_API_KEY":        config.APIKey,
@@ -89,6 +94,27 @@ func configFromLookup(lookup func(string) string) (Config, error) {
 	}
 	if config.BaseURL == "" {
 		config.BaseURL = DefaultPersonaBaseURL
+	}
+	return withProvider(config)
+}
+
+func withProvider(config Config) (Config, error) {
+	switch config.Provider {
+	case "", ProviderPersona:
+		config.Provider = ProviderPersona
+		return config, nil
+	case ProviderStripe:
+	default:
+		return Config{}, fmt.Errorf("IDENTITY_PROVIDER must be %s or %s", ProviderPersona, ProviderStripe)
+	}
+	for name, value := range map[string]string{
+		"STRIPE_IDENTITY_SECRET_KEY":     config.StripeKey,
+		"STRIPE_IDENTITY_WEBHOOK_SECRET": config.StripeWebhookSecret,
+		"APP_WEB_URL":                    config.WebURL,
+	} {
+		if value == "" {
+			return Config{}, fmt.Errorf("%s is required when IDENTITY_PROVIDER is %s", name, ProviderStripe)
+		}
 	}
 	return config, nil
 }
@@ -151,7 +177,7 @@ func (service *VerificationService) start(ctx context.Context, accountID uuid.UU
 	}
 	inquiry, err := create(providerCtx, service.templateID, accountID.String())
 	if err != nil {
-		return StartResult{}, fmt.Errorf("create persona inquiry: %w", err)
+		return StartResult{}, fmt.Errorf("create ID check: %w", err)
 	}
 	now := service.now().UTC()
 	err = service.store.Create(ctx, Verification{
@@ -165,7 +191,7 @@ func (service *VerificationService) start(ctx context.Context, accountID uuid.UU
 	if err != nil {
 		return StartResult{}, fmt.Errorf("record verification: %w", err)
 	}
-	return StartResult{InquiryID: inquiry.ID, SessionToken: inquiry.SessionToken, OneTimeLink: inquiry.OneTimeLink, Status: StatusCreated}, nil
+	return StartResult{InquiryID: inquiry.ID, SessionToken: inquiry.SessionToken, OneTimeLink: inquiry.OneTimeLink, HostedURL: inquiry.HostedURL, Status: StatusCreated}, nil
 }
 
 func (service *VerificationService) requireStartsLeft(ctx context.Context, accountID uuid.UUID) error {

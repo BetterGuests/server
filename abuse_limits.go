@@ -30,6 +30,7 @@ var (
 	idCheckBudget        = middleware.RateLimiterConfig{RequestsPerWindow: 30, Window: time.Hour}
 	checkoutBudget       = middleware.RateLimiterConfig{RequestsPerWindow: 20, Window: time.Hour}
 	waitlistJoinBudget   = middleware.RateLimiterConfig{RequestsPerWindow: 5, Window: time.Hour}
+	payoutActivityBudget = middleware.RateLimiterConfig{RequestsPerWindow: 120, Window: time.Hour}
 )
 
 func accountOrIP(r *http.Request) string {

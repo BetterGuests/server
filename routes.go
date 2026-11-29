@@ -67,6 +67,7 @@ type routeDeps struct {
 	reports             *reports.HTTPHandler
 	feedback            *feedback.HTTPHandler
 	timeSkip            *testskip.HTTPHandler
+	idSkip              *testskip.IDSkipHTTPHandler
 	bans                *bans.HTTPHandler
 	pms                 *pms.HTTPHandler
 	calendars           *calendars.HTTPHandler
@@ -100,6 +101,7 @@ func (deps routeDeps) mountVerification(mux *http.ServeMux) {
 		return
 	}
 	mux.HandleFunc("POST /api/v1/webhooks/persona", deps.verification.PersonaWebhook)
+	mux.HandleFunc("POST /api/v1/webhooks/stripe-identity", deps.verification.StripeIdentityWebhook)
 	mux.Handle("DELETE /api/v1/verification/data", deps.authenticate(http.HandlerFunc(deps.verification.DeleteIDData)))
 	mux.Handle("POST /api/v1/verification/inquiries", deps.authenticate(perAccount(idCheckBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.verification.StartVerification)))))
 }
@@ -266,6 +268,10 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 		api.HandleFunc("GET /api/v1/test/bookings/{booking_id}/time-skip", deps.timeSkip.Stages)
 		api.HandleFunc("POST /api/v1/test/bookings/{booking_id}/time-skip", deps.timeSkip.Skip)
 	}
+	if deps.idSkip != nil {
+		api.HandleFunc("GET /api/v1/test/verification/skip", deps.idSkip.Available)
+		api.HandleFunc("POST /api/v1/test/verification/skip", deps.idSkip.Skip)
+	}
 	api.HandleFunc("GET /api/v1/notifications", deps.inbox.List)
 	api.HandleFunc("POST /api/v1/notifications/read", deps.inbox.MarkAllRead)
 	api.HandleFunc("POST /api/v1/notifications/{notification_id}/read", deps.inbox.MarkRead)
@@ -298,6 +304,7 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.HandleFunc("GET /api/v1/hosting/bookings/{booking_id}/cashback", deps.cashback.GetHostTrip)
 	api.HandleFunc("GET /api/v1/hosting/cashback/pending", deps.cashback.ListPending)
 	api.HandleFunc("GET /api/v1/hosting/payouts", deps.payouts.GetPayouts)
+	api.Handle("GET /api/v1/hosting/payouts/activity", perAccountFunc(payoutActivityBudget, deps.payouts.GetActivity))
 	api.Handle("POST /api/v1/hosting/payouts/onboarding", deps.compliance.RequireAdult(http.HandlerFunc(deps.payouts.StartOnboarding)))
 	api.HandleFunc("GET /api/v1/profile/banner", deps.profiles.GetBanner)
 	if deps.accountDeletion != nil {

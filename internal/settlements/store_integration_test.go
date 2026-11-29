@@ -120,6 +120,30 @@ func TestSettlementAgainstPostgres(t *testing.T) {
 
 	settlement := Settlement{ID: uuid.New(), BookingID: bookingID, GuestID: guestID, HostID: hostID, FeeCents: 7200, CashbackCents: 5000, RefundDueCents: 5000, PayoutCents: 47800, Status: StatusProcessing}
 
+	unsentFor := func(userID uuid.UUID) []UnsentStay {
+		t.Helper()
+		from, _ := time.Parse(time.DateOnly, "2025-01-01")
+		stays, err := store.UnsentStays(ctx, userID, from, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stays
+	}
+
+	t.Run("only the host sees a stay whose payout has not been sent", func(t *testing.T) {
+		stays := unsentFor(hostID)
+		if len(stays) != 1 {
+			t.Fatalf("stays = %+v", stays)
+		}
+		stay := stays[0]
+		if stay.Held || stay.ListingTitle != "Settlement House" || stay.Due.BookingID != bookingID || stay.Due.AmountCents != 60000 || stay.Due.GuestFeeCents != 1515 || len(stay.Due.AcceptedTaskKeys) != 2 || stay.Due.Saved != nil {
+			t.Fatalf("stay = %+v", stay)
+		}
+		if len(unsentFor(guestID)) != 0 || len(unsentFor(strangerID)) != 0 {
+			t.Fatal("someone other than the host saw the payout")
+		}
+	})
+
 	t.Run("a stranger cannot record a settlement", func(t *testing.T) {
 		forged := settlement
 		forged.HostID = strangerID
@@ -143,6 +167,22 @@ func TestSettlementAgainstPostgres(t *testing.T) {
 		}
 	})
 
+	t.Run("a blocked payout is listed as held with its planned amount", func(t *testing.T) {
+		blocked := settlement
+		blocked.Status, blocked.Reason = StatusBlocked, reasonDisputed
+		if err := store.Save(ctx, blocked); err != nil {
+			t.Fatal(err)
+		}
+		stays := unsentFor(hostID)
+		if len(stays) != 1 || !stays[0].Held || stays[0].Due.Saved == nil || stays[0].Due.Saved.PayoutCents != 47800 {
+			t.Fatalf("stays = %+v", stays)
+		}
+		blocked.Status, blocked.Reason = StatusAwaitingHost, ""
+		if err := store.Save(ctx, blocked); err != nil {
+			t.Fatal(err)
+		}
+	})
+
 	t.Run("a settled booking is closed for good", func(t *testing.T) {
 		done := settlement
 		done.Status, done.TransferID = StatusSettled, "tr_"+bookingID.String()
@@ -151,6 +191,9 @@ func TestSettlementAgainstPostgres(t *testing.T) {
 		}
 		if len(window("2025-01-01", "2025-04-01")) != 0 {
 			t.Fatal("settled booking is still due")
+		}
+		if len(unsentFor(hostID)) != 0 {
+			t.Fatal("sent payout is still counted as unsent")
 		}
 		done.Status = StatusProcessing
 		if err := store.Save(ctx, done); err == nil {

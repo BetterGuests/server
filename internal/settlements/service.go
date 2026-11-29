@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -154,6 +155,10 @@ func (service *SettlementService) SettleDue(ctx context.Context) (Report, error)
 }
 
 func (service *SettlementService) plan(due Due) (Settlement, error) {
+	return planSettlement(due, service.newID)
+}
+
+func planSettlement(due Due, newID func() uuid.UUID) (Settlement, error) {
 	if due.Saved != nil {
 		return *due.Saved, nil
 	}
@@ -167,7 +172,7 @@ func (service *SettlementService) plan(due Due) (Settlement, error) {
 	total := max(earned, due.EarlierRefundCents)
 	fee := fees.HostShare(kept)
 	return Settlement{
-		ID:             service.newID(),
+		ID:             newID(),
 		BookingID:      due.BookingID,
 		GuestID:        due.GuestID,
 		HostID:         due.HostID,
@@ -281,10 +286,148 @@ type PayoutService struct {
 	onboarder Onboarder
 	emails    ContactEmails
 	config    Config
+	money     MoneyReader
+	stays     StayReader
+	now       func() time.Time
 }
 
 func NewPayoutService(accounts AccountStore, onboarder Onboarder, emails ContactEmails, config Config) *PayoutService {
-	return &PayoutService{accounts: accounts, onboarder: onboarder, emails: emails, config: config}
+	return &PayoutService{accounts: accounts, onboarder: onboarder, emails: emails, config: config, now: time.Now}
+}
+
+func (service *PayoutService) WithMoney(money MoneyReader) *PayoutService {
+	service.money = money
+	return service
+}
+
+func (service *PayoutService) WithStays(stays StayReader) *PayoutService {
+	service.stays = stays
+	return service
+}
+
+func (service *PayoutService) Activity(ctx context.Context, hostID uuid.UUID) (PayoutActivity, error) {
+	months := trailingMonths(service.now(), activityMonths)
+	empty := PayoutActivity{
+		Currency: payoutCurrency,
+		Months:   emptyMonths(months),
+		Recent:   []BankPayout{},
+		Stays:    []PendingStay{},
+		Schedule: PayoutSchedule{WeeklyDays: []string{}, MonthlyDays: []int{}},
+	}
+	accountID, found, err := service.accounts.HostAccount(ctx, hostID)
+	if err != nil {
+		return PayoutActivity{}, err
+	}
+	if err := service.addUnsentStays(ctx, hostID, &empty); err != nil {
+		return PayoutActivity{}, err
+	}
+	if !found {
+		return empty, nil
+	}
+	money, err := service.money.Money(ctx, accountID, months[0])
+	if err != nil {
+		return PayoutActivity{}, fmt.Errorf("read host money: %w", err)
+	}
+	return summarize(empty, money), nil
+}
+
+func (service *PayoutService) addUnsentStays(ctx context.Context, hostID uuid.UUID, activity *PayoutActivity) error {
+	if !service.config.Enabled {
+		return nil
+	}
+	now := service.now().UTC()
+	unsent, err := service.stays.UnsentStays(ctx, hostID, service.config.StartsOn, now)
+	if err != nil {
+		return fmt.Errorf("list unsent stays: %w", err)
+	}
+	for _, stay := range unsent {
+		schedule := cashback.ScheduleFor(stay.EndsOn)
+		if stay.Due.Currency != payoutCurrency || now.Before(schedule.SettlesAt.Add(-cashback.SettlementDelay)) {
+			continue
+		}
+		settlement, err := planSettlement(stay.Due, uuid.New)
+		if err != nil {
+			return fmt.Errorf("estimate payout for booking %s: %w", stay.Due.BookingID, err)
+		}
+		if settlement.PayoutCents <= 0 {
+			continue
+		}
+		pending := PendingStay{
+			BookingID:    stay.Due.BookingID,
+			ListingTitle: stay.ListingTitle,
+			EndsOn:       stay.EndsOn.Format(time.DateOnly),
+			ReviewEndsOn: schedule.SettlesAt.UTC().Format(time.DateOnly),
+			PayoutCents:  settlement.PayoutCents,
+			State:        stayState(stay.Held, now, schedule.SettlesAt),
+		}
+		if pending.State != StayOnHold {
+			activity.StaysCents += pending.PayoutCents
+		}
+		activity.Stays = append(activity.Stays, pending)
+	}
+	return nil
+}
+
+func stayState(held bool, now, settlesAt time.Time) StayState {
+	switch {
+	case held:
+		return StayOnHold
+	case now.Before(settlesAt):
+		return StayInReview
+	}
+	return StaySending
+}
+
+func trailingMonths(now time.Time, count int) []time.Time {
+	current := time.Date(now.UTC().Year(), now.UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
+	months := make([]time.Time, count)
+	for index := range months {
+		months[index] = current.AddDate(0, index-count+1, 0)
+	}
+	return months
+}
+
+func emptyMonths(months []time.Time) []MonthSent {
+	empty := make([]MonthSent, len(months))
+	for index, month := range months {
+		empty[index] = MonthSent{Month: month.Format(activityMonth)}
+	}
+	return empty
+}
+
+func summarize(activity PayoutActivity, money HostMoney) PayoutActivity {
+	activity.HasAccount = true
+	activity.AvailableCents = money.AvailableCents
+	activity.ClearingCents = money.ClearingCents
+	activity.Bank = money.Bank
+	activity.Schedule = money.Schedule
+
+	monthIndex := make(map[string]int, len(activity.Months))
+	for index, month := range activity.Months {
+		monthIndex[month.Month] = index
+	}
+	for _, payout := range money.Payouts {
+		switch payout.Status {
+		case PayoutPending, PayoutInTransit:
+			activity.OnTheWayCents += payout.AmountCents
+		case PayoutPaid:
+			if index, ok := monthIndex[monthOf(payout.ArrivesOn)]; ok {
+				activity.Months[index].SentCents += payout.AmountCents
+				activity.SentCents += payout.AmountCents
+			}
+		}
+	}
+
+	recent := slices.Clone(money.Payouts)
+	slices.SortStableFunc(recent, func(first, second BankPayout) int {
+		return strings.Compare(second.ArrivesOn, first.ArrivesOn)
+	})
+	activity.Recent = append(activity.Recent, recent[:min(len(recent), maxRecentShown)]...)
+	return activity
+}
+
+func monthOf(day string) string {
+	return day[:min(len(day), len(activityMonth))]
 }
 
 func (service *PayoutService) Status(ctx context.Context, hostID uuid.UUID) (PayoutStatus, error) {

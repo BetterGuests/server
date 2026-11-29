@@ -104,13 +104,13 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		return routeDeps{}, fmt.Errorf("persona configuration: %w", err)
 	}
 	verificationStore := verification.NewPostgresVerificationStore(pool)
-	personaClient := verification.NewPersonaClient(personaConfig, nil)
+	identityProviders := verification.NewProviderRouter(personaConfig)
 	verificationService := verification.NewVerificationService(
 		verificationStore,
-		personaClient,
+		identityProviders,
 		personaConfig,
 	).WithConsents(complianceService)
-	deletionService := verification.NewDeletionService(verificationStore, personaClient)
+	deletionService := verification.NewDeletionService(verificationStore, identityProviders)
 
 	currentVerifier := verification.NewCurrentVerifier(verificationStore)
 	if personaConfig.FingerprintKey == "" {
@@ -199,7 +199,8 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		settlements.NewStripeGateway(paymentConfig.SecretKey),
 		accountEmails{accounts: accountStore, fetcher: nameFetcher},
 		settlementConfig,
-	)
+	).WithMoney(settlements.NewStripeGateway(paymentConfig.SecretKey)).
+		WithStays(settlements.NewPostgresSettlementStore(pool))
 
 	listingStore := listings.NewPostgresListingStore(pool)
 	timeZoneService, err := timezones.NewTimeZoneService()
@@ -276,10 +277,11 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 			WithReceiver(messages.TypingEventKind, messages.NewTypingReceiver(messageService)),
 		cashback: cashback.NewHTTPHandler(cashbackService, cashbackService, cashbackService, cashbackService, cashbackService).
 			WithPlans(cashbackService),
-		verification: verification.NewHTTPHandler(verificationService, verificationService).WithStatusReader(verificationStore).WithReconciler(verificationService).WithDeletion(deletionService).
-			WithReviews(verification.NewReviewService(verificationStore).WithInquiries(verificationStore, personaClient)),
+		verification: withStripeIdentity(verification.NewHTTPHandler(verificationService, verificationService).WithStatusReader(verificationStore).WithReconciler(verificationService).WithDeletion(deletionService).
+			WithReviews(verification.NewReviewService(verificationStore).WithInquiries(verificationStore, identityProviders)), personaConfig, verificationService),
 		payments: payments.NewHTTPHandler(paymentService, paymentService),
 		payouts: settlements.NewHTTPHandler(payoutService, payoutService).
+			WithActivity(payoutService).
 			WithBlockedReviewer(settlements.NewSettlementReviewService(
 				settlements.NewPostgresSettlementStore(pool),
 				settlements.NewStripeGateway(paymentConfig.SecretKey),
@@ -303,6 +305,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		pms:          pms.NewHTTPHandler(importService).WithSignIns(signInService),
 		feedback:     feedback.NewHTTPHandler(feedbackService, feedbackService),
 		timeSkip:     timeSkip,
+		idSkip:       buildIDSkip(pool, verificationStore, timeSkip != nil),
 		bans:         bans.NewHTTPHandler(bans.NewBanService(banStore, proofService, realtimeService)),
 	}, nil
 }
@@ -314,6 +317,14 @@ func buildTimeSkip(pool *pgxpool.Pool, stayService *stays.StayService, stripeKey
 	}
 	slog.Warn("test time skip is on: admins can move the dates of bookings between admin accounts")
 	return testskip.NewHTTPHandler(testskip.NewTimeSkipService(testskip.NewPostgresTimeSkipStore(pool), stayService)), nil
+}
+
+func buildIDSkip(pool *pgxpool.Pool, passes testskip.PassRecorder, enabled bool) *testskip.IDSkipHTTPHandler {
+	if !enabled {
+		return nil
+	}
+	slog.Warn("test ID skip is on: anyone signed in can pass their own ID check without a provider")
+	return testskip.NewIDSkipHTTPHandler(testskip.NewIDSkipService(passes))
 }
 
 func buildPropertyImport(listingStore *listings.PostgresListingStore, listingService *listings.ListingService) (*pms.ImportService, *pms.SignInService, error) {
@@ -606,6 +617,14 @@ func buildProofScan(pool *pgxpool.Pool) *proofscan.Service {
 	return proofscan.NewService(proofscan.NewPostgresStore(pool, proofscan.AutoApproveEnabled(os.Getenv)), reader, proofscan.NewCommandExtractor())
 }
 
+func withStripeIdentity(handler *verification.HTTPHandler, config verification.Config, service *verification.VerificationService) *verification.HTTPHandler {
+	if config.StripeKey == "" || config.StripeWebhookSecret == "" {
+		return handler
+	}
+	sessions := verification.NewStripeIdentityClient(config)
+	return handler.WithStripeIdentity(verification.NewStripeIdentityWebhooks(config.StripeWebhookSecret, sessions, service))
+}
+
 func buildVerificationPauses(pool *pgxpool.Pool) *verification.VerificationPauseService {
 	return verification.NewVerificationPauseService(verification.NewPostgresVerificationStore(pool))
 }
@@ -616,9 +635,9 @@ func buildInquiryRecheck(pool *pgxpool.Pool) (*verification.RecheckService, erro
 		return nil, fmt.Errorf("persona configuration: %w", err)
 	}
 	store := verification.NewPostgresVerificationStore(pool)
-	personaClient := verification.NewPersonaClient(personaConfig, nil)
-	service := verification.NewVerificationService(store, personaClient, personaConfig)
-	return verification.NewRecheckService(store, personaClient, service), nil
+	identityProviders := verification.NewProviderRouter(personaConfig)
+	service := verification.NewVerificationService(store, identityProviders, personaConfig)
+	return verification.NewRecheckService(store, identityProviders, service), nil
 }
 
 func buildRedactionService(pool *pgxpool.Pool) (*verification.RedactionService, error) {
@@ -632,7 +651,7 @@ func buildRedactionService(pool *pgxpool.Pool) (*verification.RedactionService, 
 	}
 	return verification.NewRedactionService(
 		verification.NewPostgresVerificationStore(pool),
-		verification.NewPersonaClient(personaConfig, nil),
+		verification.NewProviderRouter(personaConfig),
 		redactionConfig,
 	), nil
 }

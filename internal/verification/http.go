@@ -23,6 +23,7 @@ const (
 	replaceQueryParam   = "replace"
 	inquiryQueryParam   = "inquiry_id"
 	handoffQueryParam   = "handoff"
+	stripeSignatureName = "Stripe-Signature"
 )
 
 type HTTPHandler struct {
@@ -32,6 +33,12 @@ type HTTPHandler struct {
 	deletion  IDDeleter
 	reviews   IdentityReviewer
 	lookups   Reconciler
+	stripe    WebhookProcessor
+}
+
+func (handler *HTTPHandler) WithStripeIdentity(processor WebhookProcessor) *HTTPHandler {
+	handler.stripe = processor
+	return handler
 }
 
 type Reconciler interface {
@@ -189,15 +196,27 @@ func (handler *HTTPHandler) startHandoff(r *http.Request, accountID uuid.UUID, r
 }
 
 func (handler *HTTPHandler) PersonaWebhook(w http.ResponseWriter, r *http.Request) {
+	receiveWebhook(w, r, "Persona", signatureHeaderName, handler.processor)
+}
+
+func (handler *HTTPHandler) StripeIdentityWebhook(w http.ResponseWriter, r *http.Request) {
+	if handler.stripe == nil {
+		writeError(w, http.StatusNotFound, "Stripe Identity is not set up")
+		return
+	}
+	receiveWebhook(w, r, "Stripe Identity", stripeSignatureName, handler.stripe)
+}
+
+func receiveWebhook(w http.ResponseWriter, r *http.Request, source, signatureName string, processor WebhookProcessor) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhookBodyBytes))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	err = handler.processor.HandleWebhook(r.Context(), r.Header.Get(signatureHeaderName), body)
+	err = processor.HandleWebhook(r.Context(), r.Header.Get(signatureName), body)
 	switch {
 	case errors.Is(err, ErrInvalidSignature):
-		slog.Warn("Persona webhook rejected", "remote_addr", r.RemoteAddr)
+		slog.Warn("ID check webhook rejected", "source", source, "remote_addr", r.RemoteAddr)
 		writeError(w, http.StatusUnauthorized, "invalid signature")
 		return
 	case errors.Is(err, ErrInvalidPayload):
@@ -207,7 +226,7 @@ func (handler *HTTPHandler) PersonaWebhook(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusNotFound, "inquiry not found")
 		return
 	case err != nil:
-		slog.Error("Persona webhook", "error", err)
+		slog.Error("ID check webhook", "source", source, "error", err)
 		writeError(w, http.StatusInternalServerError, "could not process webhook")
 		return
 	}

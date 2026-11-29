@@ -159,5 +159,5 @@ func (service *VerificationService) resume(ctx context.Context, inquiryID string
 		slog.Warn("Resume open ID check", "inquiry_id", inquiryID, "error", err)
 		return StartResult{}, false
 	}
-	return StartResult{InquiryID: inquiryID, SessionToken: inquiry.SessionToken, Status: StatusCreated}, true
+	return StartResult{InquiryID: inquiryID, SessionToken: inquiry.SessionToken, HostedURL: inquiry.HostedURL, Status: StatusCreated}, true
 }

@@ -56,6 +56,70 @@ func (store *PostgresSettlementStore) ListDue(ctx context.Context, earliestEndsO
 	return due, nil
 }
 
+func (store *PostgresSettlementStore) UnsentStays(ctx context.Context, hostID uuid.UUID, earliestEndsOn, latestEndsOn time.Time) ([]UnsentStay, error) {
+	var stays []UnsentStay
+	err := db.WithUserTx(ctx, store.DB, hostID.String(), func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT b.id, l.title, b.ends_on, p.guest_id, p.amount_cents, p.guest_fee_cents, p.currency,
+			        ARRAY(
+			            SELECT t.task_key FROM app.booking_task_submissions t
+			            WHERE t.booking_id = b.id AND t.status IN ('checking', 'approved')
+			        ),
+			        COALESCE((
+			            SELECT sum(f.amount_cents) FROM app.booking_bundle_refunds f
+			            WHERE f.booking_id = b.id AND f.status = 'succeeded'
+			        ), 0)::integer,
+			        COALESCE(c.refund_cents, 0) + COALESCE(r.refund_cents, 0),
+			        b.chore_plan, s.id, s.fee_cents, s.cashback_cents, s.refund_due_cents, s.payout_cents,
+			        COALESCE(s.status = 'blocked', false)
+			        OR COALESCE(c.refund_status = 'pending', false)
+			        OR (r.booking_id IS NOT NULL AND (r.status <> 'resolved' OR r.refund_status = 'pending'))
+			        OR app.listing_taken_down(b.listing_id)
+			        OR app.is_banned(p.host_id)
+			 FROM app.bookings b
+			 JOIN app.listings l ON l.id = b.listing_id AND l.host_id = $1
+			 JOIN app.payments p ON p.booking_id = b.id AND p.host_id = $1 AND p.status = 'succeeded'
+			 LEFT JOIN app.booking_settlements s ON s.booking_id = b.id
+			 LEFT JOIN app.booking_cancellations c ON c.booking_id = b.id
+			 LEFT JOIN app.stay_reports r ON r.booking_id = b.id
+			 WHERE (
+			       b.status IN ('confirmed', 'completed')
+			       OR (b.status = 'cancelled' AND c.refund_cents < c.amount_cents)
+			   )
+			   AND b.ends_on BETWEEN $2 AND $3
+			   AND (s.id IS NULL OR (s.status <> 'settled' AND s.stripe_transfer_id IS NULL))
+			 ORDER BY b.ends_on, b.id`,
+			hostID, earliestEndsOn, latestEndsOn)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			stay := UnsentStay{Due: Due{HostID: hostID}}
+			var settlementID *uuid.UUID
+			var fee, total, refundDue, payout *int
+			if err := rows.Scan(&stay.Due.BookingID, &stay.ListingTitle, &stay.EndsOn, &stay.Due.GuestID,
+				&stay.Due.AmountCents, &stay.Due.GuestFeeCents, &stay.Due.Currency, &stay.Due.AcceptedTaskKeys,
+				&stay.Due.EarlierRefundCents, &stay.Due.AdjustmentCents, &stay.Due.ChorePlan, &settlementID,
+				&fee, &total, &refundDue, &payout, &stay.Held); err != nil {
+				return err
+			}
+			if settlementID != nil {
+				stay.Due.Saved = &Settlement{
+					ID: *settlementID, BookingID: stay.Due.BookingID, GuestID: stay.Due.GuestID, HostID: hostID,
+					FeeCents: *fee, CashbackCents: *total, RefundDueCents: *refundDue, PayoutCents: *payout,
+				}
+			}
+			stays = append(stays, stay)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list unsent stays: %w", err)
+	}
+	return stays, nil
+}
+
 func (store *PostgresSettlementStore) Save(ctx context.Context, settlement Settlement) error {
 	return db.WithUserTx(ctx, store.DB, settlement.HostID.String(), func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,

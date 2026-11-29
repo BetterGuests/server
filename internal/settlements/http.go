@@ -12,9 +12,10 @@ import (
 )
 
 type HTTPHandler struct {
-	reader  PayoutReader
-	starter PayoutStarter
-	blocked BlockedReviewer
+	reader   PayoutReader
+	starter  PayoutStarter
+	blocked  BlockedReviewer
+	activity ActivityReader
 }
 
 func NewHTTPHandler(reader PayoutReader, starter PayoutStarter) *HTTPHandler {
@@ -24,6 +25,25 @@ func NewHTTPHandler(reader PayoutReader, starter PayoutStarter) *HTTPHandler {
 func (handler *HTTPHandler) WithBlockedReviewer(blocked BlockedReviewer) *HTTPHandler {
 	handler.blocked = blocked
 	return handler
+}
+
+func (handler *HTTPHandler) WithActivity(activity ActivityReader) *HTTPHandler {
+	handler.activity = activity
+	return handler
+}
+
+func (handler *HTTPHandler) GetActivity(w http.ResponseWriter, r *http.Request) {
+	hostID, ok := accounts.UserID(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	activity, err := handler.activity.Activity(r.Context(), hostID)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, activity)
 }
 
 func (handler *HTTPHandler) ListBlocked(w http.ResponseWriter, r *http.Request) {
