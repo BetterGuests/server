@@ -149,3 +149,35 @@ func TestFailsClosedWhenTheServiceIsDownOrRedirects(t *testing.T) {
 		t.Fatalf("a signed request followed a redirect: elsewhere %d, code %d", elsewhere, moved.Code)
 	}
 }
+
+func TestReviewRoutesForwardOnlyWellFormedIDs(t *testing.T) {
+	var paths []string
+	handler, closeService := handlerFor(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte{0xFF, 0xD8, 0xFF})
+	}))
+	defer closeService()
+	reviewer, sessionID, documentID := uuid.New(), uuid.New(), uuid.New()
+
+	photo := httptest.NewRequest(http.MethodGet, "/x", nil)
+	photo.SetPathValue("session_id", sessionID.String())
+	photo.SetPathValue("document_id", documentID.String())
+	photoResponse := httptest.NewRecorder()
+	handler.ReviewPhoto(photoResponse, asAccount(photo, reviewer))
+	if photoResponse.Code != http.StatusOK || photoResponse.Header().Get("Content-Type") != "image/jpeg" ||
+		photoResponse.Header().Get("Cache-Control") != "no-store" || photoResponse.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("photo: %d %v", photoResponse.Code, photoResponse.Header())
+	}
+
+	traversal := httptest.NewRequest(http.MethodGet, "/x", nil)
+	traversal.SetPathValue("session_id", sessionID.String())
+	traversal.SetPathValue("document_id", "../../sessions")
+	traversalResponse := httptest.NewRecorder()
+	handler.ReviewPhoto(traversalResponse, asAccount(traversal, reviewer))
+
+	if traversalResponse.Code != http.StatusNotFound || len(paths) != 1 ||
+		paths[0] != "/internal/v1/reviews/"+sessionID.String()+"/documents/"+documentID.String() {
+		t.Fatalf("traversal %d, forwarded %v", traversalResponse.Code, paths)
+	}
+}
