@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"unicode/utf8"
 
@@ -25,6 +26,54 @@ const verifiedStatus = "verified"
 
 type userGetter interface {
 	Get(ctx context.Context, id string) (*clerk.User, error)
+}
+
+type AccountSignIn struct {
+	CanDelete bool
+	Emails    []string
+}
+
+type ClerkAccountRemover struct{ users userRemover }
+
+type userRemover interface {
+	Get(ctx context.Context, id string) (*clerk.User, error)
+	Delete(ctx context.Context, id string) (*clerk.DeletedResource, error)
+}
+
+func NewClerkAccountRemover(cfg ClerkConfig) (*ClerkAccountRemover, error) {
+	if cfg.SecretKey == "" {
+		return nil, errors.New("clerk secret key is required")
+	}
+	client := user.NewClient(&clerk.ClientConfig{
+		BackendConfig: clerk.BackendConfig{Key: &cfg.SecretKey},
+	})
+	return &ClerkAccountRemover{users: client}, nil
+}
+
+func (remover *ClerkAccountRemover) SignIn(ctx context.Context, clerkUserID string) (AccountSignIn, error) {
+	profile, err := remover.users.Get(ctx, clerkUserID)
+	if err != nil {
+		return AccountSignIn{}, fmt.Errorf("fetch clerk user: %w", err)
+	}
+	signIn := AccountSignIn{CanDelete: profile.DeleteSelfEnabled}
+	for _, address := range profile.EmailAddresses {
+		if address.Verification != nil && address.Verification.Status == verifiedStatus {
+			signIn.Emails = append(signIn.Emails, address.EmailAddress)
+		}
+	}
+	return signIn, nil
+}
+
+func (remover *ClerkAccountRemover) Remove(ctx context.Context, clerkUserID string) error {
+	_, err := remover.users.Delete(ctx, clerkUserID)
+	var apiError *clerk.APIErrorResponse
+	if errors.As(err, &apiError) && apiError.HTTPStatusCode == http.StatusNotFound {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("delete clerk user: %w", err)
+	}
+	return nil
 }
 
 type PublicProfile struct {

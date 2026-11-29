@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/accountdeletion"
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
 	"github.com/BetterGuests/BetterGuests-Server/internal/auth"
 	"github.com/BetterGuests/BetterGuests-Server/internal/automessages"
@@ -75,7 +76,10 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		return routeDeps{}, fmt.Errorf("clerk configuration: %w", err)
 	}
 	banStore := bans.NewPostgresBanStore(pool)
-	authService := auth.NewAuthService(clerkVerifier, newNamingProvisioner(accountService, nameFetcher, accountStore)).WithBans(banStore)
+	deletionStore := accountdeletion.NewPostgresAccountDeletionStore(pool)
+	authService := auth.NewAuthService(clerkVerifier, newNamingProvisioner(accountService, nameFetcher, accountStore)).
+		WithBans(banStore).
+		WithDeletions(deletionStore)
 	authenticator := auth.NewAuthenticator(authService)
 	realtimeService := realtime.NewRealtimeService()
 
@@ -236,10 +240,28 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 
 	profileService := profiles.NewProfileService(profiles.NewPostgresProfileStore(pool), bannerObjectsFrom(objectStore))
 
+	accountRemover, err := auth.NewClerkAccountRemover(clerkConfig)
+	if err != nil {
+		return routeDeps{}, fmt.Errorf("clerk configuration: %w", err)
+	}
+	accountDeletionService := accountdeletion.NewAccountDeletionService(accountdeletion.Dependencies{
+		Store:     deletionStore,
+		SignIns:   clerkSignIns{accountRemover},
+		Canceller: cancellationService,
+		Payouts: hostPayouts{
+			accounts: settlements.NewPostgresSettlementStore(pool),
+			gateway:  settlements.NewStripeGateway(paymentConfig.SecretKey),
+		},
+		IDData:       idData{deletionService},
+		Disconnector: realtimeService,
+	})
+
 	return routeDeps{
-		database:     pool,
-		origins:      origins,
-		authenticate: authenticator.Middleware,
+		accountDeletion:     accountdeletion.NewHTTPHandler(accountDeletionService),
+		accountDeletionJobs: accountDeletionService,
+		database:            pool,
+		origins:             origins,
+		authenticate:        authenticator.Middleware,
 		listings: listings.NewHTTPHandler(listingService).
 			WithPublisher(listingService).
 			WithMedia(listingService).

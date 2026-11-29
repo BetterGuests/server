@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/accountdeletion"
 	"github.com/BetterGuests/BetterGuests-Server/internal/automessages"
 	"github.com/BetterGuests/BetterGuests-Server/internal/availability"
 	"github.com/BetterGuests/BetterGuests-Server/internal/bans"
@@ -36,38 +37,40 @@ import (
 )
 
 type routeDeps struct {
-	database      databasePinger
-	origins       []string
-	authenticate  func(http.Handler) http.Handler
-	listings      *listings.HTTPHandler
-	proofs        *proofs.HTTPHandler
-	nearby        *nearby.HTTPHandler
-	reviews       *reviews.HTTPHandler
-	bookings      *bookings.HTTPHandler
-	cashback      *cashback.HTTPHandler
-	verification  *verification.HTTPHandler
-	payments      *payments.HTTPHandler
-	payouts       *settlements.HTTPHandler
-	compliance    *compliance.HTTPHandler
-	profiles      *profiles.HTTPHandler
-	messages      *messages.HTTPHandler
-	realtime      *realtime.HTTPHandler
-	waitlist      *waitlist.HTTPHandler
-	availability  *availability.HTTPHandler
-	stays         *stays.HTTPHandler
-	autoMessages  *automessages.HTTPHandler
-	inbox         *notifications.HTTPHandler
-	tripUpdates   backgroundJob
-	cancellations *cancellations.HTTPHandler
-	userMap       *usermap.HTTPHandler
-	teamEvents    *teamevents.HTTPHandler
-	reports       *reports.HTTPHandler
-	feedback      *feedback.HTTPHandler
-	timeSkip      *testskip.HTTPHandler
-	bans          *bans.HTTPHandler
-	pms           *pms.HTTPHandler
-	calendars     *calendars.HTTPHandler
-	calendarSync  backgroundJob
+	database            databasePinger
+	origins             []string
+	authenticate        func(http.Handler) http.Handler
+	accountDeletion     *accountdeletion.HTTPHandler
+	accountDeletionJobs *accountdeletion.AccountDeletionService
+	listings            *listings.HTTPHandler
+	proofs              *proofs.HTTPHandler
+	nearby              *nearby.HTTPHandler
+	reviews             *reviews.HTTPHandler
+	bookings            *bookings.HTTPHandler
+	cashback            *cashback.HTTPHandler
+	verification        *verification.HTTPHandler
+	payments            *payments.HTTPHandler
+	payouts             *settlements.HTTPHandler
+	compliance          *compliance.HTTPHandler
+	profiles            *profiles.HTTPHandler
+	messages            *messages.HTTPHandler
+	realtime            *realtime.HTTPHandler
+	waitlist            *waitlist.HTTPHandler
+	availability        *availability.HTTPHandler
+	stays               *stays.HTTPHandler
+	autoMessages        *automessages.HTTPHandler
+	inbox               *notifications.HTTPHandler
+	tripUpdates         backgroundJob
+	cancellations       *cancellations.HTTPHandler
+	userMap             *usermap.HTTPHandler
+	teamEvents          *teamevents.HTTPHandler
+	reports             *reports.HTTPHandler
+	feedback            *feedback.HTTPHandler
+	timeSkip            *testskip.HTTPHandler
+	bans                *bans.HTTPHandler
+	pms                 *pms.HTTPHandler
+	calendars           *calendars.HTTPHandler
+	calendarSync        backgroundJob
 }
 
 type backgroundJob interface {
@@ -297,6 +300,10 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.HandleFunc("GET /api/v1/hosting/payouts", deps.payouts.GetPayouts)
 	api.Handle("POST /api/v1/hosting/payouts/onboarding", deps.compliance.RequireAdult(http.HandlerFunc(deps.payouts.StartOnboarding)))
 	api.HandleFunc("GET /api/v1/profile/banner", deps.profiles.GetBanner)
+	if deps.accountDeletion != nil {
+		api.HandleFunc("GET /api/v1/account/deletion", deps.accountDeletion.Preview)
+		api.HandleFunc("DELETE /api/v1/account", deps.accountDeletion.Delete)
+	}
 	api.HandleFunc("POST /api/v1/profile/banner/upload", deps.profiles.RequestUpload)
 	api.HandleFunc("PUT /api/v1/profile/banner", deps.profiles.SaveBanner)
 	api.HandleFunc("DELETE /api/v1/profile/banner", deps.profiles.RemoveBanner)

@@ -14,6 +14,8 @@ var (
 	ErrUnauthenticated = errors.New("authentication required")
 	ErrBanned          = errors.New("your account is suspended")
 
+	errAccountDeleted = fmt.Errorf("%w: the account was deleted", ErrUnauthenticated)
+
 	errUnknownSigningKey = errors.New("unknown clerk signing key")
 )
 
@@ -21,6 +23,7 @@ type AuthService struct {
 	verifier    TokenVerifier
 	provisioner AccountProvisioner
 	bans        BanChecker
+	deletions   DeletionChecker
 }
 
 func NewAuthService(verifier TokenVerifier, provisioner AccountProvisioner) *AuthService {
@@ -29,6 +32,11 @@ func NewAuthService(verifier TokenVerifier, provisioner AccountProvisioner) *Aut
 
 func (service *AuthService) WithBans(bans BanChecker) *AuthService {
 	service.bans = bans
+	return service
+}
+
+func (service *AuthService) WithDeletions(deletions DeletionChecker) *AuthService {
+	service.deletions = deletions
 	return service
 }
 
@@ -53,10 +61,27 @@ func (service *AuthService) Authenticate(ctx context.Context, authorization stri
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("provision account: %w", err)
 	}
+	if err := service.refuseDeleted(ctx, accountID); err != nil {
+		return uuid.Nil, err
+	}
 	if err := service.refuseBanned(ctx, accountID); err != nil {
 		return uuid.Nil, err
 	}
 	return accountID, nil
+}
+
+func (service *AuthService) refuseDeleted(ctx context.Context, accountID uuid.UUID) error {
+	if service.deletions == nil {
+		return nil
+	}
+	deleted, err := service.deletions.IsDeleted(ctx, accountID)
+	if err != nil {
+		return fmt.Errorf("check account deletion: %w", err)
+	}
+	if deleted {
+		return errAccountDeleted
+	}
+	return nil
 }
 
 func (service *AuthService) refuseBanned(ctx context.Context, accountID uuid.UUID) error {

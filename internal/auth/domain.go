@@ -40,6 +40,10 @@ type AccountProvisioner interface {
 	EnsureAccount(ctx context.Context, identity accounts.Identity) (uuid.UUID, error)
 }
 
+type DeletionChecker interface {
+	IsDeleted(ctx context.Context, accountID uuid.UUID) (bool, error)
+}
+
 type BanChecker interface {
 	IsBanned(ctx context.Context, accountID uuid.UUID) (bool, error)
 }
