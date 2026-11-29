@@ -15,6 +15,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/verification"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -69,6 +70,26 @@ func TestMoneyBackWorkflowAgainstPostgres(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+
+	t.Run("rows copied from a booking must match that booking", func(t *testing.T) {
+		refused := func(t *testing.T, actorID uuid.UUID, query string, args ...any) {
+			t.Helper()
+			err := db.WithUserTx(ctx, pool, actorID.String(), func(tx pgx.Tx) error {
+				_, err := tx.Exec(ctx, query, args...)
+				return err
+			})
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != insufficientPrivilegeCode {
+				t.Fatalf("expected a row-level security refusal, got %v", err)
+			}
+		}
+		insertPayment := `INSERT INTO app.payments (id, booking_id, guest_id, host_id, stripe_payment_intent_id, amount_cents, currency, status)
+			VALUES ($1, $2, $3, $4, $5, 100, 'usd', 'pending')`
+		refused(t, strangerID, insertPayment, uuid.New(), bookingID, strangerID, hostID, "pi_"+uuid.NewString())
+		refused(t, guestID, insertPayment, uuid.New(), bookingID, guestID, strangerID, "pi_"+uuid.NewString())
+		refused(t, strangerID, `INSERT INTO app.booking_task_submissions (id, booking_id, guest_id, task_key, photo_url, status, created_at, updated_at)
+			VALUES ($1, $2, $3, 'strip_beds', 'cashback/x.jpg', 'checking', now(), now())`, uuid.New(), bookingID, strangerID)
+	})
 
 	t.Run("a booking keeps the chores it was made with", func(t *testing.T) {
 		store := NewPostgresCashbackStore(pool)
