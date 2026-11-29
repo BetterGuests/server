@@ -6,7 +6,7 @@
 > |---|---|
 > | Type | Legal research (draft, by an engineer) |
 > | Legal review | **Not reviewed by a lawyer. Not legal advice.** Nothing here states that BetterGuest complies with any law. |
-> | Code | Describes server PRs #17–#27 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
+> | Code | Describes server PRs #17–#28 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
 > | Verified | Statute text read from ilga.gov on 29 Nov 2026. |
 > | Not verified | Case law status; whether human photo review is outside BIPA (counsel, question 1). |
 > | Last updated | 29 November 2026 |

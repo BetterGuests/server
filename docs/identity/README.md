@@ -4,7 +4,7 @@
 > **None of them has been reviewed by a lawyer, and none of them is legal
 > advice.** Nothing in this folder states that BetterGuest complies with any
 > law. The feature they describe is **not merged, not deployed, and switched
-> off** (server PRs #17–#27, web PR #7). Each document starts with a status
+> off** (server PRs #17–#28, web PR #7). Each document starts with a status
 > block saying what has and hasn't been verified.
 
 ## Status at a glance
@@ -22,6 +22,7 @@
 | [PRIVACY_IMPACT_ASSESSMENT](PRIVACY_IMPACT_ASSESSMENT.md) | Privacy assessment (draft) | none | describes built system | **not signed off** |
 | [REGULATORY_MATRIX](REGULATORY_MATRIX.md) | Legal research by an engineer | none | statute quotes as dated | applicability is for counsel |
 | [BIPA_ASSESSMENT](BIPA_ASSESSMENT.md) | Legal research by an engineer | none | statute text as dated | human photo review question |
+| [PERSONA_REPLACEMENT](PERSONA_REPLACEMENT.md) | Migration plan (draft) | none | switch tested | never run on staging |
 | [LEGAL_REVIEW_CHECKLIST](LEGAL_REVIEW_CHECKLIST.md) | Release gates | **gates open** | engineering gates | all legal gates |
 
 ## Labels used in these documents

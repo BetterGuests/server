@@ -262,9 +262,14 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 	if err != nil {
 		return routeDeps{}, err
 	}
+	nativeIDOnly, err := identityproxy.NativeOnlyFromLookup(os.Getenv, identityHandler != nil)
+	if err != nil {
+		return routeDeps{}, fmt.Errorf("identity configuration: %w", err)
+	}
 
 	return routeDeps{
 		identity:            identityHandler,
+		nativeIDOnly:        nativeIDOnly,
 		accountDeletion:     accountdeletion.NewHTTPHandler(accountDeletionService),
 		accountDeletionJobs: accountDeletionService,
 		database:            pool,

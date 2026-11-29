@@ -6,7 +6,7 @@
 > |---|---|
 > | Type | Operations runbook (draft) |
 > | Legal review | **Not reviewed by a lawyer. Not legal advice.** Nothing here states that BetterGuest complies with any law. Breach-notice duties are for counsel to confirm. |
-> | Code | Describes server PRs #17–#27 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
+> | Code | Describes server PRs #17–#28 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
 > | Verified | The containment switches (env vars, scale to 0, legal hold) exist in code. |
 > | Not verified | **Never exercised**: no drill has been run. |
 > | Last updated | 29 November 2026 |

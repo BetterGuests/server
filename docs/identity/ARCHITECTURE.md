@@ -6,7 +6,7 @@
 > |---|---|
 > | Type | Engineering design |
 > | Legal review | **Not reviewed by a lawyer. Not legal advice.** Nothing here states that BetterGuest complies with any law. |
-> | Code | Describes server PRs #17–#27 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
+> | Code | Describes server PRs #17–#28 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
 > | Verified | Matches the code in the PRs (checked 29 Nov 2026). |
 > | Not verified | Never run on Railway; no staging environment yet. |
 > | Last updated | 29 November 2026 |

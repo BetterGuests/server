@@ -438,6 +438,36 @@ func TestNativeIdentityExpiredHandoffAndStaleSessions(t *testing.T) {
 	}
 }
 
+func TestNativeIdentityStaleApprovalCanVerifyAgain(t *testing.T) {
+	f := newFixture(t)
+	ids := f.accounts(t, 2)
+	guest, reviewer := ids[0], ids[1]
+	f.makeAdmin(t, reviewer)
+	service := NewService(f.store, f.objects, scriptedReader{})
+	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := service.Upload(f.ctx, guest, started.Session.ID, Passport, SidePassport, syntheticPhoto(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Submit(f.ctx, guest, started.Session.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Decide(f.ctx, reviewer, started.Session.ID, ActionApprove, DecisionDocumentReviewed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Start(f.ctx, guest, true, PolicyVersion); !errors.Is(err, ErrAlreadyVerified) {
+		t.Fatalf("a current approval should block a new check: %v", err)
+	}
+	if _, err := f.admin.Exec(f.ctx, `UPDATE app.identity_sessions SET decided_at = now() - interval '400 days' WHERE id = $1`, started.Session.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Start(f.ctx, guest, true, PolicyVersion); err != nil {
+		t.Fatalf("a stale approval must allow verifying again: %v", err)
+	}
+}
+
 func TestNativeIdentityStuckProcessingGoesToAPerson(t *testing.T) {
 	f := newFixture(t)
 	guest := f.accounts(t, 1)[0]

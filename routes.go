@@ -51,6 +51,7 @@ type routeDeps struct {
 	cashback            *cashback.HTTPHandler
 	verification        *verification.HTTPHandler
 	identity            *identityproxy.HTTPHandler
+	nativeIDOnly        bool
 	payments            *payments.HTTPHandler
 	payouts             *settlements.HTTPHandler
 	compliance          *compliance.HTTPHandler
@@ -105,6 +106,11 @@ func (deps routeDeps) mountVerification(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/webhooks/persona", deps.verification.PersonaWebhook)
 	mux.HandleFunc("POST /api/v1/webhooks/stripe-identity", deps.verification.StripeIdentityWebhook)
 	mux.Handle("DELETE /api/v1/verification/data", deps.authenticate(http.HandlerFunc(deps.verification.DeleteIDData)))
+	if deps.nativeIDOnly {
+		// Vendor checks are retired; webhooks above still finish ones in flight.
+		mux.HandleFunc("POST /api/v1/verification/inquiries", identityproxy.VendorCheckRetired)
+		return
+	}
 	mux.Handle("POST /api/v1/verification/inquiries", deps.authenticate(perAccount(idCheckBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.verification.StartVerification)))))
 }
 
