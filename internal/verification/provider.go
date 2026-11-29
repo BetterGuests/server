@@ -12,6 +12,10 @@ const (
 	ProviderStripe        = "stripe"
 	stripeSessionIDPrefix = "vs_"
 	TestInquiryPrefix     = "test_skip_"
+	// NativeInquiryPrefix marks rows written by the native ID check
+	// (internal/identity). No outside provider holds them, so provider calls
+	// are skipped for them like for test skips.
+	NativeInquiryPrefix = "native_"
 )
 
 var errProviderNotSetUp = errors.New("identity provider is not set up for this check")
@@ -76,7 +80,7 @@ func (router *ProviderRouter) CreateHandoffInquiry(ctx context.Context, template
 }
 
 func skippedForTesting(inquiryID string) bool {
-	return strings.HasPrefix(inquiryID, TestInquiryPrefix)
+	return strings.HasPrefix(inquiryID, TestInquiryPrefix) || strings.HasPrefix(inquiryID, NativeInquiryPrefix)
 }
 
 func (router *ProviderRouter) GetInquiry(ctx context.Context, inquiryID string) (InquirySnapshot, error) {
@@ -91,7 +95,7 @@ func (router *ProviderRouter) GetInquiry(ctx context.Context, inquiryID string) 
 }
 
 func (router *ProviderRouter) ResumeInquiry(ctx context.Context, inquiryID string) (Inquiry, error) {
-	if providerOf(inquiryID) != router.active {
+	if skippedForTesting(inquiryID) || providerOf(inquiryID) != router.active {
 		return Inquiry{}, fmt.Errorf("%w: %s was started with another provider", errProviderNotSetUp, inquiryID)
 	}
 	provider, err := router.named(router.active)
