@@ -438,6 +438,33 @@ func TestNativeIdentityExpiredHandoffAndStaleSessions(t *testing.T) {
 	}
 }
 
+func TestNativeIdentityStuckProcessingGoesToAPerson(t *testing.T) {
+	f := newFixture(t)
+	guest := f.accounts(t, 1)[0]
+	service := NewService(f.store, f.objects, scriptedReader{})
+	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate the service dying after submit, before the result was saved.
+	if _, err := f.admin.Exec(f.ctx, `UPDATE app.identity_sessions SET state = 'processing', document_type = 'passport', submitted_at = now() - interval '20 minutes' WHERE id = $1`, started.Session.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.CloseStale(f.ctx, DefaultReviewLimit); err != nil {
+		t.Fatal(err)
+	}
+	final, err := service.Status(f.ctx, guest, started.Session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if final.State != StateManualReview || len(final.ReviewReasons) != 1 || final.ReviewReasons[0] != ReasonProcessingError {
+		t.Fatalf("stuck session = %+v", final)
+	}
+	if f.passedVerification(t, guest) {
+		t.Fatal("a stuck session was verified")
+	}
+}
+
 func TestNativeIdentityDeletedAccountsLoseTheirPhotos(t *testing.T) {
 	f := newFixture(t)
 	leaving := f.accounts(t, 1)[0]
