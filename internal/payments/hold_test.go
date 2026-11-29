@@ -76,6 +76,33 @@ func TestCheckoutRefusesStaysThatCanNoLongerHappen(t *testing.T) {
 	}
 }
 
+func TestCheckoutHoldClosesAtTheListingsMidnight(t *testing.T) {
+	cases := map[string]struct {
+		timeZone string
+		now      time.Time
+		refused  bool
+	}{
+		"Pacific last minute": {"America/Los_Angeles", time.Date(2026, 6, 11, 6, 59, 0, 0, time.UTC), false},
+		"Pacific midnight":    {"America/Los_Angeles", time.Date(2026, 6, 11, 7, 0, 0, 0, time.UTC), true},
+		"Eastern midnight":    {"America/New_York", time.Date(2026, 6, 11, 4, 0, 0, 0, time.UTC), true},
+	}
+	for name, test := range cases {
+		t.Run(name, func(t *testing.T) {
+			store := &fakeStore{quote: pricedQuote()}
+			store.quote.BookingStatus = "requested"
+			store.quote.StartsOn = time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC)
+			store.quote.TimeZone = test.timeZone
+			service := newService(store, &fakeIntents{}, fakeParser{})
+			service.now = func() time.Time { return test.now }
+
+			_, err := service.StartCheckout(context.Background(), uuid.New(), store.quote.BookingID)
+			if errors.Is(err, ErrBookingNotPayable) != test.refused || (!test.refused && err != nil) {
+				t.Fatalf("refused=%v err=%v", test.refused, err)
+			}
+		})
+	}
+}
+
 func TestRequestedBookingCheckoutOnlyHoldsTheCard(t *testing.T) {
 	quote := pricedQuote()
 	quote.BookingStatus = "requested"

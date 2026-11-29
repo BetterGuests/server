@@ -27,7 +27,8 @@ const detailColumns = `b.id, b.listing_id, b.guest_id, l.host_id, b.status, b.st
 	COALESCE(l.host_name, ''), COALESCE(l.host_avatar_url, ''),
 	(b.ends_on - b.starts_on), COALESCE(b.nightly_price_cents, l.nightly_price_cents, 0), l.currency, COALESCE(p.status, ''),
 	COALESCE(p.amount_cents, 0),
-	EXISTS (SELECT 1 FROM app.listing_suspensions s WHERE s.listing_id = b.listing_id AND s.lifted_at IS NULL)`
+	EXISTS (SELECT 1 FROM app.listing_suspensions s WHERE s.listing_id = b.listing_id AND s.lifted_at IS NULL),
+	l.time_zone`
 
 const detailFrom = `FROM app.bookings b
 	JOIN app.listings l ON l.id = b.listing_id
@@ -38,6 +39,20 @@ type PostgresBookingStore struct{ DB *pgxpool.Pool }
 
 func NewPostgresBookingStore(pool *pgxpool.Pool) *PostgresBookingStore {
 	return &PostgresBookingStore{DB: pool}
+}
+
+func (store *PostgresBookingStore) ListingTimeZone(ctx context.Context, actingUserID string, listingID uuid.UUID) (string, error) {
+	var timeZone string
+	err := db.WithUserTx(ctx, store.DB, actingUserID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT time_zone FROM app.listings WHERE id = $1`, listingID).Scan(&timeZone)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrListingPaused
+	}
+	if err != nil {
+		return "", fmt.Errorf("select listing time zone: %w", err)
+	}
+	return timeZone, nil
 }
 
 func (store *PostgresBookingStore) Create(ctx context.Context, actingUserID string, booking Booking) error {
@@ -202,7 +217,7 @@ func scanDetail(row pgx.Row) (Detail, error) {
 		&detail.GuestName, &detail.ListingTitle, &detail.ListingCity, &detail.ListingRegion,
 		&detail.HostName, &detail.HostAvatarURL,
 		&detail.Nights, &detail.NightlyPriceCents, &detail.Currency, &detail.PaymentStatus, &chargedCents,
-		&detail.ListingPaused,
+		&detail.ListingPaused, &detail.ListingTimeZone,
 	)
 	if err != nil {
 		return Detail{}, err

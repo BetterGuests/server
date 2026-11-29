@@ -41,6 +41,15 @@ func (service *StayService) WithNudger(nudger Nudger) *StayService {
 	return service
 }
 
+func DateIn(moment time.Time, timeZone string) (time.Time, error) {
+	location, err := time.LoadLocation(timeZone)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("load time zone %q: %w", timeZone, err)
+	}
+	year, month, day := moment.In(location).Date()
+	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC), nil
+}
+
 func Moment(date time.Time, timeOfDay, timeZone string) (time.Time, error) {
 	location, err := time.LoadLocation(timeZone)
 	if err != nil {

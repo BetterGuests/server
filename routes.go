@@ -12,6 +12,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/cancellations"
 	"github.com/BetterGuests/BetterGuests-Server/internal/cashback"
 	"github.com/BetterGuests/BetterGuests-Server/internal/compliance"
+	"github.com/BetterGuests/BetterGuests-Server/internal/feedback"
 	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
 	"github.com/BetterGuests/BetterGuests-Server/internal/messages"
 	"github.com/BetterGuests/BetterGuests-Server/internal/middleware"
@@ -27,6 +28,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/settlements"
 	"github.com/BetterGuests/BetterGuests-Server/internal/stays"
 	"github.com/BetterGuests/BetterGuests-Server/internal/teamevents"
+	"github.com/BetterGuests/BetterGuests-Server/internal/testskip"
 	"github.com/BetterGuests/BetterGuests-Server/internal/usermap"
 	"github.com/BetterGuests/BetterGuests-Server/internal/verification"
 	"github.com/BetterGuests/BetterGuests-Server/internal/waitlist"
@@ -60,6 +62,8 @@ type routeDeps struct {
 	userMap       *usermap.HTTPHandler
 	teamEvents    *teamevents.HTTPHandler
 	reports       *reports.HTTPHandler
+	feedback      *feedback.HTTPHandler
+	timeSkip      *testskip.HTTPHandler
 	bans          *bans.HTTPHandler
 	pms           *pms.HTTPHandler
 	calendars     *calendars.HTTPHandler
@@ -251,6 +255,14 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.HandleFunc("POST /api/v1/admin/payment-disputes/{dispute_id}/reversal", deps.payouts.ReversePayout)
 	api.HandleFunc("GET /api/v1/admin/user-reports", deps.reports.List)
 	api.HandleFunc("POST /api/v1/admin/user-reports/{report_id}/decision", deps.reports.Resolve)
+	api.Handle("POST /api/v1/feedback", perAccountFunc(feedbackBudget, deps.feedback.Send))
+	api.HandleFunc("GET /api/v1/admin/feedback", deps.feedback.List)
+	api.HandleFunc("GET /api/v1/admin/feedback/{feedback_id}/screenshot", deps.feedback.Screenshot)
+	api.HandleFunc("POST /api/v1/admin/feedback/{feedback_id}/resolve", deps.feedback.Resolve)
+	if deps.timeSkip != nil {
+		api.HandleFunc("GET /api/v1/test/bookings/{booking_id}/time-skip", deps.timeSkip.Stages)
+		api.HandleFunc("POST /api/v1/test/bookings/{booking_id}/time-skip", deps.timeSkip.Skip)
+	}
 	api.HandleFunc("GET /api/v1/notifications", deps.inbox.List)
 	api.HandleFunc("POST /api/v1/notifications/read", deps.inbox.MarkAllRead)
 	api.HandleFunc("POST /api/v1/notifications/{notification_id}/read", deps.inbox.MarkRead)

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/stays"
 	"github.com/google/uuid"
 )
 
@@ -47,8 +48,6 @@ type PaymentService struct {
 	now        func() time.Time
 	newID      func() uuid.UUID
 }
-
-const westmostUSOffset = 10 * time.Hour
 
 func ConfigFromEnv() (Config, error) {
 	return configFromLookup(os.Getenv)
@@ -140,7 +139,11 @@ func (service *PaymentService) StartCheckout(ctx context.Context, guestID, booki
 	if !holdOnly && quote.BookingStatus != bookingApproved {
 		return CheckoutResult{}, ErrBookingNotPayable
 	}
-	if tooLateToPay(quote, holdOnly, service.now()) {
+	today, err := stays.DateIn(service.now(), quote.TimeZone)
+	if err != nil {
+		return CheckoutResult{}, err
+	}
+	if tooLateToPay(quote, holdOnly, today) {
 		return CheckoutResult{}, ErrBookingNotPayable
 	}
 	if quote.NightlyPriceCents <= 0 {
@@ -521,9 +524,7 @@ func (service *PaymentService) announce(ctx context.Context, event Event, status
 	service.publisher.Publish(quote.HostID, bookingEventKind, changed)
 }
 
-func tooLateToPay(quote Quote, holdOnly bool, now time.Time) bool {
-	year, month, day := now.UTC().Add(-westmostUSOffset).Date()
-	today := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+func tooLateToPay(quote Quote, holdOnly bool, today time.Time) bool {
 	if holdOnly {
 		return quote.StartsOn.Before(today)
 	}

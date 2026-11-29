@@ -150,7 +150,8 @@ func insertListingRow(ctx context.Context, tx pgx.Tx, listing Listing) error {
 			bathrooms,
 			status,
 			created_at,
-			updated_at
+			updated_at,
+			time_zone
 		) VALUES (
 			$1,
 			$2,
@@ -174,7 +175,8 @@ func insertListingRow(ctx context.Context, tx pgx.Tx, listing Listing) error {
 			$20,
 			$21,
 			$22,
-			$23
+			$23,
+			$24
 		)
 	`,
 		listing.ID,
@@ -200,6 +202,7 @@ func insertListingRow(ctx context.Context, tx pgx.Tx, listing Listing) error {
 		listing.Status,
 		listing.CreatedAt,
 		listing.UpdatedAt,
+		listing.TimeZone,
 	)
 	if err != nil {
 		return fmt.Errorf("insert listing: %w", err)

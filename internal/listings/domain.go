@@ -22,6 +22,10 @@ type Address struct {
 	PlaceID     string  `json:"place_id,omitempty"`
 }
 
+type TimeZoneFinder interface {
+	ZoneAt(latitude, longitude float64) (string, bool)
+}
+
 type Listing struct {
 	ID               uuid.UUID      `json:"id"`
 	HostID           uuid.UUID      `json:"host_id"`
@@ -43,6 +47,7 @@ type Listing struct {
 	UpdatedAt        time.Time      `json:"updated_at"`
 	ReviewCount      int            `json:"review_count"`
 	Reviews          []Review       `json:"reviews,omitempty"`
+	TimeZone         string         `json:"-"`
 }
 
 type ListingPhoto struct {

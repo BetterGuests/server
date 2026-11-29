@@ -20,6 +20,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/cashback"
 	"github.com/BetterGuests/BetterGuests-Server/internal/compliance"
 	"github.com/BetterGuests/BetterGuests-Server/internal/email"
+	"github.com/BetterGuests/BetterGuests-Server/internal/feedback"
 	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
 	"github.com/BetterGuests/BetterGuests-Server/internal/messages"
 	"github.com/BetterGuests/BetterGuests-Server/internal/monitoring"
@@ -39,6 +40,8 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/settlements"
 	"github.com/BetterGuests/BetterGuests-Server/internal/stays"
 	"github.com/BetterGuests/BetterGuests-Server/internal/teamevents"
+	"github.com/BetterGuests/BetterGuests-Server/internal/testskip"
+	"github.com/BetterGuests/BetterGuests-Server/internal/timezones"
 	"github.com/BetterGuests/BetterGuests-Server/internal/usermap"
 	"github.com/BetterGuests/BetterGuests-Server/internal/verification"
 	"github.com/BetterGuests/BetterGuests-Server/internal/waitlist"
@@ -126,6 +129,10 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 	if err != nil {
 		return routeDeps{}, fmt.Errorf("stripe configuration: %w", err)
 	}
+	timeSkip, err := buildTimeSkip(pool, stayService, paymentConfig.SecretKey)
+	if err != nil {
+		return routeDeps{}, fmt.Errorf("time skip configuration: %w", err)
+	}
 	stripeGateway := payments.NewStripeGateway(paymentConfig)
 	paymentStore := payments.NewPostgresPaymentStore(pool)
 	paymentService := payments.NewPaymentService(paymentStore, stripeGateway, stripeGateway, paymentConfig).
@@ -191,7 +198,12 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 	)
 
 	listingStore := listings.NewPostgresListingStore(pool)
+	timeZoneService, err := timezones.NewTimeZoneService()
+	if err != nil {
+		return routeDeps{}, err
+	}
 	listingService := listings.NewListingService(listingStore).
+		WithTimeZones(timeZoneService).
 		WithPublishing(listingStore, currentVerifier).
 		WithMedia(listingStore, listingPhotos)
 	if config, enabled := screening.ConfigFromLookup(os.Getenv); enabled {
@@ -219,6 +231,8 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 	proofHandler := proofs.NewHTTPHandler(proofService, proofService, proofService, proofService, proofService)
 
 	reportService := reports.NewReportService(reports.NewPostgresReportStore(pool), proofService)
+
+	feedbackService := feedback.NewFeedbackService(feedback.NewPostgresFeedbackStore(pool), proofService)
 
 	profileService := profiles.NewProfileService(profiles.NewPostgresProfileStore(pool), bannerObjectsFrom(objectStore))
 
@@ -265,8 +279,19 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		calendars:    calendars.NewHTTPHandler(calendarService),
 		calendarSync: calendarService,
 		pms:          pms.NewHTTPHandler(importService).WithSignIns(signInService),
+		feedback:     feedback.NewHTTPHandler(feedbackService, feedbackService),
+		timeSkip:     timeSkip,
 		bans:         bans.NewHTTPHandler(bans.NewBanService(banStore, proofService, realtimeService)),
 	}, nil
+}
+
+func buildTimeSkip(pool *pgxpool.Pool, stayService *stays.StayService, stripeKey string) (*testskip.HTTPHandler, error) {
+	enabled, err := testskip.Enabled(os.Getenv, stripeKey)
+	if err != nil || !enabled {
+		return nil, err
+	}
+	slog.Warn("test time skip is on: admins can move the dates of bookings between admin accounts")
+	return testskip.NewHTTPHandler(testskip.NewTimeSkipService(testskip.NewPostgresTimeSkipStore(pool), stayService)), nil
 }
 
 func buildPropertyImport(listingStore *listings.PostgresListingStore, listingService *listings.ListingService) (*pms.ImportService, *pms.SignInService, error) {

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/stays"
 	"github.com/google/uuid"
 )
 
@@ -32,8 +33,8 @@ type VerificationChecker interface {
 }
 
 const (
-	maxStayNights    = 90
-	westmostUSOffset = 10 * time.Hour
+	maxStayNights       = 90
+	minimumAnswerWindow = time.Hour
 )
 
 type BookingService struct {
@@ -87,8 +88,11 @@ func (service *BookingService) CreateBooking(
 	guestID uuid.UUID,
 	input CreateBookingInput,
 ) (Booking, error) {
-	input, err := validateCreateInput(input, service.now())
+	input, err := validateCreateInput(input)
 	if err != nil {
+		return Booking{}, err
+	}
+	if err := service.refusePastStart(ctx, guestID, input); err != nil {
 		return Booking{}, err
 	}
 
@@ -207,7 +211,11 @@ func (service *BookingService) Approve(ctx context.Context, hostID, bookingID uu
 	if detail.ListingPaused {
 		return Detail{}, ErrListingPaused
 	}
-	if detail.StartsOn.Before(truncateToDate(service.now().UTC().Add(-westmostUSOffset))) {
+	earliestApprovable, err := stays.DateIn(service.now().Add(-minimumAnswerWindow), detail.ListingTimeZone)
+	if err != nil {
+		return Detail{}, err
+	}
+	if detail.StartsOn.Before(earliestApprovable) {
 		return Detail{}, ErrStayAlreadyStarted
 	}
 	if err := service.requireHostID(ctx, hostID); err != nil {
@@ -319,7 +327,7 @@ func (service *BookingService) publish(userID uuid.UUID, detail Detail) {
 	service.publisher.Publish(userID, BookingEventKind, BookingEvent{BookingID: detail.ID, Status: detail.Status})
 }
 
-func validateCreateInput(input CreateBookingInput, now time.Time) (CreateBookingInput, error) {
+func validateCreateInput(input CreateBookingInput) (CreateBookingInput, error) {
 	if input.ListingID == uuid.Nil {
 		return input, fmt.Errorf("%w: listing_id is required", ErrInvalidBooking)
 	}
@@ -330,13 +338,25 @@ func validateCreateInput(input CreateBookingInput, now time.Time) (CreateBooking
 	if !input.EndsOn.After(input.StartsOn) {
 		return input, fmt.Errorf("%w: ends_on must be after starts_on", ErrInvalidBooking)
 	}
-	if input.StartsOn.Before(truncateToDate(now)) {
-		return input, fmt.Errorf("%w: starts_on cannot be in the past", ErrInvalidBooking)
-	}
 	if input.EndsOn.Sub(input.StartsOn) > maxStayNights*24*time.Hour {
 		return input, fmt.Errorf("%w: a booking cannot exceed %d nights", ErrInvalidBooking, maxStayNights)
 	}
 	return input, nil
+}
+
+func (service *BookingService) refusePastStart(ctx context.Context, guestID uuid.UUID, input CreateBookingInput) error {
+	timeZone, err := service.store.ListingTimeZone(ctx, guestID.String(), input.ListingID)
+	if err != nil {
+		return err
+	}
+	today, err := stays.DateIn(service.now(), timeZone)
+	if err != nil {
+		return err
+	}
+	if input.StartsOn.Before(today) {
+		return fmt.Errorf("%w: starts_on cannot be in the past", ErrInvalidBooking)
+	}
+	return nil
 }
 
 func truncateToDate(value time.Time) time.Time {

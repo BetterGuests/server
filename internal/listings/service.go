@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/stays"
 	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
 )
@@ -24,6 +25,7 @@ type ListingService struct {
 	media        MediaStore
 	objects      PhotoObjects
 	screener     PhotoScreener
+	timeZones    TimeZoneFinder
 	inBackground func(func())
 	now          func() time.Time
 	newID        func() uuid.UUID
@@ -86,6 +88,7 @@ func (service *ListingService) CreateListing(
 		Amenities:        input.Amenities,
 		Rules:            input.Rules,
 		Status:           Draft,
+		TimeZone:         service.timeZoneFor(input.Address),
 		CreatedAt:        now,
 		UpdatedAt:        now,
 	}
@@ -98,6 +101,20 @@ func (service *ListingService) CreateListing(
 	}
 
 	return listing, nil
+}
+
+func (service *ListingService) WithTimeZones(finder TimeZoneFinder) *ListingService {
+	service.timeZones = finder
+	return service
+}
+
+func (service *ListingService) timeZoneFor(address Address) string {
+	if service.timeZones != nil {
+		if zone, found := service.timeZones.ZoneAt(address.Latitude, address.Longitude); found {
+			return zone
+		}
+	}
+	return stays.DefaultTimeZone
 }
 
 var ErrInvalidListing = errors.New("invalid listing")

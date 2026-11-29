@@ -10,8 +10,14 @@ import (
 )
 
 type storeStub struct {
-	created Booking
-	err     error
+	created  Booking
+	err      error
+	timeZone string
+	zoneErr  error
+}
+
+func (stub *storeStub) ListingTimeZone(_ context.Context, _ string, _ uuid.UUID) (string, error) {
+	return stub.timeZone, stub.zoneErr
 }
 
 func (stub *storeStub) Create(_ context.Context, _ string, booking Booking) error {
@@ -89,6 +95,54 @@ func TestCreateBookingValidation(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestCreateBookingAcceptsTodayUntilTheListingsOwnDayEnds(t *testing.T) {
+	june10 := time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name     string
+		timeZone string
+		now      time.Time
+		wantErr  bool
+	}{
+		{name: "Pacific evening after UTC midnight", timeZone: "America/Los_Angeles", now: time.Date(2026, 6, 11, 3, 0, 0, 0, time.UTC)},
+		{name: "Pacific last minute", timeZone: "America/Los_Angeles", now: time.Date(2026, 6, 11, 6, 59, 0, 0, time.UTC)},
+		{name: "Pacific midnight", timeZone: "America/Los_Angeles", now: time.Date(2026, 6, 11, 7, 0, 0, 0, time.UTC), wantErr: true},
+		{name: "Eastern after midnight while the west is still on the date", timeZone: "America/New_York", now: time.Date(2026, 6, 11, 4, 30, 0, 0, time.UTC), wantErr: true},
+		{name: "Hawaii late evening", timeZone: "Pacific/Honolulu", now: time.Date(2026, 6, 11, 9, 0, 0, 0, time.UTC)},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			service := newTestService(&storeStub{timeZone: test.timeZone})
+			service.now = func() time.Time { return test.now }
+
+			_, err := service.CreateBooking(context.Background(), uuid.New(), CreateBookingInput{
+				ListingID: uuid.New(), StartsOn: june10, EndsOn: june10.AddDate(0, 0, 1),
+			})
+			if test.wantErr {
+				if !errors.Is(err, ErrInvalidBooking) {
+					t.Fatalf("expected ErrInvalidBooking, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestCreateBookingStopsWhenTheListingCannotBeRead(t *testing.T) {
+	store := &storeStub{zoneErr: ErrListingPaused}
+
+	_, err := newTestService(store).CreateBooking(context.Background(), uuid.New(), CreateBookingInput{
+		ListingID: uuid.New(), StartsOn: time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC), EndsOn: time.Date(2026, 6, 11, 0, 0, 0, 0, time.UTC),
+	})
+
+	if !errors.Is(err, ErrListingPaused) || store.created.ListingID != uuid.Nil {
+		t.Fatalf("error = %v, created = %+v", err, store.created)
 	}
 }
 

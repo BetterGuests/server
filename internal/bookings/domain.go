@@ -61,6 +61,7 @@ type Detail struct {
 	Currency          string    `json:"currency"`
 	PaymentStatus     string    `json:"payment_status,omitempty"`
 	ListingPaused     bool      `json:"-"`
+	ListingTimeZone   string    `json:"-"`
 }
 
 type BookingEvent struct {
@@ -69,6 +70,7 @@ type BookingEvent struct {
 }
 
 type BookingStore interface {
+	ListingTimeZone(ctx context.Context, actingUserID string, listingID uuid.UUID) (string, error)
 	Create(ctx context.Context, actingUserID string, booking Booking) error
 }
 

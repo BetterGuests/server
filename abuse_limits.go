@@ -26,6 +26,7 @@ var (
 	reviewBudget         = middleware.RateLimiterConfig{RequestsPerWindow: 20, Window: time.Hour}
 	stayReportBudget     = middleware.RateLimiterConfig{RequestsPerWindow: 10, Window: time.Hour}
 	userReportBudget     = middleware.RateLimiterConfig{RequestsPerWindow: 10, Window: time.Hour}
+	feedbackBudget       = middleware.RateLimiterConfig{RequestsPerWindow: 10, Window: time.Hour}
 	idCheckBudget        = middleware.RateLimiterConfig{RequestsPerWindow: 30, Window: time.Hour}
 	checkoutBudget       = middleware.RateLimiterConfig{RequestsPerWindow: 20, Window: time.Hour}
 	waitlistJoinBudget   = middleware.RateLimiterConfig{RequestsPerWindow: 5, Window: time.Hour}

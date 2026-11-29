@@ -61,6 +61,7 @@ type Quote struct {
 	Nights            int
 	NightlyPriceCents int
 	StartsOn          time.Time
+	TimeZone          string
 }
 
 type Payment struct {

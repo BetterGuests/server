@@ -361,6 +361,32 @@ func TestApproveRefusesAStayWhoseCheckInDateHasPassed(t *testing.T) {
 	}
 }
 
+func TestApproveGivesALateSameDayRequestOneHourPastTheListingsMidnight(t *testing.T) {
+	tests := []struct {
+		name    string
+		now     time.Time
+		wantErr bool
+	}{
+		{name: "half an hour after midnight", now: time.Date(2026, 6, 11, 7, 30, 0, 0, time.UTC)},
+		{name: "an hour after midnight", now: time.Date(2026, 6, 11, 8, 0, 0, 0, time.UTC), wantErr: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			service, details, _, detail := holdFixture("authorized")
+			service.now = func() time.Time { return test.now }
+			details.detail.StartsOn = time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC)
+			details.detail.ListingTimeZone = "America/Los_Angeles"
+
+			_, err := service.Approve(context.Background(), detail.HostID, detail.ID)
+
+			if errors.Is(err, ErrStayAlreadyStarted) != test.wantErr || (!test.wantErr && err != nil) {
+				t.Fatalf("error = %v, want refused %v", err, test.wantErr)
+			}
+		})
+	}
+}
+
 func TestAChargedBookingCannotBeCancelled(t *testing.T) {
 	service, details, hold, detail := holdFixture("succeeded")
 	details.detail.Status = StatusPending
