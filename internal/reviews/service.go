@@ -144,6 +144,19 @@ func (service *ReviewService) ForListing(ctx context.Context, listingID uuid.UUI
 	return service.store.ForListing(ctx, listingID, maxListedReviews)
 }
 
+// ForListings returns the newest published reviews across several public
+// listings in one query, each with its listing title, for pages such as a
+// host's profile that would otherwise fetch reviews listing by listing.
+func (service *ReviewService) ForListings(ctx context.Context, listingIDs []uuid.UUID) ([]Review, error) {
+	if len(listingIDs) == 0 {
+		return []Review{}, nil
+	}
+	if len(listingIDs) > maxBatchListings {
+		return nil, fmt.Errorf("%w: at most %d listings at a time", ErrInvalidReview, maxBatchListings)
+	}
+	return service.store.ForListings(ctx, listingIDs, maxListedReviews)
+}
+
 func (service *ReviewService) AboutMe(ctx context.Context, actorID uuid.UUID) (GuestReviews, error) {
 	return service.store.AboutGuest(ctx, actorID, actorID, maxListedReviews)
 }

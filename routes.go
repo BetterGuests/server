@@ -145,6 +145,7 @@ func (deps routeDeps) mountListingReviews(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("GET /api/v1/listings/{listing_id}/reviews", deps.reviews.ListingReviews)
 	mux.HandleFunc("GET /api/v1/listings/{listing_id}/reviews/summary", deps.reviews.ListingReviewSummary)
+	mux.HandleFunc("GET /api/v1/reviews", deps.reviews.ReviewsForListings)
 }
 
 func (deps routeDeps) mountCalendarExport(mux *http.ServeMux) {
