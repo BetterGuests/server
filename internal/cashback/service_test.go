@@ -136,7 +136,7 @@ func newFakeObjects() *fakeObjects {
 	return &fakeObjects{info: ObjectInfo{Size: 2048, ContentType: "image/jpeg"}}
 }
 
-func (objects *fakeObjects) PresignUpload(_ context.Context, key, contentType string, _ time.Duration) (string, error) {
+func (objects *fakeObjects) PresignUpload(_ context.Context, key, contentType string, _ int64, _ time.Duration) (string, error) {
 	if objects.presignErr != nil {
 		return "", objects.presignErr
 	}

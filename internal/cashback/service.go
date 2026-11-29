@@ -129,7 +129,7 @@ func (service *CashbackService) RequestUpload(ctx context.Context, guestID, book
 		return UploadTicket{}, err
 	}
 	key := photoKeyPrefix(bookingID, taskKey) + service.newID().String() + extension
-	url, err := service.objects.PresignUpload(ctx, key, contentType, uploadURLLifetime)
+	url, err := service.objects.PresignUpload(ctx, key, contentType, sizeBytes, uploadURLLifetime)
 	if err != nil {
 		return UploadTicket{}, fmt.Errorf("presign upload: %w", err)
 	}
@@ -657,7 +657,7 @@ func (service *CashbackService) RequestExampleUpload(ctx context.Context, hostID
 		return UploadTicket{}, err
 	}
 	key := choreKeyPrefix(listingID) + service.newID().String() + extension
-	url, err := service.objects.PresignUpload(ctx, key, contentType, uploadURLLifetime)
+	url, err := service.objects.PresignUpload(ctx, key, contentType, sizeBytes, uploadURLLifetime)
 	if err != nil {
 		return UploadTicket{}, fmt.Errorf("presign upload: %w", err)
 	}

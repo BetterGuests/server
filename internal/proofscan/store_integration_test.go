@@ -16,7 +16,7 @@ import (
 
 type pdfObjects struct{}
 
-func (pdfObjects) PresignUpload(context.Context, string, string, time.Duration) (string, error) {
+func (pdfObjects) PresignUpload(context.Context, string, string, int64, time.Duration) (string, error) {
 	return "", nil
 }
 
