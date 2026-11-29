@@ -433,3 +433,40 @@ func TestNativeIdentityExpiredHandoffAndStaleSessions(t *testing.T) {
 		t.Fatalf("stale session = %+v, %v", final, err)
 	}
 }
+
+func TestNativeIdentityDeletedAccountsLoseTheirPhotos(t *testing.T) {
+	f := newFixture(t)
+	leaving := f.accounts(t, 1)[0]
+	service := NewService(f.store, f.objects, scriptedReader{})
+	started, err := service.Start(f.ctx, leaving, true, PolicyVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := service.Upload(f.ctx, leaving, started.Session.ID, Passport, SidePassport, syntheticPhoto(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Submit(f.ctx, leaving, started.Session.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.admin.Exec(f.ctx, `INSERT INTO app.account_deletions (account_id, deleted_at) VALUES ($1, now())`, leaving); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.CloseStale(f.ctx, DefaultReviewLimit); err != nil {
+		t.Fatal(err)
+	}
+	var state, reason string
+	if err := f.admin.QueryRow(f.ctx, `SELECT state, decision_reason FROM app.identity_sessions WHERE id = $1`, started.Session.ID).Scan(&state, &reason); err != nil {
+		t.Fatal(err)
+	}
+	candidates, err := f.store.DocumentsToDelete(f.ctx, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued := false
+	for _, candidate := range candidates {
+		queued = queued || candidate.SessionID == started.Session.ID
+	}
+	if state != string(StateRejected) || reason != string(DecisionAccountDeleted) || !queued {
+		t.Fatalf("deleted account's session: state %s, reason %s, photo queued for deletion %v", state, reason, queued)
+	}
+}

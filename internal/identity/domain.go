@@ -96,6 +96,8 @@ const (
 	DecisionSuspectedTampering  DecisionReason = "suspected_tampering"
 	DecisionUnsupportedDocument DecisionReason = "unsupported_document"
 	DecisionRevokedByTeam       DecisionReason = "revoked_by_team"
+	// Set by the worker only, when the account was deleted.
+	DecisionAccountDeleted DecisionReason = "account_deleted"
 )
 
 func (reason DecisionReason) rejects() bool {

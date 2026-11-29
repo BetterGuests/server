@@ -29,7 +29,7 @@ CREATE TABLE app.identity_sessions (
     decided_at        timestamptz,
     decision_reason   text CHECK (decision_reason IN (
         'document_reviewed', 'unreadable', 'expired', 'mismatch', 'suspected_tampering',
-        'unsupported_document', 'review_window_closed', 'revoked_by_team')),
+        'unsupported_document', 'review_window_closed', 'revoked_by_team', 'account_deleted')),
     verification_id   uuid REFERENCES app.identity_verifications(id),
     documents_deleted_at timestamptz,
     created_at        timestamptz NOT NULL DEFAULT now(),
@@ -243,8 +243,10 @@ END;
 $$;
 -- +goose StatementEnd
 
--- Worker: expire unfinished sessions and close reviews nobody decided within
--- the retention limit, so their documents can be deleted.
+-- Worker: expire unfinished sessions, close reviews nobody decided within
+-- the retention limit, and close every open session of a deleted account
+-- (account deletion is soft, so FK cascades don't fire), so their documents
+-- can be deleted.
 -- +goose StatementBegin
 CREATE FUNCTION app.identity_close_stale_sessions(review_limit interval)
 RETURNS integer
@@ -262,6 +264,15 @@ BEGIN
     UPDATE app.identity_sessions
     SET state = 'rejected', decision_reason = 'review_window_closed', updated_at = now()
     WHERE state IN ('manual_review', 'processing') AND submitted_at <= now() - least(review_limit, interval '90 days');
+    GET DIAGNOSTICS closed = ROW_COUNT;
+    expired := expired + closed;
+    UPDATE app.identity_sessions SET state = 'cancelled', updated_at = now()
+    WHERE state IN ('awaiting_document', 'document_received') AND app.account_is_deleted(account_id);
+    GET DIAGNOSTICS closed = ROW_COUNT;
+    expired := expired + closed;
+    UPDATE app.identity_sessions
+    SET state = 'rejected', decision_reason = 'account_deleted', updated_at = now()
+    WHERE state IN ('processing', 'manual_review') AND app.account_is_deleted(account_id);
     GET DIAGNOSTICS closed = ROW_COUNT;
     RETURN expired + closed;
 END;
