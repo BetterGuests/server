@@ -36,8 +36,8 @@
 - [x] Configure HTTP server timeouts
 - [x] Secure session cookies and access tokens
 - [x] Return safe error messages without exposing internals
-- [ ] Use idempotency keys for payment operations
-- [ ] Verify incoming webhook signatures
+- [x] Use idempotency keys for payment operations
+- [x] Verify incoming webhook signatures
 - [x] Log authentication failures and sensitive operations
 - [x] Avoid logging passwords, tokens, or sensitive user data
 - [x] Store production secrets in Railway environment variables
@@ -90,11 +90,17 @@ equally deep. A few are worth reading before you trust them blindly:
   template also produced, for the `defaultListLimit`/`maxListLimit`
   pattern) rather than an unbounded `SELECT`.
 - **Use idempotency keys for payment operations** / **Verify incoming
-  webhook signatures**: left unchecked. `internal/payments` and
-  `internal/notifications` are still stub `domain.go` files with no
-  `service.go`/`store.go`/`http.go` — there is no Stripe integration wired
-  up yet to secure. Build idempotency-key support and webhook signature
-  verification in from the start once that domain exists, not after.
+  webhook signatures**: done. Checkout creates each Stripe PaymentIntent with
+  an idempotency key (`internal/payments/service.go`). The Stripe webhook is
+  verified with `webhook.ConstructEventWithOptions` and its timestamp
+  tolerance (`internal/payments/stripe.go`), and the Persona webhook with an
+  HMAC over the body inside a 5-minute window (`internal/verification`).
+  Unsigned or forged deliveries get 401.
+- **Uploads**: presigned upload links sign both `Content-Type` and
+  `Content-Length`, so storage refuses a file whose size differs from the
+  size the server approved. After upload, `Stat` checks the file's first
+  bytes against the declared type (JPEG, PNG, WebP, HEIC, PDF), and every
+  caller rejects and deletes files that don't match.
 - **CSRF protection for cookie-based authentication** / **secure session
   cookies and access tokens**: checked as *not applicable*, not as
   implemented. This API never sets a cookie — authentication is a Clerk
