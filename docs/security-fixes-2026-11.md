@@ -107,6 +107,11 @@ in time" looks like a deliberate rule. Keep one of these:
 
 Nothing else on this branch depends on `4ef729a`.
 
+## Related
+
+- `docs/security-testing.md`: how to re-run these checks after future changes.
+- Test-shortcut allow-list (`TEST_SKIP_ACCOUNTS`): separate pull request, documented in `docs/test-shortcuts.md` on that branch.
+
 ## How this was tested
 
 - `go build ./...` and `go vet ./...`: clean.
