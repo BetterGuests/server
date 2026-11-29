@@ -10,7 +10,7 @@ import (
 // PolicyVersion names the disclosure and consent text a person accepted.
 // Change it whenever the wording in the website's ID check changes, so each
 // session records exactly what was agreed to.
-const PolicyVersion = "native-id-2026-11"
+const PolicyVersion = "native-id-2026-11-29"
 
 const (
 	// SessionLifetime is how long an unsubmitted session stays open.

@@ -18,7 +18,7 @@ product may only claim what the stage it reached supports.
 
 | Level | Set by | Means | Doesn't mean |
 |---|---|---|---|
-| `none` | session start | Consent given for policy `native-id-2026-11` | Anything about a document |
+| `none` | session start | Consent given for policy `native-id-2026-11-29` | Anything about a document |
 | `document_received` | upload + submit | Photos of every side arrived, passed file checks, were re-encoded | That they show a real ID |
 | `document_readable` | automation | The PDF417 barcode (license/state ID) or passport MRZ was read | That the data is valid or genuine |
 | `format_validated` | automation | Barcode fields are consistent and the document is current, or every MRZ check digit matches and it's current | **That the document is genuine, or that the person presenting it owns it** |
