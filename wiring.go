@@ -137,6 +137,13 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 	if err != nil {
 		return routeDeps{}, fmt.Errorf("time skip configuration: %w", err)
 	}
+	skipTesters, err := testskip.TestersFromLookup(os.Getenv)
+	if err != nil {
+		return routeDeps{}, fmt.Errorf("time skip configuration: %w", err)
+	}
+	if timeSkip != nil {
+		slog.Warn("test shortcuts are limited by "+testskip.TestersVariable, "who", skipTesters.Describe())
+	}
 	stripeGateway := payments.NewStripeGateway(paymentConfig)
 	paymentStore := payments.NewPostgresPaymentStore(pool)
 	paymentService := payments.NewPaymentService(paymentStore, stripeGateway, stripeGateway, paymentConfig).
@@ -306,6 +313,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		feedback:     feedback.NewHTTPHandler(feedbackService, feedbackService),
 		timeSkip:     timeSkip,
 		idSkip:       buildIDSkip(pool, verificationStore, timeSkip != nil),
+		skipTesters:  skipTesters,
 		bans:         bans.NewHTTPHandler(bans.NewBanService(banStore, proofService, realtimeService)),
 	}, nil
 }
@@ -315,7 +323,7 @@ func buildTimeSkip(pool *pgxpool.Pool, stayService *stays.StayService, stripeKey
 	if err != nil || !enabled {
 		return nil, err
 	}
-	slog.Warn("test time skip is on: guests and hosts can move the dates of their own bookings")
+	slog.Warn("test time skip is on: listed testers can move the dates of their own bookings")
 	return testskip.NewHTTPHandler(testskip.NewTimeSkipService(testskip.NewPostgresTimeSkipStore(pool), stayService)), nil
 }
 
@@ -323,7 +331,7 @@ func buildIDSkip(pool *pgxpool.Pool, passes testskip.PassRecorder, enabled bool)
 	if !enabled {
 		return nil
 	}
-	slog.Warn("test ID skip is on: anyone signed in can pass their own ID check without a provider")
+	slog.Warn("test ID skip is on: listed testers can pass their own ID check without a provider")
 	return testskip.NewIDSkipHTTPHandler(testskip.NewIDSkipService(passes))
 }
 

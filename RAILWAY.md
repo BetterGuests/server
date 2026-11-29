@@ -136,6 +136,13 @@ The dashboard cannot override a value the config file sets.
     their own ID check without a provider, so turn it off before the site opens
     to the public. Those test passes stay in the database after it is
     turned off.
+  - `TEST_SKIP_ACCOUNTS` limits who can use those shortcuts while
+    `TEST_TIME_SKIP=true`: Clerk user IDs (`user_...`) or account IDs,
+    separated by commas, or `all` for every signed-in account (the old
+    behaviour). Empty or unset means nobody, so a forgotten `TEST_TIME_SKIP`
+    can't open ID-check skipping to the public. An unreadable entry stops the
+    server from starting. Everyone else gets 404, which hides the website's
+    test buttons. See `docs/test-shortcuts.md`.
   - Optional Stripe Identity, off by default. `IDENTITY_PROVIDER` is `persona`
     (default) or `stripe` and picks who runs new ID checks. Persona settings stay
     required either way, and each existing check is still read and deleted at the
