@@ -341,3 +341,17 @@ SELECT booking_id, reason FROM app.booking_settlements WHERE status = 'blocked';
 
 Not handled automatically: disputes or refund failures that arrive after a
 booking is `settled`, and cancellations after the guest has been charged.
+
+## Listing time zones
+
+Listings created before the server set time zones from their address are still on
+`America/New_York`. This lists what would change, using the Postgres admin
+connection string (row security hides listings from the other roles):
+
+```bash
+TIME_ZONE_DATABASE_URL="$ADMIN_DATABASE_URL" go run ./cmd/backfill-time-zones
+```
+
+Add `-apply` to write the changes. Listings with a saved arrival guide are only
+reported, because their host may have chosen the zone. A changed zone also moves
+the check-in and checkout moments of the open bookings counted in the report.
