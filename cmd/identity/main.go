@@ -92,6 +92,7 @@ func run() error {
 	defer pool.Close()
 
 	store := identity.NewPostgresStore(pool)
+	verifier.WithNonceStore(store)
 	service := identity.NewService(store, objects, identity.NewDocumentReader())
 	handler := identity.NewHTTPHandler(service, verifier, func(ctx context.Context) error { return pool.Ping(ctx) })
 

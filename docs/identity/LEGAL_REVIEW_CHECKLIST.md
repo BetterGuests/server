@@ -19,7 +19,7 @@ checked by the named owner. Engineering can't check legal gates.
 | Disclosures and consent screen, policy version | server done; **UI pending** | |
 | Accessibility (WCAG 2.2 AA), upload alternative | **UI pending** | |
 | No analytics, session replay or Sentry on ID pages | **UI pending** | |
-| Single replica, or nonces shared between replicas | config | `THREAT_MODEL.md` T2 |
+| Replay protection across replicas | done | `TestReplayIsRefusedAcrossReplicas` |
 | Dedicated database role | **open** (needs Railway DB admin) | `THREAT_MODEL.md` |
 | Dependency and secret scans clean | see `TESTING.md` | |
 | Staging smoke test with synthetic documents | **not run** (no staging) | `RAILWAY_DEPLOYMENT.md` § 7 |

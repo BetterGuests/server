@@ -192,3 +192,30 @@ func TestPassportReaderUsesOnlyTheMRZBand(t *testing.T) {
 		t.Fatalf("unreadable err = %v", err)
 	}
 }
+
+func TestReplayIsRefusedAcrossReplicas(t *testing.T) {
+	f := newFixture(t)
+	account := f.accounts(t, 1)[0]
+	first, err := NewVerifier(testSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := NewVerifier(testSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.WithNonceStore(f.store)
+	second.WithNonceStore(f.store)
+	request := signedRequest(t, testSecret, http.MethodGet, "/internal/v1/status", account, nil)
+	if _, err := first.Verify(request, nil); err != nil {
+		t.Fatalf("first replica: %v", err)
+	}
+	// The same captured request sent to another replica, which has never
+	// seen it in memory, must still be refused.
+	if _, err := second.Verify(request, nil); !errors.Is(err, ErrBadSignature) {
+		t.Fatalf("replay on a second replica: %v", err)
+	}
+	if _, err := f.store.ForgetOldNonces(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+}

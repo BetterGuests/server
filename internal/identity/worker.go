@@ -16,6 +16,12 @@ type WorkerStore interface {
 	MarkDeleted(ctx context.Context, documentID uuid.UUID) error
 }
 
+// nonceForgetter is optional: stores that keep request nonces drop old ones
+// on each run.
+type nonceForgetter interface {
+	ForgetOldNonces(ctx context.Context) (int, error)
+}
+
 const (
 	WorkerInterval   = 5 * time.Minute
 	deletionBatch    = 100
@@ -52,6 +58,11 @@ func (worker *Worker) RunOnce(ctx context.Context) (RunReport, error) {
 		return report, err
 	}
 	report.Closed = closed
+	if forgetter, ok := worker.store.(nonceForgetter); ok {
+		if _, err := forgetter.ForgetOldNonces(ctx); err != nil {
+			return report, err
+		}
+	}
 	if worker.objects == nil {
 		return report, ErrStorageNotSetUp
 	}

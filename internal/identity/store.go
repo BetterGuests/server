@@ -647,6 +647,21 @@ func (store *PostgresStore) MarkDeleted(ctx context.Context, documentID uuid.UUI
 	return err
 }
 
+// RememberNonce records a signed request's nonce; false means it was seen
+// before (a replay), possibly by another replica.
+func (store *PostgresStore) RememberNonce(ctx context.Context, nonce string) (bool, error) {
+	var fresh bool
+	err := store.DB.QueryRow(ctx, `SELECT app.identity_remember_nonce($1)`, nonce).Scan(&fresh)
+	return fresh, err
+}
+
+// ForgetOldNonces removes nonces older than the signature window.
+func (store *PostgresStore) ForgetOldNonces(ctx context.Context) (int, error) {
+	var removed int
+	err := store.DB.QueryRow(ctx, `SELECT app.identity_forget_old_nonces()`).Scan(&removed)
+	return removed, err
+}
+
 // IsRefused reports whether err is the database refusing an action under
 // row-level security or a uniqueness rule (two open sessions).
 func IsRefused(err error) bool {

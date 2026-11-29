@@ -28,7 +28,7 @@ New Railway service `identity-verification` from this repo:
 
 - Config file: `deploy/railway.identity.json` (builds `./cmd/identity`, health check `/ready`).
 - **No public domain.** Private networking only.
-- Replicas: **1** (see `THREAT_MODEL.md` T2).
+- Replicas: 1 to start; more are safe (request nonces are shared through the database).
 - Resources: start at 1 vCPU / 1 GB (image decoding, ZXing and Tesseract).
 - The build image already installs `zxing-cpp-tools` and `tesseract-ocr` (`railpack.json`).
 

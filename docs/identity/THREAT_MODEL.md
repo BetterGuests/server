@@ -17,7 +17,7 @@ Method: STRIDE per boundary. "Test" names the automated check; "—" means none.
 | # | Threat | Control | Test |
 |---|---|---|---|
 | T1 | Someone calls the identity service directly | No public domain; every request needs an HMAC signature over method, path, account, nonce and body hash | `TestServiceRefusesUnsignedOrReplayedRequests` |
-| T2 | A captured service request is replayed | ±2 min window and per-process nonce memory; path and body are signed | same. **Gap:** nonce memory isn't shared between replicas, so run one replica, or move nonces to the database before scaling out |
+| T2 | A captured service request is replayed | ±2 min window; each nonce recorded once in the database (`identity_request_nonces`), so it holds across replicas; path and body are signed | `TestReplayIsRefusedAcrossReplicas` |
 | T3 | The main API is tricked into signing for another account | The account comes from Clerk's verified session; the service ignores any account in the body (unknown fields refused) | `TestServiceOverHTTPAgainstPostgres` |
 | T4 | A signed request is redirected or sent to a lookalike host | Service URL must be `*.railway.internal`, localhost or https; redirects aren't followed | `TestConfigOnlyAcceptsPrivateOrTLSAddresses`, `TestFailsClosedWhenTheServiceIsDownOrRedirects` |
 | T5 | QR token stolen (shoulder surfing, screenshot) | 10 min, single use, **bound to the account**: the thief must also be signed in as the victim | `TestNativeIdentityCheckAgainstPostgres` ("another account can't redeem") |
@@ -46,7 +46,6 @@ Method: STRIDE per boundary. "Test" names the automated check; "—" means none.
   as the main API. RLS keeps accounts apart, but a main-API compromise could
   read identity metadata (not photos). A dedicated role is a follow-up that
   needs Railway database admin access.
-- **Nonce memory per replica** (T2).
 - **Tesseract and ZXing** are native code fed with untrusted images. Keep the
   image's apt packages patched and the service isolated.
 - **Pre-existing:** the app role can update its own `identity_verifications.status`
