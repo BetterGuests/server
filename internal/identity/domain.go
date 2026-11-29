@@ -19,7 +19,9 @@ const (
 	// reviewer before the session closes and its images are deleted.
 	// Configurable (IDENTITY_REVIEW_LIMIT_DAYS), capped at 90 days by the
 	// database function. Pending legal review: docs/identity/DATA_RETENTION.md.
-	DefaultReviewLimit = 30 * 24 * time.Hour
+	// 7 days by default: short on purpose (625 ILCS 5/6-117.1(a), "strictly
+	// necessary"); a person whose check closes unreviewed can start again.
+	DefaultReviewLimit = 7 * 24 * time.Hour
 )
 
 type DocumentType string

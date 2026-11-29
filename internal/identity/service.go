@@ -234,7 +234,7 @@ func (service *Service) remove(ctx context.Context, key string) {
 	if err := service.objects.Remove(context.WithoutCancel(ctx), key); err != nil {
 		// No database row points at this key any more, so the worker won't
 		// retry it. The bucket's lifecycle rule (expire identity/ objects
-		// after 90 days, docs/identity/RAILWAY_DEPLOYMENT.md) is the backstop.
+		// after 30 days, docs/identity/RAILWAY_DEPLOYMENT.md) is the backstop.
 		slog.Warn("Could not delete a replaced ID photo", "error_kind", errorKind(err))
 	}
 }

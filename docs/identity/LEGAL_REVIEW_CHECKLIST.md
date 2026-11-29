@@ -1,5 +1,16 @@
 # Release gates and legal review checklist
 
+> **Document status**
+>
+> | | |
+> |---|---|
+> | Type | Release gates |
+> | Legal review | **Not reviewed by a lawyer. Not legal advice.** Nothing here states that BetterGuest complies with any law. The legal gates in this file are open. |
+> | Code | Describes server PRs #17–#27 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
+> | Verified | Engineering gate statuses reflect the PRs as of 29 Nov 2026. |
+> | Not verified | All legal gates; staging smoke test; accessibility audit. |
+> | Last updated | 29 November 2026 |
+
 The native ID check must not be enabled for real people until every gate is
 checked by the named owner. Engineering can't check legal gates.
 
@@ -33,7 +44,7 @@ checked by the named owner. Engineering can't check legal gates.
    selfie, face match or liveness? If so, do the current notice, written
    release, public retention policy and vendor contracts meet § 15(a)–(e)?
 3. **625 ILCS 5/6-117.1.** What retention for unreviewed photos is "strictly
-   necessary" (proposed 30 days)? Does sending license images to Persona or
+   necessary" (default now 7 days)? Does sending license images to Persona or
    Stripe fit (c) "express permission" or (e) fraud detection?
 4. **PIPA.** Are the security measures reasonable under § 45? Do the bucket
    host's terms include the required security provision?
@@ -42,7 +53,7 @@ checked by the named owner. Engineering can't check legal gates.
 6. **Disclosures.** Approve the consent wording and the "ID reviewed" claim
    (`VERIFICATION_ASSURANCE.md`).
 7. **Retention.** Approve the proposed periods in `DATA_RETENTION.md`,
-   including audit events (3 years) and backups.
+   including audit events (default 1 year) and backups.
 8. **Other jurisdictions.** Which rows of `REGULATORY_MATRIX.md` marked "not
    retrieved" apply to BetterGuest's users (California, other states, EU/UK)?
 9. **Assurance parity.** May features treat a native "ID reviewed" the same as

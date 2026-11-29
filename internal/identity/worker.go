@@ -21,9 +21,10 @@ type auditPurger interface {
 	PurgeAudit(ctx context.Context, keep time.Duration) (int, error)
 }
 
-// DefaultAuditRetention keeps audit events for 3 years (proposed; pending
+// DefaultAuditRetention keeps audit events for 1 year, the minimum the
+// database allows (shortest reasonable default; pending
 // counsel, docs/identity/DATA_RETENTION.md).
-const DefaultAuditRetention = 3 * 365 * 24 * time.Hour
+const DefaultAuditRetention = 365 * 24 * time.Hour
 
 // nonceForgetter is optional: stores that keep request nonces drop old ones
 // on each run.

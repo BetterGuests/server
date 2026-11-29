@@ -1,5 +1,16 @@
 # Native ID check: API reference
 
+> **Document status**
+>
+> | | |
+> |---|---|
+> | Type | Engineering reference |
+> | Legal review | **Not reviewed by a lawyer. Not legal advice.** Nothing here states that BetterGuest complies with any law. |
+> | Code | Describes server PRs #17–#27 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
+> | Verified | Every route is exercised by tests in `internal/identity` and `internal/identityproxy`. |
+> | Not verified | Not checked against a deployed service. |
+> | Last updated | 29 November 2026 |
+
 Two layers:
 
 - **Public routes** on the main API (`/api/v1/identity/*`, `/api/v1/admin/identity/*`).

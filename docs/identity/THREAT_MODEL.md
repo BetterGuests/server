@@ -1,5 +1,16 @@
 # Native ID check: threat model
 
+> **Document status**
+>
+> | | |
+> |---|---|
+> | Type | Security analysis |
+> | Legal review | **Not reviewed by a lawyer. Not legal advice.** Nothing here states that BetterGuest complies with any law. |
+> | Code | Describes server PRs #17–#27 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
+> | Verified | Each control names its test; those tests pass locally. |
+> | Not verified | No independent security test of this feature; not tested on staging. |
+> | Last updated | 29 November 2026 |
+
 Scope: the browser flows, `internal/identityproxy` on the main API, the
 identity-verification service, its database tables and the document bucket.
 Method: STRIDE per boundary. "Test" names the automated check; "—" means none.

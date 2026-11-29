@@ -1,5 +1,16 @@
 # Privacy impact assessment: native ID check
 
+> **Document status**
+>
+> | | |
+> |---|---|
+> | Type | Privacy impact assessment (draft) |
+> | Legal review | **Not reviewed by a lawyer. Not legal advice.** Nothing here states that BetterGuest complies with any law. |
+> | Code | Describes server PRs #17–#27 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
+> | Verified | Describes the built system. |
+> | Not verified | **Not signed off**: the sign-off table is empty. |
+> | Last updated | 29 November 2026 |
+
 **Draft for legal and privacy review.** Structured so it can be extended into
 a GDPR Article 35 DPIA if EU/UK users are verified.
 
