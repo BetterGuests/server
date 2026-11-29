@@ -6,12 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/draw"
 	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/verification"
@@ -34,6 +32,9 @@ const (
 	mrzBandShare   = 0.28 // the MRZ sits in the bottom ~quarter of the data page
 	mrzAlphabet    = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<"
 	isoDateLayout  = "2006-01-02"
+	// maxMRZBandWidth caps the upscaled band so a huge photo can't make a huge
+	// temporary image.
+	maxMRZBandWidth = 6000
 	maxReaderBytes = MaxUploadBytes
 )
 
@@ -89,19 +90,21 @@ func (reader *DocumentReader) ReadPassport(ctx context.Context, page []byte) (Pa
 	if err := os.WriteFile(path, band, 0o600); err != nil {
 		return PassportFacts{}, fmt.Errorf("write band: %w", err)
 	}
-	output, err := reader.run(ctx, mrzTool, path, "-", "--psm", "6", "-l", "eng",
+	output, err := reader.run(ctx, mrzTool, path, "-", "--psm", "6", "--dpi", "300", "-l", "eng",
 		"-c", "tessedit_char_whitelist="+mrzAlphabet, "-c", "load_system_dawg=0", "-c", "load_freq_dawg=0")
 	if err != nil {
 		return PassportFacts{}, err
 	}
-	mrz, err := ParseTD3(lastTwoMRZLines(string(output)), reader.now())
+	mrz, err := ParseTD3(repairMRZ(string(output)), reader.now())
 	if err != nil {
 		return PassportFacts{}, ErrUnreadable
 	}
 	return PassportFacts{Read: true, MRZ: mrz}, nil
 }
 
-// mrzBand crops the bottom of the page and converts it to grayscale PNG.
+// mrzBand crops the bottom of the page, converts it to grayscale and scales
+// it up 2x (Tesseract reads the small MRZ glyphs better; tested on the
+// synthetic passport in testdata). Nothing outside the band is passed on.
 func mrzBand(page []byte) ([]byte, error) {
 	decoded, _, err := image.Decode(bytes.NewReader(page))
 	if err != nil {
@@ -110,8 +113,16 @@ func mrzBand(page []byte) ([]byte, error) {
 	bounds := decoded.Bounds()
 	top := bounds.Max.Y - int(float64(bounds.Dy())*mrzBandShare)
 	crop := image.Rect(bounds.Min.X, top, bounds.Max.X, bounds.Max.Y)
-	gray := image.NewGray(image.Rect(0, 0, crop.Dx(), crop.Dy()))
-	draw.Draw(gray, gray.Bounds(), decoded, crop.Min, draw.Src)
+	scale := 2
+	if crop.Dx()*scale > maxMRZBandWidth {
+		scale = 1
+	}
+	gray := image.NewGray(image.Rect(0, 0, crop.Dx()*scale, crop.Dy()*scale))
+	for y := 0; y < gray.Bounds().Dy(); y++ {
+		for x := 0; x < gray.Bounds().Dx(); x++ {
+			gray.Set(x, y, decoded.At(crop.Min.X+x/scale, crop.Min.Y+y/scale))
+		}
+	}
 	var out bytes.Buffer
 	if err := png.Encode(&out, gray); err != nil {
 		return nil, err
@@ -119,17 +130,3 @@ func mrzBand(page []byte) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// lastTwoMRZLines keeps the two longest-looking MRZ lines from OCR output.
-func lastTwoMRZLines(text string) string {
-	var lines []string
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.ReplaceAll(strings.TrimSpace(line), " ", "")
-		if len(line) >= 40 && strings.Contains(line, "<") {
-			lines = append(lines, line)
-		}
-	}
-	if len(lines) < 2 {
-		return text
-	}
-	return strings.Join(lines[len(lines)-2:], "\n")
-}
