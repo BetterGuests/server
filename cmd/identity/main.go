@@ -1,0 +1,131 @@
+// Command identity runs the identity-verification service: the native ID
+// check's sessions, document intake and processing, review decisions and
+// document deletion. It's deployed as its own Railway service with no public
+// domain; only the main API calls it. See docs/identity/RAILWAY_DEPLOYMENT.md.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/BetterGuests/BetterGuests-Server/db"
+	"github.com/BetterGuests/BetterGuests-Server/internal/cashback"
+	"github.com/BetterGuests/BetterGuests-Server/internal/identity"
+	"github.com/BetterGuests/BetterGuests-Server/internal/logging"
+)
+
+const (
+	defaultPort       = "8090"
+	startupWait       = 60 * time.Second
+	shutdownWait      = 20 * time.Second
+	maxReviewLimitDay = 90
+)
+
+func main() {
+	logging.Configure()
+	if err := run(); err != nil {
+		slog.Error("Identity service failed", "error", err)
+		os.Exit(1)
+	}
+}
+
+// prefixed reads IDENTITY_<NAME>, so the document bucket's credentials are
+// separate from the listing-photo bucket's.
+func prefixed(name string) string { return os.Getenv("IDENTITY_" + name) }
+
+func reviewLimit() (time.Duration, error) {
+	raw := strings.TrimSpace(os.Getenv("IDENTITY_REVIEW_LIMIT_DAYS"))
+	if raw == "" {
+		return identity.DefaultReviewLimit, nil
+	}
+	days, err := strconv.Atoi(raw)
+	if err != nil || days < 1 || days > maxReviewLimitDay {
+		return 0, fmt.Errorf("IDENTITY_REVIEW_LIMIT_DAYS must be 1-%d", maxReviewLimitDay)
+	}
+	return time.Duration(days) * 24 * time.Hour, nil
+}
+
+func run() error {
+	secret := []byte(os.Getenv("IDENTITY_SERVICE_SECRET"))
+	verifier, err := identity.NewVerifier(secret)
+	if err != nil {
+		return err
+	}
+	limit, err := reviewLimit()
+	if err != nil {
+		return err
+	}
+	storageConfig, enabled, err := cashback.StorageConfigFromLookup(prefixed)
+	if err != nil {
+		return fmt.Errorf("document bucket: %w", err)
+	}
+	if !enabled {
+		return errors.New("IDENTITY_S3_ENDPOINT, IDENTITY_S3_BUCKET, IDENTITY_S3_ACCESS_KEY_ID and IDENTITY_S3_SECRET_ACCESS_KEY are required")
+	}
+	if storageConfig.Bucket == os.Getenv("S3_BUCKET") {
+		return errors.New("IDENTITY_S3_BUCKET must be a separate private bucket, not the listing-photo bucket")
+	}
+	objects, err := cashback.NewS3ObjectStore(storageConfig)
+	if err != nil {
+		return err
+	}
+
+	config, err := db.ConfigFromEnv()
+	if err != nil {
+		return fmt.Errorf("database config: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), startupWait)
+	defer cancel()
+	pool, err := db.OpenWithRetry(ctx, config)
+	if err != nil {
+		return fmt.Errorf("database connection: %w", err)
+	}
+	defer pool.Close()
+
+	store := identity.NewPostgresStore(pool)
+	service := identity.NewService(store, objects, identity.NewDocumentReader())
+	handler := identity.NewHTTPHandler(service, verifier, func(ctx context.Context) error { return pool.Ping(ctx) })
+
+	port := strings.TrimSpace(os.Getenv("PORT"))
+	if port == "" {
+		port = defaultPort
+	}
+	server := &http.Server{
+		Addr:              ":" + port,
+		Handler:           handler.Routes(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second, // phone photos up to 12 MB
+		WriteTimeout:      120 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
+
+	runCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	go identity.NewWorker(store, objects, limit).Run(runCtx)
+
+	failed := make(chan error, 1)
+	go func() {
+		slog.Info("Identity service listening", "port", port)
+		if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+			failed <- err
+		}
+	}()
+	select {
+	case err := <-failed:
+		return err
+	case <-runCtx.Done():
+	}
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), shutdownWait)
+	defer cancelShutdown()
+	return server.Shutdown(shutdownCtx)
+}
