@@ -16,6 +16,69 @@ import (
 type HTTPHandler struct {
 	inbox        InboxReader
 	unsubscriber Unsubscriber
+	preferences  PreferenceManager
+}
+
+func (handler *HTTPHandler) WithPreferences(preferences PreferenceManager) *HTTPHandler {
+	handler.preferences = preferences
+	return handler
+}
+
+func (handler *HTTPHandler) EmailPreferences(w http.ResponseWriter, r *http.Request) {
+	actorID, ok := authenticated(w, r)
+	if !ok {
+		return
+	}
+	preferences, err := handler.preferences.Preferences(r.Context(), actorID)
+	if err != nil {
+		writeNotificationError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(preferences)
+}
+
+func (handler *HTTPHandler) SaveEmailPreferences(w http.ResponseWriter, r *http.Request) {
+	actorID, ok := authenticated(w, r)
+	if !ok {
+		return
+	}
+	var preferences EmailPreferences
+	if !decodeBody(w, r, &preferences) {
+		return
+	}
+	if err := handler.preferences.SavePreferences(r.Context(), actorID, preferences); err != nil {
+		writeNotificationError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (handler *HTTPHandler) RecordInterest(w http.ResponseWriter, r *http.Request) {
+	actorID, ok := authenticated(w, r)
+	if !ok {
+		return
+	}
+	var interest Interest
+	if !decodeBody(w, r, &interest) {
+		return
+	}
+	if err := handler.preferences.RecordInterest(r.Context(), actorID, interest); err != nil {
+		writeNotificationError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func decodeBody(w http.ResponseWriter, r *http.Request, into any) bool {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(into); err != nil || decoder.Decode(&struct{}{}) != io.EOF {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return false
+	}
+	return true
 }
 
 func NewHTTPHandler(inbox InboxReader) *HTTPHandler { return &HTTPHandler{inbox: inbox} }
@@ -59,7 +122,7 @@ func (handler *HTTPHandler) Unsubscribe(w http.ResponseWriter, r *http.Request) 
 func unsubscribeRequest(r *http.Request) (uuid.UUID, string, bool) {
 	token, err := uuid.Parse(r.URL.Query().Get("token"))
 	category := r.URL.Query().Get("category")
-	known := category == categoryReminders || category == categoryMessages
+	known := category == categoryReminders || category == categoryMessages || category == categoryPicks
 	return token, category, err == nil && token != uuid.Nil && known
 }
 
@@ -124,6 +187,10 @@ func authenticated(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 }
 
 func writeNotificationError(w http.ResponseWriter, err error) {
+	if errors.Is(err, ErrInvalidInterest) {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if errors.Is(err, ErrNotificationNotFound) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return

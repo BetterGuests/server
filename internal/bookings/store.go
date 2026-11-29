@@ -28,7 +28,7 @@ const detailColumns = `b.id, b.listing_id, b.guest_id, l.host_id, b.status, b.st
 	(b.ends_on - b.starts_on), COALESCE(b.nightly_price_cents, l.nightly_price_cents, 0), l.currency, COALESCE(p.status, ''),
 	COALESCE(p.amount_cents, 0),
 	EXISTS (SELECT 1 FROM app.listing_suspensions s WHERE s.listing_id = b.listing_id AND s.lifted_at IS NULL),
-	l.time_zone`
+	l.time_zone, COALESCE(b.decline_reason, '')`
 
 const detailFrom = `FROM app.bookings b
 	JOIN app.listings l ON l.id = b.listing_id
@@ -150,14 +150,14 @@ func (store *PostgresBookingStore) list(ctx context.Context, actorID uuid.UUID, 
 	return details, nil
 }
 
-func (store *PostgresBookingStore) Decide(ctx context.Context, hostID, bookingID uuid.UUID, next Status, decidedAt time.Time) error {
+func (store *PostgresBookingStore) Decide(ctx context.Context, hostID, bookingID uuid.UUID, next Status, reason string, decidedAt time.Time) error {
 	return db.WithUserTx(ctx, store.DB, hostID.String(), func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
 			`UPDATE app.bookings b
-			 SET status = $3, decided_at = $4
+			 SET status = $3, decided_at = $4, decline_reason = NULLIF($5, '')
 			 FROM app.listings l
 			 WHERE b.id = $1 AND l.id = b.listing_id AND l.host_id = $2 AND b.status = 'requested'`,
-			bookingID, hostID, string(next), decidedAt)
+			bookingID, hostID, string(next), decidedAt, reason)
 		var pgError *pgconn.PgError
 		switch {
 		case errors.As(err, &pgError) && pgError.Code == restrictViolationCode:
@@ -217,7 +217,7 @@ func scanDetail(row pgx.Row) (Detail, error) {
 		&detail.GuestName, &detail.ListingTitle, &detail.ListingCity, &detail.ListingRegion,
 		&detail.HostName, &detail.HostAvatarURL,
 		&detail.Nights, &detail.NightlyPriceCents, &detail.Currency, &detail.PaymentStatus, &chargedCents,
-		&detail.ListingPaused, &detail.ListingTimeZone,
+		&detail.ListingPaused, &detail.ListingTimeZone, &detail.DeclineReason,
 	)
 	if err != nil {
 		return Detail{}, err

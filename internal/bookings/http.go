@@ -19,6 +19,12 @@ const TripOverlapCode = "trip_overlap"
 
 const dateLayout = "2006-01-02"
 
+const maxDeclineBodyBytes = 4096
+
+type DeclineBookingRequest struct {
+	Reason string `json:"reason"`
+}
+
 type BookingCreator interface {
 	CreateBooking(ctx context.Context, guestID uuid.UUID, input CreateBookingInput) (Booking, error)
 }
@@ -32,7 +38,7 @@ type BookingReader interface {
 
 type BookingResponder interface {
 	Approve(ctx context.Context, hostID, bookingID uuid.UUID) (Detail, error)
-	Decline(ctx context.Context, hostID, bookingID uuid.UUID) (Detail, error)
+	Decline(ctx context.Context, hostID, bookingID uuid.UUID, reason string) (Detail, error)
 	Cancel(ctx context.Context, guestID, bookingID uuid.UUID) (Detail, error)
 }
 
@@ -184,7 +190,15 @@ func (handler *HTTPHandler) ApproveBooking(w http.ResponseWriter, r *http.Reques
 }
 
 func (handler *HTTPHandler) DeclineBooking(w http.ResponseWriter, r *http.Request) {
-	handler.respond(w, r, handler.responder.Decline)
+	var input DeclineBookingRequest
+	body := http.MaxBytesReader(w, r.Body, maxDeclineBodyBytes)
+	if err := json.NewDecoder(body).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		writeBookingError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	handler.respond(w, r, func(ctx context.Context, hostID, bookingID uuid.UUID) (Detail, error) {
+		return handler.responder.Decline(ctx, hostID, bookingID, input.Reason)
+	})
 }
 
 func (handler *HTTPHandler) CancelBooking(w http.ResponseWriter, r *http.Request) {
@@ -224,6 +238,8 @@ func actorAndBookingID(w http.ResponseWriter, r *http.Request) (uuid.UUID, uuid.
 
 func writeServiceError(w http.ResponseWriter, operation string, err error) {
 	switch {
+	case errors.Is(err, ErrDeclineReasonTooLong):
+		writeBookingError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, ErrBookingNotFound):
 		writeBookingError(w, http.StatusNotFound, "booking not found")
 	case errors.Is(err, ErrHostIDRequired):

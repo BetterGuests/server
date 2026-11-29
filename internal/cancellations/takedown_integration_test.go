@@ -124,7 +124,7 @@ func TestAHostCannotApproveARequestOnAPausedListing(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := bookings.NewPostgresBookingStore(w.pool)
-	if err := store.Decide(w.ctx, w.host, requested, bookings.StatusPending, time.Now()); !errors.Is(err, bookings.ErrListingPaused) {
+	if err := store.Decide(w.ctx, w.host, requested, bookings.StatusPending, "", time.Now()); !errors.Is(err, bookings.ErrListingPaused) {
 		t.Fatalf("the database let an approval through: %v", err)
 	}
 	approvals := bookings.NewBookingService(store).WithDetails(store)
@@ -133,7 +133,11 @@ func TestAHostCannotApproveARequestOnAPausedListing(t *testing.T) {
 			t.Fatalf("%s approved while paused: %v", name, err)
 		}
 	}
-	if err := store.Decide(w.ctx, w.host, requested, bookings.StatusDeclined, time.Now()); err != nil {
+	if err := store.Decide(w.ctx, w.host, requested, bookings.StatusDeclined, "Closed for repairs.", time.Now()); err != nil {
 		t.Fatalf("a host could not decline while paused: %v", err)
+	}
+	declined, err := store.Get(w.ctx, w.host, requested)
+	if err != nil || declined.DeclineReason != "Closed for repairs." {
+		t.Fatalf("the stored reason read back as %q, error %v", declined.DeclineReason, err)
 	}
 }

@@ -221,6 +221,26 @@ func (handler *HTTPHandler) GetListing(w http.ResponseWriter, r *http.Request) {
 	writePublicJSON(w, http.StatusOK, listing)
 }
 
+func (handler *HTTPHandler) Cover(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(r.PathValue("listing_id"))
+	if err != nil {
+		writeListingError(w, http.StatusBadRequest, "invalid listing id")
+		return
+	}
+	listing, err := handler.publicReader.GetPublished(r.Context(), id)
+	if err != nil && !errors.Is(err, ErrListingNotFound) {
+		slog.Error("get listing cover", "error", err, "listing_id", id)
+		writeListingError(w, http.StatusInternalServerError, "could not load photo")
+		return
+	}
+	if err != nil || len(listing.Photos) == 0 || listing.Photos[0].URL == "" {
+		writeListingError(w, http.StatusNotFound, "photo not found")
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=60")
+	http.Redirect(w, r, listing.Photos[0].URL, http.StatusFound)
+}
+
 func writePublicJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "public, max-age=60")

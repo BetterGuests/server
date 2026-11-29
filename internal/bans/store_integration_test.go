@@ -320,7 +320,7 @@ func TestTheDatabaseKeepsABannedGuestFromBeingApprovedOrBooking(t *testing.T) {
 	booking, guest := w.book(20, "requested", "authorized")
 	w.ban(guest)
 	store := bookings.NewPostgresBookingStore(w.pool)
-	if err := store.Decide(w.ctx, w.host, booking, bookings.StatusPending, time.Now()); err == nil {
+	if err := store.Decide(w.ctx, w.host, booking, bookings.StatusPending, "", time.Now()); err == nil {
 		t.Fatal("a banned guest was approved")
 	}
 	start := time.Now().UTC().AddDate(0, 0, 60)

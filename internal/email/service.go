@@ -66,6 +66,9 @@ func (client *ResendClient) Send(ctx context.Context, message Message) error {
 		"subject": message.Subject,
 		"text":    message.Text,
 	}
+	if message.HTML != "" {
+		payload["html"] = message.HTML
+	}
 	if message.UnsubscribeURL != "" {
 		payload["headers"] = map[string]string{
 			"List-Unsubscribe":      "<" + message.UnsubscribeURL + ">",

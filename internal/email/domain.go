@@ -26,6 +26,7 @@ type Message struct {
 	To             string
 	Subject        string
 	Text           string
+	HTML           string
 	IdempotencyKey string
 	UnsubscribeURL string
 }

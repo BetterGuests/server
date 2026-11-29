@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/stays"
 	"github.com/google/uuid"
@@ -18,6 +20,7 @@ var (
 	ErrHostIDRequired       = errors.New("verify your ID again to approve bookings")
 	ErrBookingNotFound      = errors.New("booking not found")
 	ErrNotAwaitingApproval  = errors.New("booking is not awaiting approval")
+	ErrDeclineReasonTooLong = errors.New("a decline reason must be 500 characters or fewer")
 	ErrNotCancellable       = errors.New("booking can no longer be cancelled")
 	ErrPaymentNotAuthorized = errors.New("the guest has not put a card on hold for this booking")
 	ErrCaptureFailed        = errors.New("the payment could not be completed")
@@ -226,7 +229,7 @@ func (service *BookingService) Approve(ctx context.Context, hostID, bookingID uu
 	}
 	switch detail.Status {
 	case StatusRequested:
-		if err := service.details.Decide(ctx, hostID, bookingID, StatusPending, service.now().UTC()); err != nil {
+		if err := service.details.Decide(ctx, hostID, bookingID, StatusPending, "", service.now().UTC()); err != nil {
 			return Detail{}, err
 		}
 	case StatusPending:
@@ -256,8 +259,12 @@ func (service *BookingService) refuseBannedGuest(ctx context.Context, guestID uu
 	return nil
 }
 
-func (service *BookingService) Decline(ctx context.Context, hostID, bookingID uuid.UUID) (Detail, error) {
-	if err := service.details.Decide(ctx, hostID, bookingID, StatusDeclined, service.now().UTC()); err != nil {
+func (service *BookingService) Decline(ctx context.Context, hostID, bookingID uuid.UUID, reason string) (Detail, error) {
+	reason = strings.TrimSpace(reason)
+	if utf8.RuneCountInString(reason) > MaxDeclineReasonLength {
+		return Detail{}, ErrDeclineReasonTooLong
+	}
+	if err := service.details.Decide(ctx, hostID, bookingID, StatusDeclined, reason, service.now().UTC()); err != nil {
 		return Detail{}, err
 	}
 	service.release(ctx, hostID, bookingID)

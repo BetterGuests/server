@@ -141,7 +141,7 @@ func TestPhotosFromAGuestTellTheHostOnceADay(t *testing.T) {
 	}
 }
 
-func TestMoneyAlertsStayInTheAppAndAreNotEmailed(t *testing.T) {
+func TestMoneyAlertsAreEmailedAsServiceMail(t *testing.T) {
 	w := newWorldAwayFromThePhoenixRankings(t)
 	store := notifications.NewPostgresNotificationStore(w.pool)
 	booking, guest := w.book(10, "requested")
@@ -152,9 +152,15 @@ func TestMoneyAlertsStayInTheAppAndAreNotEmailed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	categories := map[notifications.Kind]string{}
 	for _, item := range waiting {
 		if item.BookingID == booking {
-			t.Fatalf("a money alert was queued for email: %+v", item)
+			categories[item.Kind] = item.Category
+		}
+	}
+	for _, kind := range []notifications.Kind{notifications.KindPayoutSent, notifications.KindCashbackPaid} {
+		if category, queued := categories[kind]; !queued || category != "" {
+			t.Fatalf("%s: queued=%v category=%q in %v", kind, queued, category, categories)
 		}
 	}
 }

@@ -122,6 +122,7 @@ func (deps routeDeps) mountPublicListings(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("GET /api/v1/listings", deps.listings.ListListings)
 	mux.HandleFunc("GET /api/v1/listings/{listing_id}", deps.listings.GetListing)
+	mux.HandleFunc("GET /api/v1/listings/{listing_id}/cover", deps.listings.Cover)
 }
 
 func (deps routeDeps) mountNearby(mux *http.ServeMux) {
@@ -272,6 +273,9 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 		api.HandleFunc("GET /api/v1/test/verification/skip", deps.idSkip.Available)
 		api.HandleFunc("POST /api/v1/test/verification/skip", deps.idSkip.Skip)
 	}
+	api.HandleFunc("GET /api/v1/email/preferences", deps.inbox.EmailPreferences)
+	api.HandleFunc("PUT /api/v1/email/preferences", deps.inbox.SaveEmailPreferences)
+	api.Handle("POST /api/v1/email/interests", perAccount(interestBudget, http.HandlerFunc(deps.inbox.RecordInterest)))
 	api.HandleFunc("GET /api/v1/notifications", deps.inbox.List)
 	api.HandleFunc("POST /api/v1/notifications/read", deps.inbox.MarkAllRead)
 	api.HandleFunc("POST /api/v1/notifications/{notification_id}/read", deps.inbox.MarkRead)

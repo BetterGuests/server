@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,15 +14,16 @@ import (
 )
 
 type detailStub struct {
-	detail     Detail
-	decideErr  error
-	cancelErr  error
-	decidedTo  Status
-	cancelled  bool
-	getErr     error
-	guestList  []Detail
-	hostList   []Detail
-	listActors []uuid.UUID
+	detail        Detail
+	decideErr     error
+	cancelErr     error
+	decidedTo     Status
+	decidedReason string
+	cancelled     bool
+	getErr        error
+	guestList     []Detail
+	hostList      []Detail
+	listActors    []uuid.UUID
 
 	overlapping []Detail
 }
@@ -49,8 +51,9 @@ func (stub *detailStub) ListRequestsForHost(_ context.Context, hostID uuid.UUID)
 	return stub.hostList, nil
 }
 
-func (stub *detailStub) Decide(_ context.Context, _, _ uuid.UUID, next Status, _ time.Time) error {
+func (stub *detailStub) Decide(_ context.Context, _, _ uuid.UUID, next Status, reason string, _ time.Time) error {
 	if stub.decideErr == nil {
+		stub.decidedReason = reason
 		stub.decidedTo = next
 		stub.detail.Status = next
 	}
@@ -107,7 +110,7 @@ func TestApproveMovesRequestToPayableAndTellsTheGuest(t *testing.T) {
 func TestDeclineTellsTheGuest(t *testing.T) {
 	service, details, publisher, detail := approvalFixture()
 
-	if _, err := service.Decline(context.Background(), detail.HostID, detail.ID); err != nil {
+	if _, err := service.Decline(context.Background(), detail.HostID, detail.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if details.decidedTo != StatusDeclined {
@@ -116,6 +119,29 @@ func TestDeclineTellsTheGuest(t *testing.T) {
 	event, ok := publisher.events[0].payload.(BookingEvent)
 	if !ok || event.Status != StatusDeclined || event.BookingID != detail.ID {
 		t.Fatalf("unexpected event payload %+v", publisher.events[0].payload)
+	}
+}
+
+func TestDeclineKeepsTheTrimmedReason(t *testing.T) {
+	service, details, _, detail := approvalFixture()
+
+	if _, err := service.Decline(context.Background(), detail.HostID, detail.ID, "  Away that week.\n"); err != nil {
+		t.Fatal(err)
+	}
+	if details.decidedReason != "Away that week." {
+		t.Fatalf("decline stored reason %q", details.decidedReason)
+	}
+}
+
+func TestDeclineRefusesAnOverlongReason(t *testing.T) {
+	service, details, publisher, detail := approvalFixture()
+
+	_, err := service.Decline(context.Background(), detail.HostID, detail.ID, strings.Repeat("é", MaxDeclineReasonLength+1))
+	if !errors.Is(err, ErrDeclineReasonTooLong) {
+		t.Fatalf("expected ErrDeclineReasonTooLong, got %v", err)
+	}
+	if details.decidedTo != "" || len(publisher.events) != 0 {
+		t.Fatalf("an overlong reason must change nothing, stored %q", details.decidedTo)
 	}
 }
 
@@ -158,7 +184,7 @@ func (stub responderStub) Approve(context.Context, uuid.UUID, uuid.UUID) (Detail
 	return stub.detail, stub.err
 }
 
-func (stub responderStub) Decline(context.Context, uuid.UUID, uuid.UUID) (Detail, error) {
+func (stub responderStub) Decline(context.Context, uuid.UUID, uuid.UUID, string) (Detail, error) {
 	return stub.detail, stub.err
 }
 
@@ -337,7 +363,7 @@ func TestApproveByANonHostIsNotFound(t *testing.T) {
 
 func TestDeclineAndCancelReleaseTheHeldCard(t *testing.T) {
 	declining, _, declined, request := holdFixture("authorized")
-	if _, err := declining.Decline(context.Background(), request.HostID, request.ID); err != nil {
+	if _, err := declining.Decline(context.Background(), request.HostID, request.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	cancelling, _, cancelled, other := holdFixture("authorized")

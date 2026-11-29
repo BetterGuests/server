@@ -29,6 +29,8 @@ const (
 	BookingEventKind  = "booking"
 	paymentAuthorized = "authorized"
 	paymentSucceeded  = "succeeded"
+
+	MaxDeclineReasonLength = 500
 )
 
 type Booking struct {
@@ -62,6 +64,7 @@ type Detail struct {
 	PaymentStatus     string    `json:"payment_status,omitempty"`
 	ListingPaused     bool      `json:"-"`
 	ListingTimeZone   string    `json:"-"`
+	DeclineReason     string    `json:"decline_reason,omitempty"`
 }
 
 type BookingEvent struct {
@@ -79,7 +82,7 @@ type DetailStore interface {
 	ListForGuest(ctx context.Context, guestID uuid.UUID) ([]Detail, error)
 	ListForHost(ctx context.Context, hostID uuid.UUID) ([]Detail, error)
 	ListRequestsForHost(ctx context.Context, hostID uuid.UUID) ([]Detail, error)
-	Decide(ctx context.Context, hostID, bookingID uuid.UUID, next Status, decidedAt time.Time) error
+	Decide(ctx context.Context, hostID, bookingID uuid.UUID, next Status, reason string, decidedAt time.Time) error
 	CancelByGuest(ctx context.Context, guestID, bookingID uuid.UUID) error
 	ListOverlapping(ctx context.Context, guestID uuid.UUID, startsOn, endsOn time.Time) ([]Detail, error)
 }

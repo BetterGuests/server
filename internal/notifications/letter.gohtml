@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>{{.Subject}}</title>
+</head>
+<body style="margin:0;padding:0;background:#ffffff;color:#1f1b16;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;">{{.Intro}}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#ffffff;">
+<tr><td align="center" style="padding:32px 20px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;text-align:left;">
+
+<tr><td style="padding-bottom:28px;">
+<a href="{{.HomeURL}}" style="text-decoration:none;color:#ea580c;font-size:22px;font-weight:700;letter-spacing:-0.04em;">
+<img src="{{.LogoURL}}" width="30" height="30" alt="" style="vertical-align:middle;border:0;margin-right:8px;"><span style="vertical-align:middle;">better-guests</span></a>
+</td></tr>
+
+<tr><td>
+<h1 style="margin:0;font-size:30px;line-height:1.2;font-weight:700;letter-spacing:-0.02em;">{{.Headline}}</h1>
+{{if .Intro}}<p style="margin:12px 0 0;font-size:16px;line-height:1.5;color:#5e574d;">{{.Intro}}</p>{{end}}
+</td></tr>
+
+{{with .Trip}}
+{{if .PhotoURL}}<tr><td style="padding-top:24px;"><div role="img" aria-label="Photo of {{.Title}}" style="height:320px;border-radius:16px;background-color:#f2ede4;background-image:url('{{.PhotoURL}}');background-size:cover;background-position:center;"></div></td></tr>{{end}}
+<tr><td style="padding:20px 0;border-bottom:1px solid #e8e4dd;">
+<div style="font-size:19px;line-height:1.35;font-weight:600;">{{.Title}}</div>
+{{if .Subtitle}}<div style="margin-top:4px;font-size:14px;line-height:1.5;color:#5e574d;">{{.Subtitle}}</div>{{end}}
+</td></tr>
+<tr><td style="padding:20px 0;border-bottom:1px solid #e8e4dd;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+<td width="50%" valign="top" style="padding-right:12px;border-right:1px solid #e8e4dd;">
+<div style="font-size:13px;color:#736b5f;">Check-in</div>
+<div style="margin-top:4px;font-size:18px;font-weight:600;">{{.CheckIn.Day}}</div>
+<div style="margin-top:2px;font-size:14px;color:#5e574d;">After {{.CheckIn.Time}}</div>
+</td>
+<td width="50%" valign="top" align="right" style="padding-left:12px;">
+<div style="font-size:13px;color:#736b5f;">Checkout</div>
+<div style="margin-top:4px;font-size:18px;font-weight:600;">{{.CheckOut.Day}}</div>
+<div style="margin-top:2px;font-size:14px;color:#5e574d;">By {{.CheckOut.Time}}</div>
+</td>
+</tr></table>
+</td></tr>
+{{end}}
+
+{{range .Cards}}
+<tr><td style="padding-top:24px;">
+<a href="{{.URL}}" style="display:block;color:#1f1b16;text-decoration:none;">
+{{if .PhotoURL}}<div role="img" aria-label="Photo of {{.Title}}" style="height:240px;border-radius:16px;background-color:#f2ede4;background-image:url('{{.PhotoURL}}');background-size:cover;background-position:center;"></div>{{end}}
+<div style="margin-top:12px;font-size:17px;line-height:1.35;font-weight:600;">{{.Title}}</div>
+<div style="margin-top:2px;font-size:14px;color:#5e574d;">{{.Subtitle}}</div>
+{{if .Price}}<div style="margin-top:4px;font-size:15px;font-weight:600;">{{.Price}}</div>{{end}}
+</a>
+</td></tr>
+{{end}}
+
+<tr><td style="padding-top:24px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+<tr><td align="center" bgcolor="#ea580c" style="padding:4px;border-radius:999px;background-color:#ea580c;background-image:url('{{.LeatherURL}}');background-size:cover;background-position:center;">
+<a href="{{.Primary.URL}}" style="display:block;padding:13px 24px;border:2px dashed #f9b98f;border-radius:999px;font-size:16px;font-weight:600;color:#ffffff;text-decoration:none;">{{.Primary.Label}}</a>
+</td></tr>
+</table>
+{{if .Secondary.URL}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:12px;">
+<tr><td align="center" style="border:1px solid #d9d1c4;border-radius:999px;">
+<a href="{{.Secondary.URL}}" style="display:block;padding:15px 24px;font-size:16px;font-weight:600;color:#1f1b16;text-decoration:none;">{{.Secondary.Label}}</a>
+</td></tr>
+</table>
+{{end}}
+</td></tr>
+
+{{range .Facts}}
+<tr><td style="padding:20px 0;border-bottom:1px solid #e8e4dd;">
+<div style="font-size:13px;color:#736b5f;">{{.Label}}</div>
+<div style="margin-top:4px;font-size:16px;line-height:1.5;">{{.Value}}</div>
+{{if .Link.URL}}<div style="margin-top:8px;font-size:15px;"><a href="{{.Link.URL}}" style="color:#1f1b16;font-weight:600;text-decoration:underline;">{{.Link.Label}}</a></div>{{end}}
+</td></tr>
+{{end}}
+
+{{if .Money}}
+<tr><td style="padding:24px 0;border-bottom:1px solid #e8e4dd;">
+<div style="font-size:19px;font-weight:600;padding-bottom:8px;">Payment</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+{{range .Money}}<tr>
+<td style="padding:6px 0;font-size:15px;{{if .Strong}}font-weight:700;{{else}}color:#5e574d;{{end}}">{{.Label}}</td>
+<td align="right" style="padding:6px 0;font-size:15px;white-space:nowrap;{{if .Strong}}font-weight:700;{{else}}color:#5e574d;{{end}}">{{.Amount}}</td>
+</tr>{{end}}
+</table>
+{{if .MoneyNote}}<p style="margin:12px 0 0;font-size:13px;line-height:1.5;color:#736b5f;">{{.MoneyNote}}</p>{{end}}
+</td></tr>
+{{end}}
+
+{{if .Steps}}
+<tr><td style="padding-top:24px;">
+<div style="font-size:19px;font-weight:600;">{{.StepsTitle}}</div>
+{{range .Steps}}<div style="margin-top:16px;">
+<div style="font-size:15px;font-weight:600;">{{.Title}}</div>
+<div style="margin-top:2px;font-size:15px;line-height:1.5;color:#5e574d;">{{.Body}}</div>
+</div>{{end}}
+</td></tr>
+{{end}}
+
+<tr><td style="padding-top:32px;">
+<div style="border-top:1px solid #e8e4dd;padding-top:20px;font-size:12px;line-height:1.6;color:#736b5f;">
+Sent by <a href="{{.HomeURL}}" style="color:#736b5f;">Better Guests</a>
+{{if .UnsubscribeURL}}<br><a href="{{.UnsubscribeURL}}" style="color:#736b5f;">Stop these emails</a>{{end}}
+{{if .PostalAddress}}<div style="margin-top:12px;">{{range .PostalAddress}}{{.}}<br>{{end}}</div>{{end}}
+</div>
+</td></tr>
+
+</table>
+</td></tr>
+</table>
+</body>
+</html>

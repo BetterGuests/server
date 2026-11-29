@@ -243,3 +243,22 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 func publicHandler(reader PublicListingReader) *HTTPHandler {
 	return NewHTTPHandler(nil).WithPublicReader(reader)
 }
+
+func TestCoverRedirectsToTheFirstPhotoOfAPublishedListing(t *testing.T) {
+	listing := sampleListing()
+	service := NewPublicListingService(&publishedReaderStub{listings: []PublicListing{listing}}, photoSignerStub{})
+	handler := NewHTTPHandler(nil).WithPublicReader(service)
+
+	for id, wanted := range map[string]int{listing.ID.String(): http.StatusFound, uuid.NewString(): http.StatusNotFound, "nope": http.StatusBadRequest} {
+		request := httptest.NewRequest(http.MethodGet, "/api/v1/listings/"+id+"/cover", nil)
+		request.SetPathValue("listing_id", id)
+		response := httptest.NewRecorder()
+		handler.Cover(response, request)
+		if response.Code != wanted {
+			t.Fatalf("%s: status = %d, want %d", id, response.Code, wanted)
+		}
+		if wanted == http.StatusFound && response.Header().Get("Location") != "https://storage.test/listings/a/0.jpg?sig=1" {
+			t.Fatalf("location = %q", response.Header().Get("Location"))
+		}
+	}
+}

@@ -32,6 +32,11 @@ const (
 	KindBookingExpired     Kind = "booking_expired"
 	KindProblemReported    Kind = "problem_reported"
 	KindProblemResolved    Kind = "problem_resolved"
+	KindPayoutSent         Kind = "payout_sent"
+	KindPayoutSetupNeeded  Kind = "payout_setup_needed"
+	KindPayoutOnHold       Kind = "payout_on_hold"
+	KindCashbackPaid       Kind = "cashback_paid"
+	KindCashbackEarned     Kind = "cashback_earned"
 )
 
 const (
@@ -86,7 +91,24 @@ const (
 	kindNewMessage       = "new_message"
 	categoryReminders    = "reminders"
 	categoryMessages     = "messages"
+	categoryPicks        = "picks"
+	hostPayoutsPath      = "/hosting/payouts"
+	browsePath           = "/map"
+	listingPathPrefix    = "/stays/"
+	picksBatchSize       = 20
+	maxPlaceBytes        = 120
+	maxInterests         = 40
+	maxBodyBytes         = 1 << 10
+	interestSearch       = "search"
+	interestView         = "view"
+	picksSubject         = "Stays you might like"
 	unsubscribePath      = "/api/v1/email/unsubscribe"
+	listingCoverPath     = "/api/v1/listings/%s/cover"
+	emailLogoPath        = "/email/stamp.png"
+	emailLeatherPath     = "/email/leather.jpg"
+	longDayLayout        = "Mon, Jan 2"
+	mapsSearchURL        = "https://www.google.com/maps/search/?api=1&query="
+	usdCurrency          = "usd"
 	deadLinkPage         = "<h1>This link does not work.</h1><p>Open the newest email and try again.</p>"
 	hostRequestsPath     = "/hosting/requests"
 	photosWaitingPath    = "/hosting/reviews-waiting"
@@ -240,8 +262,142 @@ type Email struct {
 	To             string
 	Subject        string
 	Text           string
+	HTML           string
 	IdempotencyKey string
 	UnsubscribeURL string
+}
+
+type BookingDetails struct {
+	ListingID      uuid.UUID
+	ListingTitle   string
+	City           string
+	Region         string
+	AddressLine1   string
+	AddressLine2   string
+	PostalCode     string
+	StartsOn       time.Time
+	EndsOn         time.Time
+	CheckInTime    string
+	CheckOutTime   string
+	GuestName      string
+	HostName       string
+	IsHost         bool
+	Status         string
+	NightlyCents   int
+	AmountCents    int
+	GuestFeeCents  int
+	Currency       string
+	ConversationID uuid.UUID
+	HasPhoto       bool
+}
+
+type BookingReader interface {
+	EmailBooking(ctx context.Context, bookingID, accountID uuid.UUID) (BookingDetails, bool, error)
+}
+
+type letter struct {
+	Subject        string
+	Headline       string
+	Intro          string
+	HomeURL        string
+	LogoURL        string
+	LeatherURL     string
+	Trip           *letterTrip
+	Primary        letterLink
+	Secondary      letterLink
+	Facts          []letterFact
+	Money          []letterLine
+	MoneyNote      string
+	StepsTitle     string
+	Steps          []letterStep
+	Cards          []letterCard
+	PostalAddress  []string
+	UnsubscribeURL string
+}
+
+type letterCard struct {
+	PhotoURL string
+	Title    string
+	Subtitle string
+	Price    string
+	URL      string
+}
+
+type letterTrip struct {
+	PhotoURL string
+	Title    string
+	Subtitle string
+	CheckIn  letterDate
+	CheckOut letterDate
+}
+
+type letterDate struct {
+	Day  string
+	Time string
+}
+
+type letterLink struct {
+	Label string
+	URL   string
+}
+
+type letterFact struct {
+	Label string
+	Value string
+	Link  letterLink
+}
+
+type letterLine struct {
+	Label  string
+	Amount string
+	Strong bool
+}
+
+type letterStep struct {
+	Title string
+	Body  string
+}
+
+type Pick struct {
+	ListingID    uuid.UUID
+	Title        string
+	City         string
+	Region       string
+	NightlyCents int
+	Currency     string
+	HasPhoto     bool
+}
+
+type Digest struct {
+	AccountID   uuid.UUID
+	Unsubscribe uuid.UUID
+	Picks       []Pick
+}
+
+type PicksQueue interface {
+	PicksDue(ctx context.Context, limit int) ([]Digest, error)
+	RecordPicksAttempt(ctx context.Context, accountID uuid.UUID, delivered bool) error
+}
+
+type Interest struct {
+	Place     string    `json:"place"`
+	ListingID uuid.UUID `json:"listing_id"`
+}
+
+type EmailPreferences struct {
+	Picks bool `json:"picks"`
+}
+
+type PreferenceStore interface {
+	Preferences(ctx context.Context, actorID uuid.UUID) (EmailPreferences, error)
+	SavePreferences(ctx context.Context, actorID uuid.UUID, preferences EmailPreferences) error
+	SaveInterest(ctx context.Context, actorID uuid.UUID, kind, subject string) error
+}
+
+type PreferenceManager interface {
+	Preferences(ctx context.Context, actorID uuid.UUID) (EmailPreferences, error)
+	SavePreferences(ctx context.Context, actorID uuid.UUID, preferences EmailPreferences) error
+	RecordInterest(ctx context.Context, actorID uuid.UUID, interest Interest) error
 }
 
 type Unsubscriber interface {

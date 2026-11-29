@@ -214,6 +214,124 @@ func (store *PostgresNotificationStore) memberEmails(ctx context.Context, limit 
 	return items, nil
 }
 
+func (store *PostgresNotificationStore) EmailBooking(ctx context.Context, bookingID, accountID uuid.UUID) (BookingDetails, bool, error) {
+	var b BookingDetails
+	err := store.DB.QueryRow(ctx,
+		`SELECT listing_id, listing_title, city, region, address_line1, address_line2, postal_code,
+		        starts_on, ends_on, check_in_time, check_out_time, guest_name, host_name, is_host, status,
+		        nightly_price_cents, amount_cents, guest_fee_cents, currency,
+		        COALESCE(conversation_id, '00000000-0000-0000-0000-000000000000'::uuid), has_photo
+		 FROM app.email_booking($1, $2)`, bookingID, accountID).Scan(
+		&b.ListingID, &b.ListingTitle, &b.City, &b.Region, &b.AddressLine1, &b.AddressLine2, &b.PostalCode,
+		&b.StartsOn, &b.EndsOn, &b.CheckInTime, &b.CheckOutTime, &b.GuestName, &b.HostName, &b.IsHost, &b.Status,
+		&b.NightlyCents, &b.AmountCents, &b.GuestFeeCents, &b.Currency, &b.ConversationID, &b.HasPhoto)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return BookingDetails{}, false, nil
+	}
+	if err != nil {
+		return BookingDetails{}, false, fmt.Errorf("read booking for email: %w", err)
+	}
+	return b, true, nil
+}
+
+func (store *PostgresNotificationStore) PicksDue(ctx context.Context, limit int) ([]Digest, error) {
+	rows, err := store.DB.Query(ctx,
+		`SELECT account_id, unsubscribe_token, listing_id, listing_title, city, region,
+		        nightly_price_cents, currency, has_photo
+		 FROM app.picks_due($1)`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query waiting picks: %w", err)
+	}
+	var digests []Digest
+	var account, token uuid.UUID
+	var pick Pick
+	_, err = pgx.ForEachRow(rows, []any{&account, &token, &pick.ListingID, &pick.Title, &pick.City, &pick.Region,
+		&pick.NightlyCents, &pick.Currency, &pick.HasPhoto}, func() error {
+		if len(digests) == 0 || digests[len(digests)-1].AccountID != account {
+			digests = append(digests, Digest{AccountID: account, Unsubscribe: token})
+		}
+		digests[len(digests)-1].Picks = append(digests[len(digests)-1].Picks, pick)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read waiting picks: %w", err)
+	}
+	return digests, nil
+}
+
+func (store *PostgresNotificationStore) RecordPicksAttempt(ctx context.Context, accountID uuid.UUID, delivered bool) error {
+	if _, err := store.DB.Exec(ctx, `SELECT app.record_picks_attempt($1, $2)`, accountID, delivered); err != nil {
+		return fmt.Errorf("record picks attempt: %w", err)
+	}
+	return nil
+}
+
+func (store *PostgresNotificationStore) Preferences(ctx context.Context, actorID uuid.UUID) (EmailPreferences, error) {
+	var preferences EmailPreferences
+	err := db.WithUserTx(ctx, store.DB, actorID.String(), func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT marketing FROM app.email_preferences WHERE account_id = $1`, actorID).Scan(&preferences.Picks)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		return EmailPreferences{}, fmt.Errorf("read email preferences: %w", err)
+	}
+	return preferences, nil
+}
+
+func (store *PostgresNotificationStore) SavePreferences(ctx context.Context, actorID uuid.UUID, preferences EmailPreferences) error {
+	err := db.WithUserTx(ctx, store.DB, actorID.String(), func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO app.accounts (id) VALUES ($1) ON CONFLICT (id) DO NOTHING`, actorID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO app.email_preferences (account_id, marketing, marketing_opted_in_at)
+			 VALUES ($1, $2, CASE WHEN $2 THEN now() END)
+			 ON CONFLICT (account_id) DO UPDATE
+			 SET marketing = EXCLUDED.marketing,
+			     marketing_opted_in_at = COALESCE(EXCLUDED.marketing_opted_in_at, app.email_preferences.marketing_opted_in_at),
+			     updated_at = now()`, actorID, preferences.Picks); err != nil {
+			return err
+		}
+		if preferences.Picks {
+			return nil
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM app.member_interests WHERE account_id = $1`, actorID)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("save email preferences: %w", err)
+	}
+	return nil
+}
+
+func (store *PostgresNotificationStore) SaveInterest(ctx context.Context, actorID uuid.UUID, kind, subject string) error {
+	err := db.WithUserTx(ctx, store.DB, actorID.String(), func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`INSERT INTO app.member_interests (account_id, kind, subject)
+			 SELECT p.account_id, $2, $3 FROM app.email_preferences p
+			 WHERE p.account_id = $1 AND p.marketing
+			 ON CONFLICT (account_id, kind, subject) DO UPDATE SET seen_at = now()`,
+			actorID, kind, subject)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		_, err = tx.Exec(ctx,
+			`DELETE FROM app.member_interests
+			 WHERE account_id = $1 AND id NOT IN (
+			     SELECT id FROM app.member_interests WHERE account_id = $1 ORDER BY seen_at DESC LIMIT $2
+			 )`, actorID, maxInterests)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("save interest: %w", err)
+	}
+	return nil
+}
+
 func (store *PostgresNotificationStore) Unsubscribe(ctx context.Context, token uuid.UUID, category string) (bool, error) {
 	var found bool
 	if err := store.DB.QueryRow(ctx, `SELECT app.unsubscribe_email($1, $2)`, token, category).Scan(&found); err != nil {

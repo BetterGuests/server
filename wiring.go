@@ -160,7 +160,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 			resendSender{client: email.NewResendClient(mailConfig, nil)},
 			accountEmails{accounts: accountStore, fetcher: nameFetcher},
 			mailConfig.WebURL,
-		).WithUnsubscribeLinks(mailConfig.APIURL))
+		).WithUnsubscribeLinks(mailConfig.APIURL).WithBookingDetails(notificationStore).WithPicks(notificationStore))
 		if mailConfig.APIURL == "" {
 			slog.Warn("reminder and message emails are off: API_PUBLIC_URL is not set")
 		}
@@ -292,8 +292,9 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		availability: availability.NewHTTPHandler(availability.NewAvailabilityService(availability.NewPostgresAvailabilityStore(pool))),
 		stays:        stays.NewHTTPHandler(stayService, stayService),
 		autoMessages: automessages.NewHTTPHandler(autoMessageService),
-		inbox:        notifications.NewHTTPHandler(notifications.NewNotificationService(notificationStore)).WithUnsubscriber(notificationStore),
-		tripUpdates:  journeyService,
+		inbox: notifications.NewHTTPHandler(notifications.NewNotificationService(notificationStore)).WithUnsubscriber(notificationStore).
+			WithPreferences(notifications.NewEmailPreferenceService(notificationStore)),
+		tripUpdates: journeyService,
 		cancellations: cancellations.NewHTTPHandler(cancellationService, cancellationService).
 			WithListingDesk(cancellationService).
 			WithTeamCanceller(cancellationService),
@@ -373,6 +374,7 @@ func (sender resendSender) Send(ctx context.Context, message notifications.Email
 		To:             message.To,
 		Subject:        message.Subject,
 		Text:           message.Text,
+		HTML:           message.HTML,
 		IdempotencyKey: message.IdempotencyKey,
 		UnsubscribeURL: message.UnsubscribeURL,
 	})

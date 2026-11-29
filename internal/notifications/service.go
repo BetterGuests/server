@@ -17,6 +17,8 @@ import (
 
 var ErrNotificationNotFound = errors.New("notification not found")
 
+var ErrInvalidInterest = errors.New("send one searched place or one viewed stay")
+
 type NotificationService struct {
 	store InboxStore
 	now   func() time.Time
@@ -202,6 +204,19 @@ type MailService struct {
 	addresses EmailAddresses
 	webURL    string
 	apiURL    string
+	bookings  BookingReader
+	picks     PicksQueue
+	now       func() time.Time
+}
+
+func (service *MailService) WithPicks(picks PicksQueue) *MailService {
+	service.picks = picks
+	return service
+}
+
+func (service *MailService) WithBookingDetails(bookings BookingReader) *MailService {
+	service.bookings = bookings
+	return service
 }
 
 func (service *MailService) WithUnsubscribeLinks(apiURL string) *MailService {
@@ -210,7 +225,7 @@ func (service *MailService) WithUnsubscribeLinks(apiURL string) *MailService {
 }
 
 func NewMailService(queue EmailQueue, sender EmailSender, addresses EmailAddresses, webURL string) *MailService {
-	return &MailService{queue: queue, sender: sender, addresses: addresses, webURL: strings.TrimRight(webURL, "/")}
+	return &MailService{queue: queue, sender: sender, addresses: addresses, webURL: strings.TrimRight(webURL, "/"), now: time.Now}
 }
 
 func (service *MailService) SendDue(ctx context.Context) (int, error) {
@@ -237,7 +252,59 @@ func (service *MailService) SendDue(ctx context.Context) (int, error) {
 			failures = append(failures, err)
 		}
 	}
+	delivered, err := service.sendPicks(ctx)
+	if err != nil {
+		failures = append(failures, err)
+	}
+	return sent + delivered, errors.Join(failures...)
+}
+
+func (service *MailService) sendPicks(ctx context.Context) (int, error) {
+	if service.picks == nil || service.apiURL == "" {
+		return 0, nil
+	}
+	digests, err := service.picks.PicksDue(ctx, picksBatchSize)
+	if err != nil {
+		return 0, fmt.Errorf("list waiting picks: %w", err)
+	}
+	sent := 0
+	var failures []error
+	for _, digest := range digests {
+		if ctx.Err() != nil {
+			return sent, errors.Join(append(failures, ctx.Err())...)
+		}
+		sendErr := service.sendDigest(ctx, digest)
+		if sendErr != nil {
+			failures = append(failures, fmt.Errorf("email picks to %s: %w", digest.AccountID, sendErr))
+		} else {
+			sent++
+		}
+		if err := service.picks.RecordPicksAttempt(ctx, digest.AccountID, sendErr == nil); err != nil {
+			failures = append(failures, err)
+		}
+	}
 	return sent, errors.Join(failures...)
+}
+
+func (service *MailService) sendDigest(ctx context.Context, digest Digest) error {
+	address, err := service.addresses.VerifiedEmail(ctx, digest.AccountID)
+	if err != nil {
+		return fmt.Errorf("find address: %w", err)
+	}
+	unsubscribe := service.unsubscribeURL(PendingEmail{Unsubscribe: digest.Unsubscribe, Category: categoryPicks})
+	content := service.picksLetter(digest, unsubscribe)
+	html, err := renderLetter(content)
+	if err != nil {
+		return err
+	}
+	return service.sender.Send(ctx, Email{
+		To:             address,
+		Subject:        content.Subject,
+		Text:           picksText(content),
+		HTML:           html,
+		IdempotencyKey: "picks/" + digest.AccountID.String() + "/" + service.now().UTC().Format(time.DateOnly),
+		UnsubscribeURL: unsubscribe,
+	})
 }
 
 func (service *MailService) send(ctx context.Context, item PendingEmail) error {
@@ -259,7 +326,27 @@ func (service *MailService) send(ctx context.Context, item PendingEmail) error {
 		message.UnsubscribeURL = service.unsubscribeURL(item)
 		message.Text += "\n\nStop these emails: " + message.UnsubscribeURL
 	}
+	html, err := renderLetter(service.letterFor(item, service.bookingFor(ctx, item), message.UnsubscribeURL))
+	if err != nil {
+		return err
+	}
+	message.HTML = html
 	return service.sender.Send(ctx, message)
+}
+
+func (service *MailService) bookingFor(ctx context.Context, item PendingEmail) *BookingDetails {
+	if service.bookings == nil || item.ForTeam || item.BookingID == uuid.Nil {
+		return nil
+	}
+	details, found, err := service.bookings.EmailBooking(ctx, item.BookingID, item.AccountID)
+	if err != nil {
+		slog.Warn("email sent without booking details", "notification_id", item.NotificationID, "error", err)
+		return nil
+	}
+	if !found {
+		return nil
+	}
+	return &details
 }
 
 func (service *MailService) unsubscribeURL(item PendingEmail) string {
@@ -292,6 +379,8 @@ func emailPath(item PendingEmail) string {
 		return reviewPathPrefix + item.BookingID.String()
 	case kindPhotoRetake:
 		return tripPathPrefix + item.BookingID.String() + tasksPathSuffix
+	case KindPayoutSent, KindPayoutSetupNeeded, KindPayoutOnHold:
+		return hostPayoutsPath
 	case kindNewMessage:
 		if item.AsHost {
 			return hostMessagesPrefix + item.ConversationID.String()
@@ -545,4 +634,30 @@ func clockLabel(timeOfDay string) string {
 		return timeOfDay
 	}
 	return parsed.Format("3:04 PM")
+}
+
+type EmailPreferenceService struct{ store PreferenceStore }
+
+func NewEmailPreferenceService(store PreferenceStore) *EmailPreferenceService {
+	return &EmailPreferenceService{store: store}
+}
+
+func (service *EmailPreferenceService) Preferences(ctx context.Context, actorID uuid.UUID) (EmailPreferences, error) {
+	return service.store.Preferences(ctx, actorID)
+}
+
+func (service *EmailPreferenceService) SavePreferences(ctx context.Context, actorID uuid.UUID, preferences EmailPreferences) error {
+	return service.store.SavePreferences(ctx, actorID, preferences)
+}
+
+func (service *EmailPreferenceService) RecordInterest(ctx context.Context, actorID uuid.UUID, interest Interest) error {
+	place := strings.ToLower(strings.TrimSpace(interest.Place))
+	searched, viewed := place != "", interest.ListingID != uuid.Nil
+	if searched == viewed || len(place) > maxPlaceBytes {
+		return ErrInvalidInterest
+	}
+	if viewed {
+		return service.store.SaveInterest(ctx, actorID, interestView, interest.ListingID.String())
+	}
+	return service.store.SaveInterest(ctx, actorID, interestSearch, place)
 }
