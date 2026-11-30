@@ -152,6 +152,24 @@ func (handler *HTTPHandler) BookingGuestReviews(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, result)
 }
 
+func (handler *HTTPHandler) ConversationGuestReviews(w http.ResponseWriter, r *http.Request) {
+	hostID, ok := authenticated(w, r)
+	if !ok {
+		return
+	}
+	conversationID, err := uuid.Parse(r.PathValue("conversation_id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, ErrConversationNotFound.Error())
+		return
+	}
+	result, err := handler.reader.AboutConversationGuest(r.Context(), hostID, conversationID)
+	if err != nil {
+		writeReviewError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 func (handler *HTTPHandler) ReviewsAboutMe(w http.ResponseWriter, r *http.Request) {
 	actorID, ok := authenticated(w, r)
 	if !ok {
@@ -207,6 +225,8 @@ func writeReviewError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusForbidden, ErrBookingNotReviewable.Error())
 	case errors.Is(err, ErrBookingNotFound):
 		writeError(w, http.StatusNotFound, ErrBookingNotFound.Error())
+	case errors.Is(err, ErrConversationNotFound):
+		writeError(w, http.StatusNotFound, ErrConversationNotFound.Error())
 	case errors.Is(err, ErrReviewAlreadyExists), errors.Is(err, ErrReviewWindowClosed):
 		writeError(w, http.StatusConflict, err.Error())
 	default:

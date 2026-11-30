@@ -188,6 +188,26 @@ func (store *PostgresReviewStore) AboutGuest(ctx context.Context, actorID, guest
 	return result, nil
 }
 
+func (store *PostgresReviewStore) ConversationGuest(ctx context.Context, hostID, conversationID uuid.UUID) (ConversationGuest, error) {
+	var guest ConversationGuest
+	err := db.WithUserTx(ctx, store.DB, hostID.String(), func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`SELECT c.guest_id, COALESCE(n.display_name, '')
+			 FROM app.conversations c
+			 LEFT JOIN app.account_names n ON n.account_id = c.guest_id
+			 WHERE c.id = $1 AND c.host_id = $2`,
+			conversationID, hostID,
+		).Scan(&guest.GuestID, &guest.GuestName)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ConversationGuest{}, ErrConversationNotFound
+	}
+	if err != nil {
+		return ConversationGuest{}, fmt.Errorf("load conversation guest: %w", err)
+	}
+	return guest, nil
+}
+
 func (store *PostgresReviewStore) Pending(ctx context.Context, actorID uuid.UUID, completedAfter time.Time, limit int) ([]PendingReview, error) {
 	pending := []PendingReview{}
 	err := db.WithUserTx(ctx, store.DB, actorID.String(), func(tx pgx.Tx) error {

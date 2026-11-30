@@ -111,6 +111,11 @@ type BookingReviews struct {
 	Theirs         *Review    `json:"theirs,omitempty"`
 }
 
+type ConversationGuest struct {
+	GuestID   uuid.UUID
+	GuestName string
+}
+
 type ListingReviews struct {
 	Count      int              `json:"count"`
 	Average    float64          `json:"average"`
@@ -186,6 +191,7 @@ type Store interface {
 	ForListing(ctx context.Context, listingID uuid.UUID, limit int) (ListingReviews, error)
 	ForListings(ctx context.Context, listingIDs []uuid.UUID, limit int) ([]Review, error)
 	AboutGuest(ctx context.Context, actorID, guestID uuid.UUID, limit int) (GuestReviews, error)
+	ConversationGuest(ctx context.Context, hostID, conversationID uuid.UUID) (ConversationGuest, error)
 	Pending(ctx context.Context, actorID uuid.UUID, completedAfter time.Time, limit int) ([]PendingReview, error)
 	PublishDue(ctx context.Context) (int, error)
 }
@@ -204,5 +210,6 @@ type Reader interface {
 	ForListings(ctx context.Context, listingIDs []uuid.UUID) ([]Review, error)
 	AboutMe(ctx context.Context, actorID uuid.UUID) (GuestReviews, error)
 	AboutBookingGuest(ctx context.Context, hostID, bookingID uuid.UUID) (GuestReviews, error)
+	AboutConversationGuest(ctx context.Context, hostID, conversationID uuid.UUID) (GuestReviews, error)
 	Pending(ctx context.Context, actorID uuid.UUID) ([]PendingReview, error)
 }

@@ -20,6 +20,7 @@ var (
 	ErrReviewAlreadyExists  = errors.New("booking already has a review")
 	ErrReviewWindowClosed   = errors.New("the 14 days to review this stay have passed")
 	ErrBookingNotFound      = errors.New("booking not found")
+	ErrConversationNotFound = errors.New("conversation not found")
 	errUnusableSummary      = errors.New("summary is empty or too long")
 	errSummaryResting       = errors.New("summary failed recently")
 )
@@ -174,6 +175,19 @@ func (service *ReviewService) AboutBookingGuest(ctx context.Context, hostID, boo
 		return GuestReviews{}, err
 	}
 	result.GuestName = nameOr(booking.GuestName, missingGuestName)
+	return result, nil
+}
+
+func (service *ReviewService) AboutConversationGuest(ctx context.Context, hostID, conversationID uuid.UUID) (GuestReviews, error) {
+	guest, err := service.store.ConversationGuest(ctx, hostID, conversationID)
+	if err != nil {
+		return GuestReviews{}, err
+	}
+	result, err := service.store.AboutGuest(ctx, hostID, guest.GuestID, maxListedReviews)
+	if err != nil {
+		return GuestReviews{}, err
+	}
+	result.GuestName = nameOr(guest.GuestName, missingGuestName)
 	return result, nil
 }
 

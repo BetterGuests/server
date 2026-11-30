@@ -257,6 +257,7 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.HandleFunc("GET /api/v1/reviews/pending", deps.reviews.PendingReviews)
 	api.HandleFunc("GET /api/v1/reviews/about-me", deps.reviews.ReviewsAboutMe)
 	api.HandleFunc("GET /api/v1/bookings/{booking_id}/reviews", deps.reviews.BookingReviews)
+	api.HandleFunc("GET /api/v1/hosting/conversations/{conversation_id}/guest-reviews", deps.reviews.ConversationGuestReviews)
 	api.HandleFunc("GET /api/v1/hosting/bookings/{booking_id}/guest-reviews", deps.reviews.BookingGuestReviews)
 	api.HandleFunc("GET /api/v1/hosting/bookings/{booking_id}/guest-reviews/summary", deps.reviews.BookingGuestReviewSummary)
 	api.HandleFunc("GET /api/v1/bookings/{booking_id}/stay", deps.stays.GetStay)
