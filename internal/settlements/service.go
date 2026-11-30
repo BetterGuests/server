@@ -368,6 +368,68 @@ func (service *PayoutService) addUnsentStays(ctx context.Context, hostID uuid.UU
 	return nil
 }
 
+func (service *PayoutService) StayPayout(ctx context.Context, hostID, bookingID uuid.UUID) (*StayPayout, error) {
+	stay, found, err := service.stays.HostStay(ctx, hostID, bookingID)
+	if err != nil || !found {
+		return nil, err
+	}
+	if !stay.Sent && !service.willSettle(stay.EndsOn) {
+		return nil, nil
+	}
+	settlement, err := planSettlement(stay.Due, uuid.New)
+	if err != nil {
+		return nil, fmt.Errorf("work out payout for booking %s: %w", bookingID, err)
+	}
+	state, err := service.hostStayState(ctx, hostID, stay)
+	if err != nil {
+		return nil, err
+	}
+	payout := breakdown(stay.Due.AmountCents-stay.Due.GuestFeeCents, settlement)
+	payout.BookingID = bookingID
+	payout.Currency = stay.Due.Currency
+	payout.State = state
+	payout.ReviewEndsOn = cashback.ScheduleFor(stay.EndsOn).SettlesAt.UTC().Format(time.DateOnly)
+	return &payout, nil
+}
+
+func (service *PayoutService) willSettle(endsOn time.Time) bool {
+	return service.config.Enabled && !endsOn.Before(service.config.StartsOn)
+}
+
+func (service *PayoutService) hostStayState(ctx context.Context, hostID uuid.UUID, stay HostStay) (StayState, error) {
+	if stay.Sent {
+		return StaySent, nil
+	}
+	now := service.now().UTC()
+	settlesAt := cashback.ScheduleFor(stay.EndsOn).SettlesAt
+	if !stay.Held && now.Before(settlesAt.Add(-cashback.SettlementDelay)) {
+		return StayUpcoming, nil
+	}
+	state := stayState(stay.Held, now, settlesAt)
+	if state != StaySending {
+		return state, nil
+	}
+	status, err := service.Status(ctx, hostID)
+	if err != nil {
+		return "", err
+	}
+	if !status.Ready {
+		return StayAwaitingSetup, nil
+	}
+	return StaySending, nil
+}
+
+func breakdown(stayCents int, settlement Settlement) StayPayout {
+	refunded := max(stayCents-settlement.FeeCents-settlement.CashbackCents-settlement.PayoutCents, 0)
+	return StayPayout{
+		StayCents:     stayCents,
+		RefundedCents: refunded,
+		FeeCents:      settlement.FeeCents,
+		CashbackCents: stayCents - refunded - settlement.FeeCents - settlement.PayoutCents,
+		PayoutCents:   settlement.PayoutCents,
+	}
+}
+
 func stayState(held bool, now, settlesAt time.Time) StayState {
 	switch {
 	case held:

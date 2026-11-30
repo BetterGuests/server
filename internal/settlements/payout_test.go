@@ -19,7 +19,10 @@ func (accounts *memoryAccounts) SaveHostAccount(_ context.Context, _ uuid.UUID, 
 	return accountID, nil
 }
 
-type fakeOnboarder struct{ createdWith []string }
+type fakeOnboarder struct {
+	createdWith []string
+	active      bool
+}
 
 func (onboarder *fakeOnboarder) CreateAccount(_ context.Context, _ uuid.UUID, email string) (string, error) {
 	onboarder.createdWith = append(onboarder.createdWith, email)
@@ -31,7 +34,7 @@ func (onboarder *fakeOnboarder) OnboardingLink(_ context.Context, accountID, ret
 }
 
 func (onboarder *fakeOnboarder) TransfersActive(context.Context, string) (bool, error) {
-	return false, nil
+	return onboarder.active, nil
 }
 
 type fakeEmails struct{ err error }

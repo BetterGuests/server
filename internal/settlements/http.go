@@ -16,6 +16,7 @@ type HTTPHandler struct {
 	starter  PayoutStarter
 	blocked  BlockedReviewer
 	activity ActivityReader
+	stays    StayPayoutReader
 }
 
 func NewHTTPHandler(reader PayoutReader, starter PayoutStarter) *HTTPHandler {
@@ -30,6 +31,28 @@ func (handler *HTTPHandler) WithBlockedReviewer(blocked BlockedReviewer) *HTTPHa
 func (handler *HTTPHandler) WithActivity(activity ActivityReader) *HTTPHandler {
 	handler.activity = activity
 	return handler
+}
+
+func (handler *HTTPHandler) WithStayPayouts(stays StayPayoutReader) *HTTPHandler {
+	handler.stays = stays
+	return handler
+}
+
+func (handler *HTTPHandler) GetStayPayout(w http.ResponseWriter, r *http.Request) {
+	hostID, ok := accounts.UserID(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	var payout *StayPayout
+	if bookingID, err := uuid.Parse(r.PathValue("booking_id")); err == nil {
+		payout, err = handler.stays.StayPayout(r.Context(), hostID, bookingID)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]*StayPayout{"payout": payout})
 }
 
 func (handler *HTTPHandler) GetActivity(w http.ResponseWriter, r *http.Request) {

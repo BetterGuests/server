@@ -32,6 +32,14 @@ func (money *fakeMoney) Money(_ context.Context, accountID string, since time.Ti
 type fakeStays struct {
 	stays []UnsentStay
 	asked []uuid.UUID
+	host  *HostStay
+}
+
+func (stays *fakeStays) HostStay(context.Context, uuid.UUID, uuid.UUID) (HostStay, bool, error) {
+	if stays.host == nil {
+		return HostStay{}, false, nil
+	}
+	return *stays.host, true, nil
 }
 
 func (stays *fakeStays) UnsentStays(_ context.Context, hostID uuid.UUID, _, _ time.Time) ([]UnsentStay, error) {

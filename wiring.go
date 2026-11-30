@@ -301,6 +301,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		payments: payments.NewHTTPHandler(paymentService, paymentService),
 		payouts: settlements.NewHTTPHandler(payoutService, payoutService).
 			WithActivity(payoutService).
+			WithStayPayouts(payoutService).
 			WithBlockedReviewer(settlements.NewSettlementReviewService(
 				settlements.NewPostgresSettlementStore(pool),
 				settlements.NewStripeGateway(paymentConfig.SecretKey),

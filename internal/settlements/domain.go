@@ -163,6 +163,10 @@ const (
 	StayInReview StayState = "in_review"
 	StaySending  StayState = "sending"
 	StayOnHold   StayState = "on_hold"
+
+	StayUpcoming      StayState = "upcoming"
+	StayAwaitingSetup StayState = "awaiting_setup"
+	StaySent          StayState = "sent"
 )
 
 type UnsentStay struct {
@@ -181,8 +185,30 @@ type PendingStay struct {
 	State        StayState `json:"state"`
 }
 
+type HostStay struct {
+	UnsentStay
+	Sent bool
+}
+
+type StayPayout struct {
+	BookingID     uuid.UUID `json:"booking_id"`
+	Currency      string    `json:"currency"`
+	State         StayState `json:"state"`
+	ReviewEndsOn  string    `json:"review_ends_on"`
+	StayCents     int       `json:"stay_cents"`
+	RefundedCents int       `json:"refunded_cents"`
+	FeeCents      int       `json:"fee_cents"`
+	CashbackCents int       `json:"cashback_cents"`
+	PayoutCents   int       `json:"payout_cents"`
+}
+
 type StayReader interface {
 	UnsentStays(ctx context.Context, hostID uuid.UUID, earliestEndsOn, latestEndsOn time.Time) ([]UnsentStay, error)
+	HostStay(ctx context.Context, hostID, bookingID uuid.UUID) (HostStay, bool, error)
+}
+
+type StayPayoutReader interface {
+	StayPayout(ctx context.Context, hostID, bookingID uuid.UUID) (*StayPayout, error)
 }
 
 type MonthSent struct {

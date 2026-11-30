@@ -336,6 +336,7 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.HandleFunc("GET /api/v1/hosting/cashback/pending", deps.cashback.ListPending)
 	api.HandleFunc("GET /api/v1/hosting/payouts", deps.payouts.GetPayouts)
 	api.Handle("GET /api/v1/hosting/payouts/activity", perAccountFunc(payoutActivityBudget, deps.payouts.GetActivity))
+	api.Handle("GET /api/v1/hosting/payouts/bookings/{booking_id}", perAccountFunc(stayPayoutBudget, deps.payouts.GetStayPayout))
 	api.Handle("POST /api/v1/hosting/payouts/onboarding", deps.compliance.RequireAdult(http.HandlerFunc(deps.payouts.StartOnboarding)))
 	api.HandleFunc("GET /api/v1/profile/banner", deps.profiles.GetBanner)
 	if deps.accountDeletion != nil {

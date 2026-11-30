@@ -144,6 +144,18 @@ func TestSettlementAgainstPostgres(t *testing.T) {
 		}
 	})
 
+	t.Run("only the host can read one stay's payout", func(t *testing.T) {
+		stay, found, err := store.HostStay(ctx, hostID, bookingID)
+		if err != nil || !found || stay.Sent || stay.Due.AmountCents != 60000 {
+			t.Fatalf("stay = %+v, found = %v, err = %v", stay, found, err)
+		}
+		for _, other := range []uuid.UUID{guestID, strangerID} {
+			if _, found, err := store.HostStay(ctx, other, bookingID); err != nil || found {
+				t.Fatalf("someone other than the host saw the stay: found = %v, err = %v", found, err)
+			}
+		}
+	})
+
 	t.Run("a stranger cannot record a settlement", func(t *testing.T) {
 		forged := settlement
 		forged.HostID = strangerID
@@ -194,6 +206,10 @@ func TestSettlementAgainstPostgres(t *testing.T) {
 		}
 		if len(unsentFor(hostID)) != 0 {
 			t.Fatal("sent payout is still counted as unsent")
+		}
+		sent, found, err := store.HostStay(ctx, hostID, bookingID)
+		if err != nil || !found || !sent.Sent || sent.Due.Saved == nil || sent.Due.Saved.PayoutCents != 47800 {
+			t.Fatalf("sent stay = %+v, found = %v, err = %v", sent, found, err)
 		}
 		done.Status = StatusProcessing
 		if err := store.Save(ctx, done); err == nil {
