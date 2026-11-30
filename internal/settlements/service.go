@@ -310,6 +310,7 @@ func (service *PayoutService) Activity(ctx context.Context, hostID uuid.UUID) (P
 	empty := PayoutActivity{
 		Currency: payoutCurrency,
 		Months:   emptyMonths(months),
+		Earnings: emptyEarnings(months),
 		Recent:   []BankPayout{},
 		Stays:    []PendingStay{},
 		Schedule: PayoutSchedule{WeeklyDays: []string{}, MonthlyDays: []int{}},
@@ -319,6 +320,9 @@ func (service *PayoutService) Activity(ctx context.Context, hostID uuid.UUID) (P
 		return PayoutActivity{}, err
 	}
 	if err := service.addUnsentStays(ctx, hostID, &empty); err != nil {
+		return PayoutActivity{}, err
+	}
+	if err := service.addEarnings(ctx, hostID, months, empty.Earnings); err != nil {
 		return PayoutActivity{}, err
 	}
 	if !found {
@@ -428,6 +432,50 @@ func breakdown(stayCents int, settlement Settlement) StayPayout {
 		CashbackCents: stayCents - refunded - settlement.FeeCents - settlement.PayoutCents,
 		PayoutCents:   settlement.PayoutCents,
 	}
+}
+
+func (service *PayoutService) addEarnings(ctx context.Context, hostID uuid.UUID, months []time.Time, earnings []MonthEarned) error {
+	now := service.now().UTC()
+	stays, err := service.stays.EarnedStays(ctx, hostID, months[0], now)
+	if err != nil {
+		return fmt.Errorf("list earned stays: %w", err)
+	}
+	monthIndex := make(map[string]int, len(earnings))
+	for index, month := range earnings {
+		monthIndex[month.Month] = index
+	}
+	for _, stay := range stays {
+		index, shown := monthIndex[stay.EndsOn.Format(activityMonth)]
+		if !shown || stay.Due.Currency != payoutCurrency || !service.hasEarned(stay, now) {
+			continue
+		}
+		settlement, err := planSettlement(stay.Due, uuid.New)
+		if err != nil {
+			return fmt.Errorf("work out earnings for booking %s: %w", stay.Due.BookingID, err)
+		}
+		lines := breakdown(stay.Due.AmountCents-stay.Due.GuestFeeCents, settlement)
+		earnings[index].RevenueCents += lines.StayCents - lines.RefundedCents
+		earnings[index].FeeCents += lines.FeeCents
+		earnings[index].CashbackCents += lines.CashbackCents
+		earnings[index].EarnedCents += lines.PayoutCents
+	}
+	return nil
+}
+
+func (service *PayoutService) hasEarned(stay HostStay, now time.Time) bool {
+	if stay.Sent {
+		return true
+	}
+	checkout := cashback.ScheduleFor(stay.EndsOn).SettlesAt.Add(-cashback.SettlementDelay)
+	return !stay.Held && service.willSettle(stay.EndsOn) && !now.Before(checkout)
+}
+
+func emptyEarnings(months []time.Time) []MonthEarned {
+	empty := make([]MonthEarned, len(months))
+	for index, month := range months {
+		empty[index] = MonthEarned{Month: month.Format(activityMonth)}
+	}
+	return empty
 }
 
 func stayState(held bool, now, settlesAt time.Time) StayState {

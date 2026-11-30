@@ -113,6 +113,16 @@ func (store *PostgresSettlementStore) HostStay(ctx context.Context, hostID, book
 	return found[0], true, nil
 }
 
+func (store *PostgresSettlementStore) EarnedStays(ctx context.Context, hostID uuid.UUID, earliestEndsOn, latestEndsOn time.Time) ([]HostStay, error) {
+	stays, err := store.hostStays(ctx, hostID,
+		` WHERE b.status IN ('confirmed', 'completed', 'cancelled') AND b.ends_on BETWEEN $2 AND $3`,
+		earliestEndsOn, latestEndsOn)
+	if err != nil {
+		return nil, fmt.Errorf("list earned stays: %w", err)
+	}
+	return stays, nil
+}
+
 func (store *PostgresSettlementStore) hostStays(ctx context.Context, hostID uuid.UUID, filter string, args ...any) ([]HostStay, error) {
 	var stays []HostStay
 	err := db.WithUserTx(ctx, store.DB, hostID.String(), func(tx pgx.Tx) error {
