@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -59,13 +60,27 @@ func Sign(request *http.Request, secret []byte, account uuid.UUID, body []byte, 
 	return nil
 }
 
+// NonceStore records each nonce once across every replica of the service.
+type NonceStore interface {
+	RememberNonce(ctx context.Context, nonce string) (fresh bool, err error)
+}
+
 // Verifier checks incoming signatures and remembers nonces for the window,
-// so a captured request can't be replayed.
+// so a captured request can't be replayed. With a NonceStore the memory is
+// shared by every replica; without one it's per process.
 type Verifier struct {
 	secret []byte
 	now    func() time.Time
 	mu     sync.Mutex
 	seen   map[string]time.Time
+	nonces NonceStore
+}
+
+// WithNonceStore makes replay protection hold across replicas. A store
+// error refuses the request (fail closed).
+func (verifier *Verifier) WithNonceStore(store NonceStore) *Verifier {
+	verifier.nonces = store
+	return verifier
 }
 
 func NewVerifier(secret []byte) (*Verifier, error) {
@@ -104,6 +119,12 @@ func (verifier *Verifier) Verify(request *http.Request, body []byte) (uuid.UUID,
 	}
 	if !verifier.remember(nonce, now) {
 		return uuid.Nil, ErrBadSignature
+	}
+	if verifier.nonces != nil {
+		fresh, err := verifier.nonces.RememberNonce(request.Context(), nonce)
+		if err != nil || !fresh {
+			return uuid.Nil, ErrBadSignature
+		}
 	}
 	return account, nil
 }
