@@ -6,7 +6,7 @@
 > |---|---|
 > | Type | Legal research (draft, by an engineer) |
 > | Legal review | **Not reviewed by a lawyer. Not legal advice.** Nothing here states that BetterGuest complies with any law. |
-> | Code | Describes server PRs #17–#27 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
+> | Code | Describes server PRs #17–#28 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
 > | Verified | Quotes marked "statute text" were read from official sites or verbatim mirrors on the dates shown. |
 > | Not verified | Rows marked "secondary" or "not retrieved"; whether any law applies to BetterGuest is for counsel. |
 > | Last updated | 29 November 2026 |
@@ -24,7 +24,7 @@ before relying on it.
 
 | Law | Applies to the native check? | Status |
 |---|---|---|
-| Illinois BIPA | Designed not to: no face geometry is computed | Low for native; **high for vendor selfie checks** |
+| Illinois BIPA | Designed not to: no face geometry is computed | Low for native; vendor selfie checks are being **replaced** (past data remains) |
 | Illinois driver's-license law (625 ILCS 5/6-117.1) | Yes | Met by design: no license data stored, photos deleted after review |
 | Illinois PIPA (815 ILCS 530) | Yes | Security and breach-notice duties; operational |
 | California Civ. Code 1798.90.1 (license "swipe" law) | Yes, if Californians use a California license | Purpose fits; no barcode data kept (this PR) |
@@ -69,11 +69,11 @@ before relying on it.
   reads only the barcode and the passport MRZ band
   (`TestPassportReaderUsesOnlyTheMRZBand`). Human review of a photo is the
   open question for counsel (`BIPA_ASSESSMENT.md`).
-- **Biggest open risk:** the existing Persona / Stripe Identity flows. If the
-  live templates use a selfie or face match for Illinois users, the cases
-  above are the pattern. Check the templates; if they do, either confirm the
-  § 15 safeguards (written policy, notice, release, vendor contract) or route
-  Illinois users to the native check.
+- **Biggest open risk:** the existing Persona / Stripe Identity flows, which
+  the native check is built to **replace** (`PERSONA_REPLACEMENT.md`). Once
+  `NATIVE_ID_CHECK_ONLY=true`, no new vendor checks start. What remains is
+  past data: keep the redaction worker running and get Persona's written
+  confirmation that selfies and any face templates are deleted.
 
 ### Driver's license information, 625 ILCS 5/6-117.1
 

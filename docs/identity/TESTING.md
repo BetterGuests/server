@@ -6,7 +6,7 @@
 > |---|---|
 > | Type | Test plan and recorded results |
 > | Legal review | **Not reviewed by a lawyer. Not legal advice.** Nothing here states that BetterGuest complies with any law. |
-> | Code | Describes server PRs #17–#27 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
+> | Code | Describes server PRs #17–#28 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
 > | Verified | Results are copied from real local runs on 29 Nov 2026 (Windows, Go 1.26.11, PostgreSQL 17). |
 > | Not verified | Real ZXingReader and tesseract, real browsers and cameras, CI, staging. |
 > | Last updated | 29 November 2026 |
