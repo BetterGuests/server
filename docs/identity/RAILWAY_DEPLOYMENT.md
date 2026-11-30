@@ -41,6 +41,7 @@ Variables:
 | `IDENTITY_SERVICE_SECRET` | 64 random characters, shared only with the API service |
 | `IDENTITY_S3_ENDPOINT`, `IDENTITY_S3_BUCKET`, `IDENTITY_S3_ACCESS_KEY_ID`, `IDENTITY_S3_SECRET_ACCESS_KEY` | the new bucket (and `IDENTITY_S3_REGION`, `IDENTITY_S3_URL_STYLE` if needed) |
 | `IDENTITY_REVIEW_LIMIT_DAYS` | `30` (1–90) until counsel sets the limit |
+| `IDENTITY_AUDIT_RETENTION_DAYS` | `1095` (365–3650) until counsel sets the period |
 | `PORT` | set by Railway |
 
 Don't give this service `S3_*`, Stripe, Persona, Clerk, Resend or PMS keys.

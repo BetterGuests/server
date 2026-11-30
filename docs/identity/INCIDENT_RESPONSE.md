@@ -22,7 +22,8 @@ the company's general incident process. **Legal notice duties need counsel.**
    reviewer (`app.admin_accounts`).
 3. **Preserve.** Export `app.identity_audit_events` for the period, the bucket
    access logs, and Railway logs. Don't delete photos that are evidence until
-   counsel decides (this is the one case the worker should be paused).
+   counsel decides: place a legal hold on the affected sessions
+   (`POST /api/v1/admin/identity/reviews/{id}/hold`) so the worker keeps them.
 4. **Record** times, people involved and actions in the incident log.
 
 ## Assess

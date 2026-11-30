@@ -54,6 +54,18 @@ func reviewLimit() (time.Duration, error) {
 	return time.Duration(days) * 24 * time.Hour, nil
 }
 
+func auditRetention() (time.Duration, error) {
+	raw := strings.TrimSpace(os.Getenv("IDENTITY_AUDIT_RETENTION_DAYS"))
+	if raw == "" {
+		return identity.DefaultAuditRetention, nil
+	}
+	days, err := strconv.Atoi(raw)
+	if err != nil || days < 365 || days > 3650 {
+		return 0, fmt.Errorf("IDENTITY_AUDIT_RETENTION_DAYS must be 365-3650")
+	}
+	return time.Duration(days) * 24 * time.Hour, nil
+}
+
 func run() error {
 	secret := []byte(os.Getenv("IDENTITY_SERVICE_SECRET"))
 	verifier, err := identity.NewVerifier(secret)
@@ -61,6 +73,10 @@ func run() error {
 		return err
 	}
 	limit, err := reviewLimit()
+	if err != nil {
+		return err
+	}
+	auditKeep, err := auditRetention()
 	if err != nil {
 		return err
 	}
@@ -112,7 +128,7 @@ func run() error {
 
 	runCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	go identity.NewWorker(store, objects, limit).Run(runCtx)
+	go identity.NewWorker(store, objects, limit).WithAuditRetention(auditKeep).Run(runCtx)
 
 	failed := make(chan error, 1)
 	go func() {

@@ -210,6 +210,24 @@ func (service *Service) Decide(ctx context.Context, reviewerID, sessionID uuid.U
 	return service.store.Decide(ctx, reviewerID, sessionID, action, reason)
 }
 
+// LegalHolder is implemented by stores that support legal holds.
+type LegalHolder interface {
+	SetLegalHold(ctx context.Context, reviewerID, sessionID uuid.UUID, hold bool, reason string) error
+}
+
+// SetLegalHold keeps (or stops keeping) a session's photos past the normal
+// deletion, for counsel or an investigation.
+func (service *Service) SetLegalHold(ctx context.Context, reviewerID, sessionID uuid.UUID, hold bool, reason string) error {
+	holder, ok := service.store.(LegalHolder)
+	if !ok {
+		return ErrServiceDisabled
+	}
+	if hold && (reason == "" || len(reason) > 200) {
+		return ErrDecisionReason
+	}
+	return holder.SetLegalHold(ctx, reviewerID, sessionID, hold, reason)
+}
+
 func (service *Service) remove(ctx context.Context, key string) {
 	if err := service.objects.Remove(context.WithoutCancel(ctx), key); err != nil {
 		// No database row points at this key any more, so the worker won't

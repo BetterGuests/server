@@ -51,6 +51,7 @@ func (handler *HTTPHandler) Routes() http.Handler {
 	signed("GET /internal/v1/reviews/{session_id}", handler.reviewItem)
 	signed("GET /internal/v1/reviews/{session_id}/documents/{document_id}", handler.reviewPhoto)
 	signed("POST /internal/v1/reviews/{session_id}/decision", handler.decide)
+	signed("POST /internal/v1/reviews/{session_id}/hold", handler.hold)
 	return mux
 }
 
@@ -235,6 +236,22 @@ func (handler *HTTPHandler) decide(w http.ResponseWriter, r *http.Request, accou
 	}
 	session, err := handler.service.Decide(r.Context(), account, sessionID, action, DecisionReason(input.Reason))
 	respond(w, http.StatusOK, session, err)
+}
+
+func (handler *HTTPHandler) hold(w http.ResponseWriter, r *http.Request, account uuid.UUID, body []byte) {
+	sessionID, ok := pathID(w, r, "session_id")
+	if !ok {
+		return
+	}
+	var input struct {
+		Hold   bool   `json:"hold"`
+		Reason string `json:"reason"`
+	}
+	if !decodeJSON(w, body, &input) {
+		return
+	}
+	err := handler.service.SetLegalHold(r.Context(), account, sessionID, input.Hold, input.Reason)
+	respond(w, http.StatusOK, map[string]bool{"held": input.Hold}, err)
 }
 
 func respond(w http.ResponseWriter, status int, value any, err error) {
