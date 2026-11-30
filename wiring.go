@@ -688,5 +688,8 @@ func buildIdentityProxy() (*identityproxy.HTTPHandler, error) {
 	if !enabled {
 		return nil, nil
 	}
-	return identityproxy.NewHTTPHandler(identityproxy.NewClient(config)), nil
+	client := identityproxy.NewClient(config)
+	// Logs "Identity service reachable" (or why not) shortly after start-up.
+	go client.LogReachability(context.Background())
+	return identityproxy.NewHTTPHandler(client), nil
 }

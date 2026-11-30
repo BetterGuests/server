@@ -2,6 +2,7 @@ package identityproxy
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -179,5 +180,42 @@ func TestReviewRoutesForwardOnlyWellFormedIDs(t *testing.T) {
 	if traversalResponse.Code != http.StatusNotFound || len(paths) != 1 ||
 		paths[0] != "/internal/v1/reviews/"+sessionID.String()+"/documents/"+documentID.String() {
 		t.Fatalf("traversal %d, forwarded %v", traversalResponse.Code, paths)
+	}
+}
+
+func TestProbeProvesNetworkSecretAndService(t *testing.T) {
+	verifier, err := identity.NewVerifier([]byte(secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok, closeOK := handlerFor(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := verifier.Verify(r, nil); err != nil || r.URL.Path != "/internal/v1/status" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer closeOK()
+	if err := ok.client.Probe(context.Background()); err != nil {
+		t.Fatalf("probe against a healthy service: %v", err)
+	}
+
+	wrongSecret, closeWrong := handlerFor(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		other, _ := identity.NewVerifier([]byte("another-secret-that-is-at-least-32-bytes"))
+		if _, err := other.Verify(r, nil); err != nil {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer closeWrong()
+	if err := wrongSecret.client.Probe(context.Background()); err == nil || !strings.Contains(err.Error(), "401") {
+		t.Fatalf("probe with mismatched secrets: %v", err)
+	}
+
+	down, closeDown := handlerFor(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closeDown()
+	if err := down.client.Probe(context.Background()); err == nil || !strings.Contains(err.Error(), "unreachable") {
+		t.Fatalf("probe against a stopped service: %v", err)
 	}
 }
