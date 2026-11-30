@@ -115,7 +115,7 @@ func (parser fakeParser) ParseEvent([]byte, string) (Event, error) {
 }
 
 func pricedQuote() Quote {
-	return Quote{BookingID: uuid.New(), BookingStatus: "pending", Nights: 3, NightlyPriceCents: 12000, StartsOn: time.Now().AddDate(0, 0, 7)}
+	return Quote{BookingID: uuid.New(), BookingStatus: "pending", Nights: 3, NightlyPriceCents: 12000, StayCents: 36000, StartsOn: time.Now().AddDate(0, 0, 7)}
 }
 
 func newService(store *fakeStore, intents *fakeIntents, parser fakeParser) *PaymentService {
@@ -145,7 +145,7 @@ func TestStartCheckoutChargesOnlyTheStayBecauseTheHostPaysTheFee(t *testing.T) {
 
 func TestStartCheckoutRejectsUnpricedListing(t *testing.T) {
 	quote := pricedQuote()
-	quote.NightlyPriceCents = 0
+	quote.StayCents = 0
 	store := &fakeStore{quote: quote}
 	_, err := newService(store, &fakeIntents{}, fakeParser{}).StartCheckout(context.Background(), uuid.New(), quote.BookingID)
 	if !errors.Is(err, ErrListingUnpriced) {

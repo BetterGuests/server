@@ -30,6 +30,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/notifications"
 	"github.com/BetterGuests/BetterGuests-Server/internal/payments"
 	"github.com/BetterGuests/BetterGuests-Server/internal/pms"
+	"github.com/BetterGuests/BetterGuests-Server/internal/pricing"
 	"github.com/BetterGuests/BetterGuests-Server/internal/profiles"
 	"github.com/BetterGuests/BetterGuests-Server/internal/proofs"
 	"github.com/BetterGuests/BetterGuests-Server/internal/proofscan"
@@ -291,6 +292,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 			WithPublicProfiles(profiles.NewPublicProfileService(profileStore, currentVerifier)),
 		waitlist:     waitlist.NewHTTPHandler(waitlist.NewWaitlistService(waitlist.NewPostgresWaitlistStore(pool))),
 		availability: availability.NewHTTPHandler(availability.NewAvailabilityService(availability.NewPostgresAvailabilityStore(pool))),
+		pricing:      pricing.NewHTTPHandler(pricing.NewPricingService(pricing.NewPostgresPricingStore(pool))),
 		stays:        stays.NewHTTPHandler(stayService, stayService),
 		autoMessages: automessages.NewHTTPHandler(autoMessageService),
 		inbox: notifications.NewHTTPHandler(notifications.NewNotificationService(notificationStore)).WithUnsubscriber(notificationStore).

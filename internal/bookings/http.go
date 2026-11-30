@@ -17,6 +17,8 @@ const VerificationRequiredCode = "verification_required"
 
 const TripOverlapCode = "trip_overlap"
 
+const PriceChangedCode = "price_changed"
+
 const dateLayout = "2006-01-02"
 
 const maxDeclineBodyBytes = 4096
@@ -66,6 +68,8 @@ type CreateBookingRequest struct {
 	ListingID uuid.UUID `json:"listing_id"`
 	StartsOn  string    `json:"starts_on"`
 	EndsOn    string    `json:"ends_on"`
+
+	ExpectedTotalCents *int `json:"expected_total_cents"`
 }
 
 func (handler *HTTPHandler) CreateBooking(w http.ResponseWriter, r *http.Request) {
@@ -102,8 +106,14 @@ func (handler *HTTPHandler) CreateBooking(w http.ResponseWriter, r *http.Request
 		ListingID: request.ListingID,
 		StartsOn:  startsOn,
 		EndsOn:    endsOn,
+
+		ExpectedTotalCents: request.ExpectedTotalCents,
 	})
+	var priceChanged *PriceChangedError
 	switch {
+	case errors.As(err, &priceChanged):
+		writeBookingJSON(w, http.StatusConflict, map[string]any{"error": priceChanged.Error(), "code": PriceChangedCode, "total_cents": priceChanged.TotalCents})
+		return
 	case errors.Is(err, ErrInvalidBooking):
 		writeBookingError(w, http.StatusBadRequest, err.Error())
 		return

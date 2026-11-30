@@ -60,6 +60,7 @@ type Quote struct {
 	BookingStatus     string
 	Nights            int
 	NightlyPriceCents int
+	StayCents         int
 	CleaningFeeCents  int
 	StartsOn          time.Time
 	TimeZone          string

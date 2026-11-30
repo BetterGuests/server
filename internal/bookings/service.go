@@ -42,6 +42,14 @@ const (
 	minimumAnswerWindow = time.Hour
 )
 
+type PriceChangedError struct {
+	TotalCents int
+}
+
+func (changed *PriceChangedError) Error() string {
+	return "the price changed, check the new total"
+}
+
 type BookingService struct {
 	store     BookingStore
 	details   DetailStore
@@ -86,6 +94,8 @@ type CreateBookingInput struct {
 	ListingID uuid.UUID
 	StartsOn  time.Time
 	EndsOn    time.Time
+
+	ExpectedTotalCents *int
 }
 
 func (service *BookingService) CreateBooking(
@@ -122,6 +132,8 @@ func (service *BookingService) CreateBooking(
 		StartsOn:       input.StartsOn,
 		EndsOn:         input.EndsOn,
 		CreatedAt:      service.now().UTC(),
+
+		ExpectedTotalCents: input.ExpectedTotalCents,
 	}
 
 	if err := service.clearAbandonedCheckouts(ctx, guestID, input); err != nil {
@@ -374,7 +386,7 @@ func validateCreateInput(input CreateBookingInput) (CreateBookingInput, error) {
 }
 
 func (service *BookingService) refuseAgainstListingRules(ctx context.Context, guestID uuid.UUID, input CreateBookingInput) error {
-	rules, err := service.store.ListingRules(ctx, guestID.String(), input.ListingID)
+	rules, err := service.store.ListingRules(ctx, guestID.String(), input.ListingID, input.StartsOn)
 	if err != nil {
 		return err
 	}

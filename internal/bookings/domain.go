@@ -34,16 +34,17 @@ const (
 )
 
 type Booking struct {
-	ID             uuid.UUID  `json:"id"`
-	ListingID      uuid.UUID  `json:"listing_id"`
-	GuestID        uuid.UUID  `json:"guest_id"`
-	Status         Status     `json:"status"`
-	StartsOn       time.Time  `json:"starts_on"`
-	EndsOn         time.Time  `json:"ends_on"`
-	CompletedAt    *time.Time `json:"completed_at,omitempty"`
-	DecidedAt      *time.Time `json:"decided_at,omitempty"`
-	VerificationID *uuid.UUID `json:"verification_id,omitempty"`
-	CreatedAt      time.Time  `json:"created_at"`
+	ID                 uuid.UUID  `json:"id"`
+	ListingID          uuid.UUID  `json:"listing_id"`
+	GuestID            uuid.UUID  `json:"guest_id"`
+	Status             Status     `json:"status"`
+	StartsOn           time.Time  `json:"starts_on"`
+	EndsOn             time.Time  `json:"ends_on"`
+	CompletedAt        *time.Time `json:"completed_at,omitempty"`
+	DecidedAt          *time.Time `json:"decided_at,omitempty"`
+	VerificationID     *uuid.UUID `json:"verification_id,omitempty"`
+	CreatedAt          time.Time  `json:"created_at"`
+	ExpectedTotalCents *int       `json:"-"`
 }
 
 type Detail struct {
@@ -59,6 +60,7 @@ type Detail struct {
 	HostAvatarURL     string    `json:"host_avatar_url,omitempty"`
 	Nights            int       `json:"nights"`
 	NightlyPriceCents int       `json:"nightly_price_cents"`
+	StayCents         int       `json:"stay_cents"`
 	CleaningFeeCents  int       `json:"cleaning_fee_cents"`
 	TotalCents        int       `json:"total_cents"`
 	Currency          string    `json:"currency"`
@@ -74,7 +76,7 @@ type BookingEvent struct {
 }
 
 type BookingStore interface {
-	ListingRules(ctx context.Context, actingUserID string, listingID uuid.UUID) (ListingRules, error)
+	ListingRules(ctx context.Context, actingUserID string, listingID uuid.UUID, arrival time.Time) (ListingRules, error)
 	Create(ctx context.Context, actingUserID string, booking Booking) error
 }
 

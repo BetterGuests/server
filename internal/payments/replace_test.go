@@ -12,7 +12,7 @@ import (
 func TestASecondCheckoutNeverLeavesAnotherPaymentOpen(t *testing.T) {
 	quote := pricedQuote()
 	quote.BookingStatus = bookingRequested
-	amount := quote.Nights * quote.NightlyPriceCents
+	amount := quote.StayCents
 	earlier := func(status Status, cents int) IntentState {
 		return IntentState{Intent: Intent{ID: "pi_old", ClientSecret: "pi_old_secret"}, Status: status, AmountCents: cents, ManualCapture: true}
 	}

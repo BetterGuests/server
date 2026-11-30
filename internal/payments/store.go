@@ -22,12 +22,13 @@ func (store *PostgresPaymentStore) QuoteBooking(ctx context.Context, guestID, bo
 	var quote Quote
 	err := db.WithUserTx(ctx, store.DB, guestID.String(), func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
-			`SELECT b.id, b.listing_id, l.host_id, b.status, (b.ends_on - b.starts_on), COALESCE(b.nightly_price_cents, l.nightly_price_cents, 0), b.cleaning_fee_cents, b.starts_on, l.time_zone
+			`SELECT b.id, b.listing_id, l.host_id, b.status, (b.ends_on - b.starts_on), COALESCE(b.nightly_price_cents, l.nightly_price_cents, 0), b.cleaning_fee_cents, b.starts_on, l.time_zone,
+			        COALESCE(b.stay_cents, (b.ends_on - b.starts_on) * COALESCE(b.nightly_price_cents, l.nightly_price_cents, 0))
 			 FROM app.bookings b
 			 JOIN app.listings l ON l.id = b.listing_id
 			 WHERE b.id = $1 AND b.guest_id = $2`,
 			bookingID, guestID,
-		).Scan(&quote.BookingID, &quote.ListingID, &quote.HostID, &quote.BookingStatus, &quote.Nights, &quote.NightlyPriceCents, &quote.CleaningFeeCents, &quote.StartsOn, &quote.TimeZone)
+		).Scan(&quote.BookingID, &quote.ListingID, &quote.HostID, &quote.BookingStatus, &quote.Nights, &quote.NightlyPriceCents, &quote.CleaningFeeCents, &quote.StartsOn, &quote.TimeZone, &quote.StayCents)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Quote{}, ErrBookingNotFound

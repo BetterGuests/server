@@ -22,6 +22,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/notifications"
 	"github.com/BetterGuests/BetterGuests-Server/internal/payments"
 	"github.com/BetterGuests/BetterGuests-Server/internal/pms"
+	"github.com/BetterGuests/BetterGuests-Server/internal/pricing"
 	"github.com/BetterGuests/BetterGuests-Server/internal/profiles"
 	"github.com/BetterGuests/BetterGuests-Server/internal/proofs"
 	"github.com/BetterGuests/BetterGuests-Server/internal/realtime"
@@ -59,6 +60,7 @@ type routeDeps struct {
 	realtime            *realtime.HTTPHandler
 	waitlist            *waitlist.HTTPHandler
 	availability        *availability.HTTPHandler
+	pricing             *pricing.HTTPHandler
 	stays               *stays.HTTPHandler
 	autoMessages        *automessages.HTTPHandler
 	inbox               *notifications.HTTPHandler
@@ -93,6 +95,7 @@ func routes(deps routeDeps) http.Handler {
 	deps.mountRealtime(mux)
 	deps.mountWaitlist(mux)
 	deps.mountListingReviews(mux)
+	deps.mountListingQuotes(mux)
 	deps.mountPublicProfiles(mux)
 	deps.mountCalendarExport(mux)
 	deps.mountEmailUnsubscribe(mux)
@@ -138,6 +141,13 @@ func (deps routeDeps) mountAvailability(mux *http.ServeMux) {
 		return
 	}
 	mux.HandleFunc("GET /api/v1/listings/{listing_id}/booked-dates", deps.availability.ListBookedDates)
+}
+
+func (deps routeDeps) mountListingQuotes(mux *http.ServeMux) {
+	if deps.pricing == nil {
+		return
+	}
+	mux.HandleFunc("GET /api/v1/listings/{listing_id}/quote", deps.pricing.Quote)
 }
 
 func (deps routeDeps) mountListingReviews(mux *http.ServeMux) {
@@ -241,6 +251,9 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.Handle("PUT /api/v1/listings/{listing_id}/price", deps.compliance.RequireAdult(http.HandlerFunc(deps.listings.SetPrice)))
 	api.Handle("PUT /api/v1/listings/{listing_id}/cleaning-fee", deps.compliance.RequireAdult(http.HandlerFunc(deps.listings.SetCleaningFee)))
 	api.Handle("PUT /api/v1/listings/{listing_id}/minimum-nights", deps.compliance.RequireAdult(http.HandlerFunc(deps.listings.SetMinimumNights)))
+	if deps.pricing != nil {
+		api.HandleFunc("GET /api/v1/listings/{listing_id}/night-rates", deps.pricing.Rates)
+	}
 	api.Handle("DELETE /api/v1/listings/{listing_id}", deps.compliance.RequireAdult(http.HandlerFunc(deps.listings.DeleteListing)))
 	api.HandleFunc("GET /api/v1/admin/me", deps.proofs.Me)
 	api.HandleFunc("GET /api/v1/admin/user-map", deps.userMap.Summary)

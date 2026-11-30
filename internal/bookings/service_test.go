@@ -18,7 +18,7 @@ type storeStub struct {
 	minimumNights int
 }
 
-func (stub *storeStub) ListingRules(_ context.Context, _ string, _ uuid.UUID) (ListingRules, error) {
+func (stub *storeStub) ListingRules(_ context.Context, _ string, _ uuid.UUID, _ time.Time) (ListingRules, error) {
 	return ListingRules{TimeZone: stub.timeZone, MinimumNights: stub.minimumNights}, stub.zoneErr
 }
 

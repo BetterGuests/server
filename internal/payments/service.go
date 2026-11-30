@@ -162,7 +162,7 @@ func (service *PaymentService) StartCheckout(ctx context.Context, guestID, booki
 	if tooLateToPay(quote, holdOnly, today) {
 		return CheckoutResult{}, ErrBookingNotPayable
 	}
-	if quote.NightlyPriceCents <= 0 {
+	if quote.StayCents <= 0 {
 		return CheckoutResult{}, ErrListingUnpriced
 	}
 
@@ -174,7 +174,7 @@ func (service *PaymentService) StartCheckout(ctx context.Context, guestID, booki
 		return CheckoutResult{}, ErrAlreadyPaid
 	}
 
-	amount := quote.Nights*quote.NightlyPriceCents + quote.CleaningFeeCents
+	amount := quote.StayCents + quote.CleaningFeeCents
 	request := IntentParams{
 		AmountCents:    amount,
 		Currency:       service.currency,
