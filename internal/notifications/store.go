@@ -89,7 +89,8 @@ func (store *PostgresNotificationStore) Journeys(ctx context.Context, after uuid
 		        completed_at, checked_in_at, checked_out_at, has_arrival_guide,
 		        guest_reviewed, host_reviewed, guest_review_published, host_review_published,
 		        sent_notifications, posted_events,
-		        cancelled_by, cancellation_refund_cents, report_status, report_refund_cents
+		        cancelled_by, cancellation_refund_cents, report_status, report_refund_cents,
+		        app.booking_approved_at(booking_id)
 		 FROM app.stay_journey($1, $2)`, after, limit)
 	if err != nil {
 		return nil, fmt.Errorf("query journeys: %w", err)
@@ -105,6 +106,7 @@ func (store *PostgresNotificationStore) Journeys(ctx context.Context, after uuid
 			&j.GuestReviewed, &j.HostReviewed, &j.GuestReviewPublished, &j.HostReviewPublished,
 			&j.SentNotifications, &j.PostedEvents,
 			&j.CancelledBy, &j.CancelRefundCents, &j.ReportStatus, &j.ReportRefundCents,
+			&j.ApprovedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan journey: %w", err)
 		}

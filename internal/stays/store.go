@@ -28,7 +28,7 @@ func (store *PostgresStayStore) Stay(ctx context.Context, actorID, bookingID uui
 			hasArrival  bool
 			bookingScan = []any{
 				&record.BookingID, &record.ListingID, &record.ListingTitle, &record.GuestID, &record.HostID,
-				&record.Status, &record.StartsOn, &record.EndsOn,
+				&record.Status, &record.StartsOn, &record.EndsOn, &record.ApprovedAt,
 				&record.Schedule.CheckInTime, &record.Schedule.CheckOutTime, &record.Schedule.TimeZone,
 				&record.CheckedInAt, &record.CheckedOutAt, &hasArrival,
 				&arrival.EntryInstructions, &arrival.EntryCode, &arrival.WifiName, &arrival.WifiPassword,
@@ -38,7 +38,7 @@ func (store *PostgresStayStore) Stay(ctx context.Context, actorID, bookingID uui
 			}
 		)
 		err := tx.QueryRow(ctx,
-			`SELECT b.id, b.listing_id, l.title, b.guest_id, l.host_id, b.status, b.starts_on, b.ends_on,
+			`SELECT b.id, b.listing_id, l.title, b.guest_id, l.host_id, b.status, b.starts_on, b.ends_on, b.decided_at,
 			        to_char(l.check_in_time, 'HH24:MI'), to_char(l.check_out_time, 'HH24:MI'), l.time_zone,
 			        s.checked_in_at, s.checked_out_at, a.listing_id IS NOT NULL,
 			        COALESCE(a.entry_instructions, ''), COALESCE(a.entry_code, ''), COALESCE(a.wifi_name, ''),

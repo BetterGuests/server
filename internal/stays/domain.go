@@ -36,6 +36,7 @@ const (
 
 const (
 	ArrivalLeadTime         = 48 * time.Hour
+	FreeAfterApproval       = 4 * time.Hour
 	CheckOutLeadTime        = 3 * time.Hour
 	DefaultCheckInTime      = "15:00"
 	DefaultCheckOutTime     = "11:00"
@@ -98,6 +99,7 @@ type Record struct {
 	Status       string
 	StartsOn     time.Time
 	EndsOn       time.Time
+	ApprovedAt   *time.Time
 	Schedule     Schedule
 	CheckedInAt  *time.Time
 	CheckedOutAt *time.Time

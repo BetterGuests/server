@@ -170,7 +170,7 @@ func viewOf(record Record, actorID uuid.UUID, now time.Time) (View, error) {
 		EndsOn:          record.EndsOn.Format(time.DateOnly),
 		CheckInAt:       checkInAt,
 		CheckOutAt:      checkOutAt,
-		ArrivalOpensAt:  checkInAt.Add(-ArrivalLeadTime),
+		ArrivalOpensAt:  ArrivalOpensAt(checkInAt, record.ApprovedAt),
 		CheckOutOpensAt: checkOutAt.Add(-CheckOutLeadTime),
 		Schedule:        record.Schedule,
 		CheckedInAt:     record.CheckedInAt,

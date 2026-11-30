@@ -142,6 +142,13 @@ func (w *world) pay(bookingID uuid.UUID, status string) {
 		bookingID, status, time.Now().UTC())
 }
 
+func (w *world) endFreeCancellation(bookingID uuid.UUID) {
+	w.t.Helper()
+	w.administer(`UPDATE app.bookings SET decided_at = now() - interval '5 hours' WHERE id = $1`, bookingID)
+	w.administer(`UPDATE app.payments SET last_event_at = now() - interval '5 hours' WHERE booking_id = $1`, bookingID)
+	w.administer(`UPDATE app.listing_auto_messages SET active_since = now() - interval '1 day' WHERE listing_id = $1`, w.listingID)
+}
+
 func (w *world) create(input automessages.Input) automessages.AutoMessage {
 	w.t.Helper()
 	message, err := w.automatic.Create(w.ctx, w.host, w.listingID, input)
@@ -353,6 +360,7 @@ func TestCheckInDetailsReachOnlyThePartiesAndCloseAtCheckout(t *testing.T) {
 	guest, bookingID := w.request(1)
 	w.confirm(bookingID)
 	w.pay(bookingID, "succeeded")
+	w.endFreeCancellation(bookingID)
 	if err := w.journey.Sweep(w.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -431,6 +439,7 @@ func TestATypedEntryCodeIsTreatedAsPrivate(t *testing.T) {
 	guest, bookingID := w.request(1)
 	w.confirm(bookingID)
 	w.pay(bookingID, "succeeded")
+	w.endFreeCancellation(bookingID)
 	w.send()
 	thread := w.thread(guest)
 	if len(thread) != 1 || !thread[0].Private || thread[0].Body != automessages.PrivateNotice || thread[0].Details != typed.Body {
@@ -449,6 +458,19 @@ func TestAFarFutureBookingDoesNotReceiveCheckInDetailsEarly(t *testing.T) {
 	w.pay(bookingID, "succeeded")
 	if sent := w.send(); sent != 0 {
 		t.Fatalf("sent %d check-in messages a month early", sent)
+	}
+}
+
+func TestALastMinuteBookingWaitsForFreeCancellationToEndBeforeSharingTheCode(t *testing.T) {
+	w := newWorld(t)
+	w.saveGuide("4821")
+	w.create(steps())
+	_, bookingID := w.request(1)
+	w.confirm(bookingID)
+	w.administer(`UPDATE app.bookings SET decided_at = now() WHERE id = $1`, bookingID)
+	w.pay(bookingID, "succeeded")
+	if sent := w.send(); sent != 0 {
+		t.Fatalf("sent %d check-in messages while the guest could still cancel for free", sent)
 	}
 }
 

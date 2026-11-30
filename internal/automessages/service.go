@@ -181,7 +181,7 @@ func schedule(candidate Candidate, now time.Time) (time.Time, bool, error) {
 		return sendAt, false, nil
 	}
 	if isPrivate(candidate) {
-		sendAt = latest(sendAt, checkInAt.Add(-stays.ArrivalLeadTime))
+		sendAt = latest(sendAt, stays.ArrivalOpensAt(checkInAt, &candidate.ConfirmedAt))
 	}
 	if usesArrivalDetails(candidate.Body) && !candidate.HasArrivalGuide {
 		return sendAt, false, nil
@@ -303,7 +303,7 @@ func readable(sealed Sealed, now time.Time) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return !now.Before(checkInAt.Add(-stays.ArrivalLeadTime)) && now.Before(checkOutAt), nil
+	return !now.Before(stays.ArrivalOpensAt(checkInAt, sealed.ApprovedAt)) && now.Before(checkOutAt), nil
 }
 
 func stayValues(guestName, listingTitle string, schedule stays.Schedule) (map[string]string, error) {

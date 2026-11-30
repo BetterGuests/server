@@ -570,7 +570,7 @@ func (p *planner) confirmed(now, checkInAt, checkOutAt time.Time) {
 		fmt.Sprintf("%s is booked at %s for %s.", p.guestName(), journey.ListingTitle, p.dates()))
 	p.note(KindBookingConfirmed, fmt.Sprintf("Booking confirmed for %s.", p.dates()))
 
-	if !now.Before(checkInAt.Add(-stays.ArrivalLeadTime)) {
+	if !now.Before(stays.ArrivalOpensAt(checkInAt, journey.ApprovedAt)) {
 		if journey.HasArrivalGuide {
 			p.alert(KindArrivalReady, journey.GuestID, "Check-in details are ready",
 				fmt.Sprintf("See how to get into %s on your trip page.", journey.ListingTitle))

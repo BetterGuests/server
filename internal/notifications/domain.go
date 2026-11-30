@@ -152,6 +152,7 @@ type Journey struct {
 	TimeZone             string
 	CompletedAt          *time.Time
 	CheckedInAt          *time.Time
+	ApprovedAt           *time.Time
 	CheckedOutAt         *time.Time
 	HasArrivalGuide      bool
 	GuestReviewed        bool

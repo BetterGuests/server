@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/stays"
 	"github.com/google/uuid"
 )
 
@@ -49,7 +50,7 @@ const (
 
 const (
 	FullRefundNotice        = 5 * 24 * time.Hour
-	FreeAfterApproval       = 4 * time.Hour
+	FreeAfterApproval       = stays.FreeAfterApproval
 	ReportWindow            = 24 * time.Hour
 	HostCancellationLimit   = 3
 	HostCancellationPeriod  = 365 * 24 * time.Hour

@@ -167,7 +167,7 @@ func welcome(content *letter, booking BookingDetails) {
 	addAddress(content, booking)
 	content.StepsTitle = "Know what to expect"
 	content.Steps = []letterStep{
-		{Title: "Check-in details", Body: "Entry instructions show on your trip page 48 hours before check-in."},
+		{Title: "Check-in details", Body: "Entry instructions show on your trip page 48 hours before check-in, once free cancellation has ended."},
 		{Title: "House rules", Body: "Read the house rules on your trip page before you arrive."},
 	}
 }

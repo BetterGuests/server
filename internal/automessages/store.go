@@ -170,7 +170,7 @@ func (store *PostgresAutoMessageStore) Sealed(ctx context.Context, viewerID uuid
 		rows, err := tx.Query(ctx,
 			`SELECT p.message_id, p.body, c.host_id = $1, b.status, COALESCE(pay.status, ''), b.starts_on, b.ends_on,
 			        to_char(l.check_in_time, 'HH24:MI'), to_char(l.check_out_time, 'HH24:MI'), l.time_zone,
-			        s.checked_out_at, COALESCE(n.display_name, ''), l.title,
+			        s.checked_out_at, b.decided_at, COALESCE(n.display_name, ''), l.title,
 			        COALESCE(a.entry_instructions, ''), COALESCE(a.entry_code, ''), COALESCE(a.wifi_name, ''),
 			        COALESCE(a.wifi_password, ''), COALESCE(a.checkout_instructions, '')
 			 FROM app.message_private_bodies p
@@ -192,7 +192,7 @@ func (store *PostgresAutoMessageStore) Sealed(ctx context.Context, viewerID uuid
 			err := row.Scan(&item.MessageID, &item.Template, &item.ViewerIsHost, &item.BookingStatus, &item.PaymentStatus,
 				&item.StartsOn, &item.EndsOn,
 				&item.Schedule.CheckInTime, &item.Schedule.CheckOutTime, &item.Schedule.TimeZone,
-				&item.CheckedOutAt, &item.GuestName, &item.ListingTitle,
+				&item.CheckedOutAt, &item.ApprovedAt, &item.GuestName, &item.ListingTitle,
 				&item.Arrival.EntryInstructions, &item.Arrival.EntryCode, &item.Arrival.WifiName,
 				&item.Arrival.WifiPassword, &item.Arrival.CheckoutInstructions)
 			return item, err

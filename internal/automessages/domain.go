@@ -30,7 +30,7 @@ const (
 	FillCheckoutInstructions = "{checkout_instructions}"
 )
 
-const PrivateNotice = "Your host sent private stay details. They show here from 48 hours before check-in until checkout."
+const PrivateNotice = "Your host sent private stay details. They show here from 48 hours before check-in until checkout, once free cancellation has ended."
 
 const emptyPrivateDetails = "Your host has not added these details yet. Ask them here."
 
@@ -112,6 +112,7 @@ type Sealed struct {
 	EndsOn        time.Time
 	Schedule      stays.Schedule
 	CheckedOutAt  *time.Time
+	ApprovedAt    *time.Time
 	GuestName     string
 	ListingTitle  string
 	Arrival       stays.ArrivalDetails
