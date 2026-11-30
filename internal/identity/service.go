@@ -180,7 +180,14 @@ func (service *Service) requireSelfie(ctx context.Context, accountID, sessionID 
 	return nil
 }
 
-func (service *Service) Submit(ctx context.Context, accountID, sessionID uuid.UUID) (Session, error) {
+// Submit sends the check for processing. issuer is the state the person
+// says issued a license or state ID (barcode_law.go); the HTTP route
+// requires it for those documents. Without it, the barcode is read as before.
+func (service *Service) Submit(ctx context.Context, accountID, sessionID uuid.UUID, issuer ...string) (Session, error) {
+	declared := ""
+	if len(issuer) > 0 {
+		declared = issuer[0]
+	}
 	if err := service.requireSelfie(ctx, accountID, sessionID); err != nil {
 		return Session{}, err
 	}
@@ -190,7 +197,7 @@ func (service *Service) Submit(ctx context.Context, accountID, sessionID uuid.UU
 	}
 	ctx, cancel := context.WithTimeout(ctx, processingDeadline)
 	defer cancel()
-	outcome, err := service.process(ctx, session.DocumentType, documents)
+	outcome, err := service.process(ctx, session.DocumentType, documents, declared)
 	action := ActionProcessed
 	if err != nil {
 		slog.Warn("ID check processing failed; sending to manual review", "session_id", sessionID, "error_kind", errorKind(err))
@@ -205,7 +212,7 @@ func (service *Service) Submit(ctx context.Context, accountID, sessionID uuid.UU
 	return service.described(service.store.RecordOutcome(saveCtx, accountID, sessionID, action, outcome))
 }
 
-func (service *Service) process(ctx context.Context, kind DocumentType, documents []Document) (Outcome, error) {
+func (service *Service) process(ctx context.Context, kind DocumentType, documents []Document, issuer string) (Outcome, error) {
 	if service.objects == nil || service.reader == nil {
 		return Outcome{}, ErrStorageNotSetUp
 	}
@@ -225,16 +232,28 @@ func (service *Service) process(ctx context.Context, kind DocumentType, document
 	var license LicenseFacts
 	var passport PassportFacts
 	var err error
+	barcodeWithheld := false
 	switch kind {
 	case DriversLicense, StateID:
-		license, err = service.reader.ReadLicense(ctx, photos[SideBack])
+		if barcodeScanAllowed(issuer) {
+			license, err = service.reader.ReadLicense(ctx, photos[SideBack])
+		}
+		if !barcodeScanAllowed(issuer) || (license.Read && !barcodeScanAllowed(license.Jurisdiction)) {
+			// A state that restricts scanning: nothing read is used.
+			license, err = LicenseFacts{}, nil
+			barcodeWithheld = true
+		}
 	case Passport:
 		passport, err = service.reader.ReadPassport(ctx, photos[SidePassport])
 	}
 	if err != nil && !errors.Is(err, ErrUnreadable) {
 		return Outcome{}, err
 	}
-	return Assess(kind, qualities, license, passport, service.now()), nil
+	outcome := Assess(kind, qualities, license, passport, service.now())
+	if barcodeWithheld {
+		outcome.Signals["barcode_not_scanned"] = "issuing_state_law"
+	}
+	return outcome, nil
 }
 
 // ErrUnreadable is what a Reader returns when the photo has no readable

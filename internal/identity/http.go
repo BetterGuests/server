@@ -172,7 +172,23 @@ func (handler *HTTPHandler) submit(w http.ResponseWriter, r *http.Request, accou
 	if !ok {
 		return
 	}
-	session, err := handler.service.Submit(r.Context(), account, sessionID)
+	issuer := r.URL.Query().Get("issuing_region")
+	if issuer != "" && !validIssuer(issuer) {
+		writeError(w, http.StatusUnprocessableEntity, ErrIssuerRequired.Error())
+		return
+	}
+	if issuer == "" {
+		current, err := handler.service.Status(r.Context(), account, sessionID)
+		if err != nil {
+			respond(w, http.StatusOK, current, err)
+			return
+		}
+		if current.DocumentType == DriversLicense || current.DocumentType == StateID {
+			writeError(w, http.StatusUnprocessableEntity, ErrIssuerRequired.Error())
+			return
+		}
+	}
+	session, err := handler.service.Submit(r.Context(), account, sessionID, issuer)
 	respond(w, http.StatusOK, session, err)
 }
 
