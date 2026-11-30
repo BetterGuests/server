@@ -93,6 +93,7 @@ func routes(deps routeDeps) http.Handler {
 	deps.mountRealtime(mux)
 	deps.mountWaitlist(mux)
 	deps.mountListingReviews(mux)
+	deps.mountPublicProfiles(mux)
 	deps.mountCalendarExport(mux)
 	deps.mountEmailUnsubscribe(mux)
 	deps.mountAuthenticatedAPI(mux)
@@ -146,6 +147,13 @@ func (deps routeDeps) mountListingReviews(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/listings/{listing_id}/reviews", deps.reviews.ListingReviews)
 	mux.HandleFunc("GET /api/v1/listings/{listing_id}/reviews/summary", deps.reviews.ListingReviewSummary)
 	mux.HandleFunc("GET /api/v1/reviews", deps.reviews.ReviewsForListings)
+}
+
+func (deps routeDeps) mountPublicProfiles(mux *http.ServeMux) {
+	if deps.profiles == nil {
+		return
+	}
+	mux.HandleFunc("GET /api/v1/users/{user_id}", deps.profiles.GetPublicProfile)
 }
 
 func (deps routeDeps) mountCalendarExport(mux *http.ServeMux) {
@@ -329,6 +337,7 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.Handle("GET /api/v1/hosting/payouts/activity", perAccountFunc(payoutActivityBudget, deps.payouts.GetActivity))
 	api.Handle("GET /api/v1/hosting/payouts/bookings/{booking_id}", perAccountFunc(stayPayoutBudget, deps.payouts.GetStayPayout))
 	api.Handle("POST /api/v1/hosting/payouts/onboarding", deps.compliance.RequireAdult(http.HandlerFunc(deps.payouts.StartOnboarding)))
+	api.HandleFunc("GET /api/v1/profile", deps.profiles.GetOwnProfile)
 	api.HandleFunc("GET /api/v1/profile/banner", deps.profiles.GetBanner)
 	if deps.accountDeletion != nil {
 		api.HandleFunc("GET /api/v1/account/deletion", deps.accountDeletion.Preview)

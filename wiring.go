@@ -233,7 +233,8 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 
 	feedbackService := feedback.NewFeedbackService(feedback.NewPostgresFeedbackStore(pool), proofService)
 
-	profileService := profiles.NewProfileService(profiles.NewPostgresProfileStore(pool), bannerObjectsFrom(objectStore))
+	profileStore := profiles.NewPostgresProfileStore(pool)
+	profileService := profiles.NewProfileService(profileStore, bannerObjectsFrom(objectStore))
 
 	accountRemover, err := auth.NewClerkAccountRemover(clerkConfig)
 	if err != nil {
@@ -285,8 +286,9 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 				settlements.NewPostgresSettlementStore(pool),
 				settlements.NewStripeGateway(paymentConfig.SecretKey),
 			)),
-		compliance:   compliance.NewHTTPHandler(complianceService, complianceService, complianceService),
-		profiles:     profiles.NewHTTPHandler(profileService, profileService, profileService, profileService),
+		compliance: compliance.NewHTTPHandler(complianceService, complianceService, complianceService),
+		profiles: profiles.NewHTTPHandler(profileService, profileService, profileService, profileService).
+			WithPublicProfiles(profiles.NewPublicProfileService(profileStore, currentVerifier)),
 		waitlist:     waitlist.NewHTTPHandler(waitlist.NewWaitlistService(waitlist.NewPostgresWaitlistStore(pool))),
 		availability: availability.NewHTTPHandler(availability.NewAvailabilityService(availability.NewPostgresAvailabilityStore(pool))),
 		stays:        stays.NewHTTPHandler(stayService, stayService),

@@ -15,6 +15,7 @@ type HTTPHandler struct {
 	uploads UploadRequester
 	saver   BannerSaver
 	remover BannerRemover
+	public  PublicReader
 }
 
 func NewHTTPHandler(reader BannerReader, uploads UploadRequester, saver BannerSaver, remover BannerRemover) *HTTPHandler {

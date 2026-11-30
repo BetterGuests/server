@@ -569,6 +569,10 @@ func scanSummary(row pgx.Row) (Summary, error) {
 		&summary.Pinned, &summary.StayEnded, &summary.DamageReportable,
 		&bookingID, &startsOn, &endsOn, &status,
 	)
+	summary.CounterpartyID = summary.HostID
+	if summary.Role == RoleHost {
+		summary.CounterpartyID = summary.GuestID
+	}
 	if bookingID != nil {
 		summary.Stay = &Stay{BookingID: *bookingID, StartsOn: *startsOn, EndsOn: *endsOn, Status: *status}
 	}

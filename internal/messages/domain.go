@@ -85,6 +85,7 @@ type Summary struct {
 	ListingID             uuid.UUID  `json:"listing_id"`
 	ListingTitle          string     `json:"listing_title"`
 	Role                  Role       `json:"role"`
+	CounterpartyID        uuid.UUID  `json:"counterparty_id"`
 	CounterpartyName      string     `json:"counterparty_name"`
 	CounterpartyAvatarURL string     `json:"counterparty_avatar_url,omitempty"`
 	LastMessageAt         *time.Time `json:"last_message_at,omitempty"`

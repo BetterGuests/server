@@ -3,6 +3,7 @@ package payments
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -70,13 +71,17 @@ func (handler *HTTPHandler) StartCheckout(w http.ResponseWriter, r *http.Request
 func (handler *HTTPHandler) StripeWebhook(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhookBodyBytes))
 	if err != nil {
+		slog.Warn("Stripe webhook rejected", "error", fmt.Errorf("read body: %w", err), "remote_addr", r.RemoteAddr)
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	err = handler.processor.HandleWebhook(r.Context(), r.Header.Get(signatureHeaderName), body)
+	signature := r.Header.Get(signatureHeaderName)
+	err = handler.processor.HandleWebhook(r.Context(), signature, body)
+	if errors.Is(err, ErrInvalidSignature) || errors.Is(err, ErrInvalidPayload) {
+		slog.Warn("Stripe webhook rejected", "error", err, "signature_present", signature != "", "body_bytes", len(body), "remote_addr", r.RemoteAddr)
+	}
 	switch {
 	case errors.Is(err, ErrInvalidSignature):
-		slog.Warn("Stripe webhook rejected", "remote_addr", r.RemoteAddr)
 		writeError(w, http.StatusUnauthorized, "invalid signature")
 		return
 	case errors.Is(err, ErrInvalidPayload):

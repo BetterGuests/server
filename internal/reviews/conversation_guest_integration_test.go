@@ -9,6 +9,7 @@ import (
 
 	"github.com/BetterGuests/BetterGuests-Server/db/dbtest"
 	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
+	"github.com/BetterGuests/BetterGuests-Server/internal/profiles"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -56,6 +57,17 @@ func TestHostReadsReviewsOfAGuestWhoMessagedThem(t *testing.T) {
 	}
 
 	service := NewReviewService(NewPostgresReviewStore(pool))
+
+	t.Run("a signed-out visitor reads the review on the public profile", func(t *testing.T) {
+		profile, err := profiles.NewPublicProfileService(profiles.NewPostgresProfileStore(pool), nil).Public(ctx, guestID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reviews := profile.GuestReviews
+		if reviews.Count != 1 || reviews.Average != 5 || len(reviews.Reviews) != 1 || reviews.Reviews[0].AuthorName != "Pat" {
+			t.Fatalf("unexpected public reviews: %+v", reviews)
+		}
+	})
 
 	t.Run("a host with only a conversation sees the published review", func(t *testing.T) {
 		found, err := service.AboutConversationGuest(ctx, askedHostID, conversationID)

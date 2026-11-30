@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
@@ -108,6 +111,37 @@ func TestStripeWebhookHTTPStatuses(t *testing.T) {
 			handler.StripeWebhook(response, httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/stripe", bytes.NewBufferString("{}")))
 			if response.Code != test.want {
 				t.Fatalf("status = %d, want %d", response.Code, test.want)
+			}
+		})
+	}
+}
+
+func TestStripeWebhookLogsWhyItWasRejected(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"wrong secret", fmt.Errorf("%w: webhook had no valid signature", ErrInvalidSignature)},
+		{"unreadable payload", errors.Join(ErrInvalidPayload, errors.New("unexpected end of JSON input"))},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+
+			handler := NewHTTPHandler(stubStarter{}, stubProcessor{err: test.err})
+			request := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/stripe", bytes.NewBufferString("{}"))
+			request.Header.Set(signatureHeaderName, "t=1,v1=do-not-log")
+			handler.StripeWebhook(httptest.NewRecorder(), request)
+
+			reason := strings.Split(test.err.Error(), "\n")
+			if !strings.Contains(logs.String(), reason[len(reason)-1]) {
+				t.Fatalf("logs missing reason: %s", logs.String())
+			}
+			if strings.Contains(logs.String(), "do-not-log") {
+				t.Fatalf("logs leaked the signature: %s", logs.String())
 			}
 		})
 	}

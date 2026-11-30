@@ -357,7 +357,7 @@ func (service *PaymentService) HandleWebhook(ctx context.Context, signature stri
 		return nil
 	}
 	if event.IntentID == "" {
-		return ErrInvalidPayload
+		return missingFromEvent(event, "payment intent id")
 	}
 	if event.GuestID == uuid.Nil {
 		slog.Info("Ignoring a Stripe event for a payment without booking metadata", "event_id", event.ID, "type", event.Type)
@@ -388,7 +388,7 @@ func (service *PaymentService) HandleWebhook(ctx context.Context, signature stri
 
 func (service *PaymentService) recordDispute(ctx context.Context, event Event) error {
 	if event.Dispute == nil || event.Dispute.ID == "" {
-		return ErrInvalidPayload
+		return missingFromEvent(event, "dispute id")
 	}
 	if event.Dispute.IntentID == "" {
 		slog.Warn("Ignoring a Stripe dispute without a payment intent", "event_id", event.ID, "dispute_id", event.Dispute.ID)
@@ -404,13 +404,17 @@ func (service *PaymentService) recordDispute(ctx context.Context, event Event) e
 	return nil
 }
 
+func missingFromEvent(event Event, field string) error {
+	return fmt.Errorf("%w: %s event %s has no %s", ErrInvalidPayload, event.Type, event.ID, field)
+}
+
 func isDisputeEvent(eventType string) bool {
 	return eventType == EventDisputeCreated || eventType == EventDisputeUpdated || eventType == EventDisputeClosed
 }
 
 func (service *PaymentService) recordRefund(ctx context.Context, event Event) error {
 	if event.Refund == nil || event.Refund.ID == "" {
-		return ErrInvalidPayload
+		return missingFromEvent(event, "refund id")
 	}
 	if event.Refund.IntentID == "" {
 		slog.Warn("Ignoring a Stripe refund without a payment intent", "event_id", event.ID, "refund_id", event.Refund.ID)
