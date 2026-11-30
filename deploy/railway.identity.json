@@ -1,7 +1,7 @@
 {
   "$schema": "https://railway.com/railway.schema.json",
   "build": {
-    "buildCommand": "go build -o identity ./cmd/identity"
+    "buildCommand": "go run ./cmd/facemodels && go build -tags facemodels -o identity ./cmd/identity"
   },
   "deploy": {
     "startCommand": "./identity",

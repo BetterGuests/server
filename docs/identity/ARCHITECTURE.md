@@ -1,5 +1,9 @@
 # Native identity verification: architecture
 
+> **Selfie comparison** (`IDENTITY_FACE_MATCH`, added 29 Nov 2026) is **off by default,
+> not deployed and not legally reviewed**. Unless a passage names it, statements here
+> describe the check with that flag off. See `BIPA_ASSESSMENT.md` § 6.
+
 > **Document status**
 >
 > | | |
@@ -127,7 +131,7 @@ that would make an invalid transition is refused.
 |---|---|---|
 | Language | Go for the service and all logic; ZXing CLI (already used by Jason) for PDF417 | Matches the repo; no Python needed |
 | OCR | Not used for decisions. MRZ text is read from a dedicated MRZ crop when available; otherwise manual review | General OCR on ID photos is error-prone and adds a large dependency. The MRZ and PDF417 carry the needed fields |
-| Biometrics | **None.** No face detection, matching, embeddings or liveness | Illinois BIPA (740 ILCS 14). See `BIPA_ASSESSMENT.md` |
+| Biometrics | **None with `IDENTITY_FACE_MATCH` off (the default).** On: face detection and a selfie-to-ID similarity score inside this service, as a hint to the reviewer. No liveness | Illinois BIPA (740 ILCS 14). See `BIPA_ASSESSMENT.md` § 6 |
 | Ownership | **Not claimed by automation.** Assurance stops at "document reviewed" unless a legally approved ownership method is enabled | See `VERIFICATION_ASSURANCE.md` |
 | Storage of document fields | Not persisted. Only the outcome, method, assurance level, document type, expiry month, issuing country/state and policy version are kept | Data minimisation; Illinois driver's-license restrictions (625 ILCS 5/6-117.1) |
 | Fail mode | Fail closed: any error leaves the session not verified | Requirement 11 |
@@ -145,3 +149,46 @@ that would make an invalid transition is refused.
 | Main API routes (signed forwarding) | `internal/identityproxy`, `routes.go` |
 | Schema, RLS, approval and worker functions | `db/migrations/00083_native_identity.sql` |
 | Docs | `docs/identity/*.md` (API_REFERENCE, VERIFICATION_ASSURANCE, THREAT_MODEL, RAILWAY_DEPLOYMENT, TESTING, REGULATORY_MATRIX, BIPA_ASSESSMENT, DATA_RETENTION, PRIVACY_IMPACT_ASSESSMENT, INCIDENT_RESPONSE, LEGAL_REVIEW_CHECKLIST) |
+
+## 7. Selfie comparison (flag off by default)
+
+| Step | What happens |
+|---|---|
+| Consent | `GET …/requirements` names the policy version. With the flag on it is `native-id-face-2026-11-29`, and a session can't start on any other |
+| Upload | A fourth side, `selfie`, for every document type. Accepted only with the flag on and a session that recorded the biometric version (service, store and row-level security each check). Same intake, bucket, key pattern and deletion as document photos |
+| Submit | The selfie is required. After the document checks, the license front or passport page is compared with the selfie, inside the same 20-second deadline |
+| Result | `face_status`, `face_score` (3 decimals) and `face_several_in_selfie` on the session. Shown only in the admin review item |
+| Decision | Unchanged. No score approves or rejects anything |
+
+**Engine.** `internal/facematch` runs the two OpenCV Zoo ONNX models (YuNet
+detector, SFace recognizer) with a small interpreter written in Go, covering
+only the operators those two files use. No cgo, no system libraries, no new
+Go modules (the protobuf wire decoder was already a dependency). Chosen over
+gocv, which needs a recent OpenCV in the build and runtime images, and ONNX
+Runtime, which needs a native library; neither was available to verify. The
+cost is that the interpreter is ours to maintain: outputs are checked against
+OpenCV 5.1.0 on drawn pictures (`TESTING.md`). Replacing either model needs
+that reference regenerated and may need new operators.
+
+**Isolation.** Only `cmd/identity` imports `internal/facematch`
+(`TestTheMainAPINeverLinksFaceComparison`). Selfie bytes pass through the main
+API while it forwards the upload, as document photos do.
+
+**Failure.** Two rules:
+
+- **At startup, fail closed.** With the flag on, missing models, a checksum
+  mismatch or a model that can't run stops the service, so no selfie is
+  collected that can't be used.
+- **Per check, degrade to no score.** An error, crash or timeout records
+  `unavailable`; the check still goes to a person with its document result.
+  Rejecting or blocking would punish people for our fault, and nothing can
+  pass without a person anyway.
+
+One comparison runs at a time; others wait inside their own deadline. A session
+the worker rescues from a stuck `processing` state has no comparison.
+
+**Reference settings.** Longest side 1280, detection score 0.8, overlap 0.3,
+largest face, cosine similarity, suggested threshold 0.363. One difference from
+`testlab/facematch.py`: if no face is found upright, the three other rotations
+are tried, because intake drops the photo's orientation tag. An upside-down
+photo can still be detected as upright and score falsely low.

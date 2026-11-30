@@ -1,5 +1,9 @@
 # Native ID check: threat model
 
+> **Selfie comparison** (`IDENTITY_FACE_MATCH`, added 29 Nov 2026) is **off by default,
+> not deployed and not legally reviewed**. Unless a passage names it, statements here
+> describe the check with that flag off. See `BIPA_ASSESSMENT.md` § 6.
+
 > **Document status**
 >
 > | | |
@@ -46,7 +50,11 @@ Method: STRIDE per boundary. "Test" names the automated check; "—" means none.
 | T17 | Photos kept longer than needed | Worker deletes on decision, expiry or cancel; reviews close after the limit; marked deleted only after the bucket confirms | `TestWorkerMarksPhotosDeletedOnlyAfterTheBucketConfirms`, "the worker deletes finished photos" |
 | T18 | Reviewer bulk-downloads documents | One photo per request, inline, audited; only while in review; no export route | "reviewing is audited" |
 | T19 | Hosts see a guest's documents | No host route exists; RLS allows only the owner and admins | — |
-| T20 | Biometric processing added unnoticed | No imaging dependencies beyond the Go standard library and the existing ZXing/Tesseract CLIs; MRZ band only | `TestPassportReaderUsesOnlyTheMRZBand` |
+| T20 | Biometric processing runs unnoticed | Off unless `IDENTITY_FACE_MATCH` is true; separate consent version; face code only in the identity service | `TestSelfieUploadWithTheFlagOffAnswersAsBefore`, `TestTheMainAPINeverLinksFaceComparison` |
+| T23 | Swapped or tampered model file | SHA-256 checked at build and at load | `TestRefusesAModelThatDoesNotMatchItsChecksum` |
+| T24 | A selfie taken without biometric consent | Service, store and row-level security refuse it | `TestNativeIdentitySelfieNeedsTheBiometricConsent` |
+| T25 | A comparison failure approves or strands a check | No score recorded; a person decides | `TestAComparisonThatFailsLeavesNoScore`, `TestNativeIdentityFaceFailureKeepsTheDocumentResult` |
+| T26 | Photo, screen or generated face passed as a selfie | **None** (no liveness); the reviewer judges | none |
 | T21 | Test shortcut grants verification in production | The native check has no shortcut; existing ones are limited by `TEST_SKIP_ACCOUNTS` (server PR #3) | PR #3 tests |
 | T22 | Bucket credentials reused for listing photos | Service refuses to start if `IDENTITY_S3_BUCKET` equals `S3_BUCKET` | — |
 
@@ -57,7 +65,7 @@ Method: STRIDE per boundary. "Test" names the automated check; "—" means none.
   session's `assurance` or `review_reasons`. It can't reach `verified` (a
   reviewer still decides on the photos). A dedicated service role closes this.
 
-- **Ownership isn't established** (see `VERIFICATION_ASSURANCE.md`).
+- **Ownership isn't established**, with or without selfie comparison (see `VERIFICATION_ASSURANCE.md`).
 - **Shared database role.** The service uses the same `betterguests_app` role
   as the main API. RLS keeps accounts apart, but a main-API compromise could
   read identity metadata (not photos). A dedicated role is a follow-up that

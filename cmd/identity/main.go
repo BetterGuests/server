@@ -19,6 +19,7 @@ import (
 
 	"github.com/BetterGuests/BetterGuests-Server/db"
 	"github.com/BetterGuests/BetterGuests-Server/internal/cashback"
+	"github.com/BetterGuests/BetterGuests-Server/internal/facematch"
 	"github.com/BetterGuests/BetterGuests-Server/internal/identity"
 	"github.com/BetterGuests/BetterGuests-Server/internal/logging"
 )
@@ -66,6 +67,16 @@ func auditRetention() (time.Duration, error) {
 	return time.Duration(days) * 24 * time.Hour, nil
 }
 
+func faceMatchEnabled(raw string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "false", "0", "no", "off":
+		return false, nil
+	case "true", "1", "yes", "on":
+		return true, nil
+	}
+	return false, errors.New("IDENTITY_FACE_MATCH must be true or false")
+}
+
 func run() error {
 	secret := []byte(os.Getenv("IDENTITY_SERVICE_SECRET"))
 	verifier, err := identity.NewVerifier(secret)
@@ -77,6 +88,10 @@ func run() error {
 		return err
 	}
 	auditKeep, err := auditRetention()
+	if err != nil {
+		return err
+	}
+	compareFaces, err := faceMatchEnabled(os.Getenv("IDENTITY_FACE_MATCH"))
 	if err != nil {
 		return err
 	}
@@ -110,6 +125,14 @@ func run() error {
 	store := identity.NewPostgresStore(pool)
 	verifier.WithNonceStore(store)
 	service := identity.NewService(store, objects, identity.NewDocumentReader())
+	if compareFaces {
+		matcher, err := facematch.Load(ctx, os.Getenv("IDENTITY_FACE_MODEL_DIR"))
+		if err != nil {
+			return fmt.Errorf("face comparison: %w", err)
+		}
+		service.WithFaceComparer(matcher)
+		slog.Info("Face comparison is on")
+	}
 	handler := identity.NewHTTPHandler(service, verifier, func(ctx context.Context) error { return pool.Ping(ctx) })
 
 	port := strings.TrimSpace(os.Getenv("PORT"))
@@ -120,7 +143,7 @@ func run() error {
 		Addr:              ":" + port,
 		Handler:           handler.Routes(),
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       30 * time.Second, // phone photos up to 12 MB
+		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      120 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 << 10,

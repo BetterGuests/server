@@ -1,16 +1,49 @@
 package identity
 
 import (
+	"context"
 	"errors"
 	"time"
 
 	"github.com/google/uuid"
 )
 
-// PolicyVersion names the disclosure and consent text a person accepted.
-// Change it whenever the wording in the website's ID check changes, so each
-// session records exactly what was agreed to.
 const PolicyVersion = "native-id-2026-11-29"
+
+const BiometricPolicyVersion = "native-id-face-2026-11-29"
+
+const SuggestedFaceThreshold = 0.363
+
+type FaceMatchStatus string
+
+const (
+	FaceCompared           FaceMatchStatus = "compared"
+	FaceNotFoundOnDocument FaceMatchStatus = "no_face_on_document"
+	FaceNotFoundInSelfie   FaceMatchStatus = "no_face_in_selfie"
+	FaceMatchUnavailable   FaceMatchStatus = "unavailable"
+)
+
+type FaceComparison struct {
+	Status               FaceMatchStatus
+	Score                float64
+	SeveralFacesInSelfie bool
+}
+
+type FaceComparer interface {
+	Compare(ctx context.Context, documentPhoto, selfie []byte) (FaceComparison, error)
+}
+
+type FaceMatch struct {
+	Status               FaceMatchStatus `json:"status"`
+	Score                *float64        `json:"score,omitempty"`
+	SuggestedThreshold   float64         `json:"suggested_threshold"`
+	SeveralFacesInSelfie bool            `json:"several_faces_in_selfie"`
+}
+
+type Requirements struct {
+	PolicyVersion  string `json:"policy_version"`
+	SelfieRequired bool   `json:"selfie_required"`
+}
 
 const (
 	// SessionLifetime is how long an unsubmitted session stays open.
@@ -51,6 +84,7 @@ const (
 	SideFront    Side = "front"
 	SideBack     Side = "back"
 	SidePassport Side = "passport"
+	SideSelfie   Side = "selfie"
 )
 
 func (side Side) fits(kind DocumentType) bool {
@@ -62,8 +96,6 @@ func (side Side) fits(kind DocumentType) bool {
 	return false
 }
 
-// Assurance is how far automation got. It never reaches "verified": only a
-// reviewer's approval does. See docs/identity/VERIFICATION_ASSURANCE.md.
 type Assurance string
 
 const (
@@ -71,6 +103,7 @@ const (
 	AssuranceDocumentReceived Assurance = "document_received"
 	AssuranceDocumentReadable Assurance = "document_readable"
 	AssuranceFormatValidated  Assurance = "format_validated"
+	AssuranceSelfieCompared   Assurance = "selfie_compared"
 )
 
 // ReviewReason values match the database CHECK on review_reasons.
@@ -110,8 +143,6 @@ func (reason DecisionReason) rejects() bool {
 	return false
 }
 
-// Session is what the account owner and reviewers see. It holds no document
-// fields: no name, number or birth date.
 type Session struct {
 	ID              uuid.UUID      `json:"id"`
 	AccountID       uuid.UUID      `json:"-"`
@@ -130,6 +161,8 @@ type Session struct {
 	IssuingCountry  string         `json:"issuing_country,omitempty"`
 	IssuingRegion   string         `json:"issuing_region,omitempty"`
 	DocumentExpires *time.Time     `json:"document_expires_month,omitempty"`
+	PolicyVersion   string         `json:"-"`
+	SelfieRequired  bool           `json:"selfie_required,omitempty"`
 }
 
 // Started is returned once, when a session is created. HandoffToken goes in
@@ -155,10 +188,10 @@ type Document struct {
 	Deleted   bool      `json:"deleted"`
 }
 
-// ReviewItem is one entry in the team's queue.
 type ReviewItem struct {
 	Session   Session    `json:"session"`
 	Documents []Document `json:"documents"`
+	FaceMatch *FaceMatch `json:"face_match,omitempty"`
 }
 
 var (
@@ -177,4 +210,7 @@ var (
 	ErrTooManyAttempts   = errors.New("too many tries; wait a few minutes and try again")
 	ErrStorageNotSetUp   = errors.New("ID document storage is not set up")
 	ErrDocumentsUnloaded = errors.New("the document photos are no longer stored")
+	ErrSideNotOffered    = errors.New("choose a document type and side")
+	ErrBiometricConsent  = errors.New("agree to the selfie comparison terms before adding a selfie")
+	ErrSelfieMissing     = errors.New("add your selfie before sending")
 )

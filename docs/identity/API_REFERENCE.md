@@ -1,5 +1,9 @@
 # Native ID check: API reference
 
+> **Selfie comparison** (`IDENTITY_FACE_MATCH`, added 29 Nov 2026) is **off by default,
+> not deployed and not legally reviewed**. Unless a passage names it, statements here
+> describe the check with that flag off. See `BIPA_ASSESSMENT.md` § 6.
+
 > **Document status**
 >
 > | | |
@@ -127,3 +131,63 @@ each nonce once per process.
 | upload | 60 per hour |
 | admin review routes | 600 per hour |
 | status reads | none (the desktop polls) |
+
+## Selfie comparison (`IDENTITY_FACE_MATCH` on)
+
+### Requirements
+
+| Method and path | Success | Errors |
+|---|---|---|
+| `GET /api/v1/identity/requirements` (service: `GET /internal/v1/requirements`) | 200 `{"policy_version": "native-id-2026-11-29", "selfie_required": false}` with the flag off; `{"policy_version": "native-id-face-2026-11-29", "selfie_required": true}` with it on | 401 signed out; 503 service unreachable |
+
+The route exists with the flag off. It isn't rate-limited per account.
+
+### Changes to person routes
+
+- `POST /sessions` accepts only the version `requirements` returns. Any other
+  gets 422 `the ID check terms changed; review them again`.
+- The session object gains `"selfie_required": true` when the flag is on and
+  the session recorded the biometric version. The field is absent otherwise.
+- `assurance` may be `selfie_compared`.
+- `sides_uploaded` may contain `selfie`.
+- `POST /sessions/{id}/upload?side=selfie&document_type=<the session's type>`
+  takes the same raw JPEG or PNG with the same limits (including a shortest
+  side of at least 600 pixels). Send it upright.
+
+| Selfie upload or submit | Response |
+|---|---|
+| Flag off | 422 `choose a document type and side` |
+| Session began without the biometric version | 422 `agree to the selfie comparison terms before adding a selfie` |
+| Submit without a selfie when `selfie_required` | 422 `add your selfie before sending` |
+
+A session that began before the flag was turned on has no `selfie_required` and
+finishes without a selfie. Turning the flag off lets open sessions finish
+without one.
+
+No person route returns a score, a comparison status or a face count.
+
+### Changes to admin review
+
+`GET /api/v1/admin/identity/reviews/{id}`: `documents` may include one with
+`"side": "selfie"`, viewed through the same audited document route, and the item
+may include:
+
+```json
+"face_match": {
+  "status": "compared",
+  "score": 0.514,
+  "suggested_threshold": 0.363,
+  "several_faces_in_selfie": false
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `status` | `compared`, `no_face_on_document`, `no_face_in_selfie`, `unavailable` |
+| `score` | cosine similarity, -1 to 1, higher is more alike; present only with `compared` |
+| `suggested_threshold` | OpenCV's published value for ordinary photo pairs; **unmeasured** for selfie against a printed ID photo |
+| `several_faces_in_selfie` | more than one face was found; the largest was compared |
+
+`face_match` is absent when no comparison was recorded (flag off, older
+consent, a rescued stuck session, or the score already erased). The review
+queue list doesn't include it. Decision actions and reasons are unchanged.

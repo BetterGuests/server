@@ -38,6 +38,10 @@ const (
 	maxBatchesPerRun = 20
 )
 
+type faceScoreEraser interface {
+	EraseFaceScores(ctx context.Context) (int, error)
+}
+
 // Worker expires stale sessions and deletes the photos of finished ones.
 // A photo is marked deleted only after the bucket confirms removal, so a
 // failed delete is retried on the next run.
@@ -108,6 +112,11 @@ func (worker *Worker) RunOnce(ctx context.Context) (RunReport, error) {
 		}
 		if len(candidates) < deletionBatch || progress == 0 {
 			break
+		}
+	}
+	if eraser, ok := worker.store.(faceScoreEraser); ok {
+		if _, err := eraser.EraseFaceScores(ctx); err != nil {
+			return report, err
 		}
 	}
 	return report, nil

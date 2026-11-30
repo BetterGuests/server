@@ -1,5 +1,9 @@
 # Incident response: native ID check
 
+> **Selfie comparison** (`IDENTITY_FACE_MATCH`, added 29 Nov 2026) is **off by default,
+> not deployed and not legally reviewed**. Unless a passage names it, statements here
+> describe the check with that flag off. See `BIPA_ASSESSMENT.md` § 6.
+
 > **Document status**
 >
 > | | |
@@ -22,6 +26,10 @@ the company's general incident process. **Legal notice duties need counsel.**
 - A reviewer account compromised, or unexpected `document_viewed` audit events.
 - A verification approved that shouldn't have been.
 - Bucket made public or accessed from an unknown location.
+
+With selfie comparison on, selfies and face scores are in scope too, and
+biometric data may carry its own notice duties. To stop new comparisons, unset
+`IDENTITY_FACE_MATCH`.
 
 ## First hour
 
