@@ -40,7 +40,7 @@ type Banner struct {
 }
 
 type ObjectStore interface {
-	PresignUpload(ctx context.Context, key, contentType string, expires time.Duration) (string, error)
+	PresignUpload(ctx context.Context, key, contentType string, sizeBytes int64, expires time.Duration) (string, error)
 	PresignDownload(ctx context.Context, key string, expires time.Duration) (string, error)
 	Stat(ctx context.Context, key string) (ObjectInfo, error)
 	Remove(ctx context.Context, key string) error

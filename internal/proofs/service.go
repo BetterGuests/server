@@ -99,7 +99,7 @@ func (service *ProofService) RequestUpload(ctx context.Context, hostID, listingI
 		return UploadTicket{}, err
 	}
 	key := keyPrefix(listingID) + service.newID().String() + extension
-	url, err := service.objects.PresignUpload(ctx, key, contentType, uploadURLLifetime)
+	url, err := service.objects.PresignUpload(ctx, key, contentType, sizeBytes, uploadURLLifetime)
 	if err != nil {
 		return UploadTicket{}, fmt.Errorf("presign upload: %w", err)
 	}

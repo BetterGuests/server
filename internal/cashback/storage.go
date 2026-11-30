@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -81,9 +82,15 @@ func NewS3ObjectStore(config StorageConfig) (*S3ObjectStore, error) {
 	return &S3ObjectStore{client: client, bucket: config.Bucket}, nil
 }
 
-func (store *S3ObjectStore) PresignUpload(ctx context.Context, key, contentType string, expires time.Duration) (string, error) {
+// PresignUpload signs Content-Type and Content-Length, so the storage service
+// refuses any upload whose size differs from the size the server approved.
+func (store *S3ObjectStore) PresignUpload(ctx context.Context, key, contentType string, sizeBytes int64, expires time.Duration) (string, error) {
+	if sizeBytes <= 0 {
+		return "", fmt.Errorf("presign put: size must be positive")
+	}
 	headers := make(map[string][]string)
 	headers["Content-Type"] = []string{contentType}
+	headers["Content-Length"] = []string{strconv.FormatInt(sizeBytes, 10)}
 	signed, err := store.client.PresignHeader(ctx, "PUT", store.bucket, key, expires, nil, headers)
 	if err != nil {
 		return "", fmt.Errorf("presign put: %w", err)
