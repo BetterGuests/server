@@ -25,7 +25,7 @@ func comparing(score float64) scriptedFaces {
 
 func (f fixture) submittedWithSelfie(t *testing.T, service *Service, accountID uuid.UUID) Session {
 	t.Helper()
-	started, err := service.Start(f.ctx, accountID, true, BiometricPolicyVersion)
+	started, err := service.StartWithFace(f.ctx, accountID, true, BiometricPolicyVersion, FaceRegions{"MO", "MO"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,6 +103,9 @@ func TestNativeIdentityFaceMatchOnlyHintsToTheReviewer(t *testing.T) {
 		if err := f.admin.QueryRow(f.ctx, `SELECT count(*) FROM app.identity_audit_events WHERE session_id = $1 AND event = 'document_viewed' AND detail = 'selfie'`, session.ID).Scan(&audited); err != nil || audited != 1 {
 			t.Fatalf("selfie views audited: %d, %v", audited, err)
 		}
+		if _, stored := f.storedScore(t, session.ID); stored == nil || *stored != score {
+			t.Fatalf("the reviewer's score = %v", stored)
+		}
 		if _, err := service.Decide(f.ctx, reviewer, session.ID, ActionApprove, DecisionDocumentReviewed); err != nil {
 			t.Fatalf("the reviewer decides whatever the score: %v", err)
 		}
@@ -110,8 +113,8 @@ func TestNativeIdentityFaceMatchOnlyHintsToTheReviewer(t *testing.T) {
 		if left := f.photosLeft(t, session.ID); left != 0 {
 			t.Fatalf("%d photos kept after the decision", left)
 		}
-		if _, stored := f.storedScore(t, session.ID); stored == nil || *stored != score {
-			t.Fatalf("stored score = %v", stored)
+		if status, stored := f.storedScore(t, session.ID); status != nil || stored != nil {
+			t.Fatalf("face result kept after the decision: %v, %v", status, stored)
 		}
 	}
 }
@@ -187,7 +190,7 @@ func TestNativeIdentitySelfieIsRequiredAndTheFlagCanBeTurnedOffMidway(t *testing
 	faces := comparing(0.8)
 	faces.seen = &compared
 	on := NewService(f.store, f.objects, validPassport()).WithFaceComparer(faces)
-	started, err := on.Start(f.ctx, guest, true, BiometricPolicyVersion)
+	started, err := on.StartWithFace(f.ctx, guest, true, BiometricPolicyVersion, FaceRegions{"MO", "MO"})
 	if err != nil || !started.Session.SelfieRequired {
 		t.Fatalf("start: %+v, %v", started.Session, err)
 	}
@@ -239,7 +242,9 @@ func TestNativeIdentitySelfieFollowsHoldsAndAccountDeletion(t *testing.T) {
 	}
 }
 
-func TestNativeIdentityFaceScoresExpireAfterThreeYears(t *testing.T) {
+// BIPA 740 ILCS 14/15(a): destroy once the purpose is satisfied. The score's
+// only purpose is the reviewer's decision.
+func TestNativeIdentityFaceScoresAreErasedOnceDecided(t *testing.T) {
 	f := newFixture(t)
 	ids := f.accounts(t, 2)
 	guest, reviewer := ids[0], ids[1]
@@ -250,15 +255,8 @@ func TestNativeIdentityFaceScoresExpireAfterThreeYears(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.cleanUp(t)
-	if _, score := f.storedScore(t, session.ID); score == nil {
-		t.Fatal("a recent score was erased")
-	}
-	if _, err := f.admin.Exec(f.ctx, `UPDATE app.identity_sessions SET created_at = now() - interval '3 years 1 day' WHERE id = $1`, session.ID); err != nil {
-		t.Fatal(err)
-	}
-	f.cleanUp(t)
 	if status, score := f.storedScore(t, session.ID); status != nil || score != nil {
-		t.Fatalf("score kept past three years: %v, %v", status, score)
+		t.Fatalf("score kept after the decision: %v, %v", status, score)
 	}
 }
 
@@ -281,5 +279,40 @@ func TestSelfieUploadWithTheFlagOffAnswersAsBefore(t *testing.T) {
 	requirements := call(http.MethodGet, "/internal/v1/requirements", nil)
 	if requirements.Code != http.StatusOK || strings.TrimSpace(requirements.Body.String()) != `{"policy_version":"`+PolicyVersion+`","selfie_required":false}` {
 		t.Errorf("requirements: %d %s", requirements.Code, requirements.Body.String())
+	}
+}
+
+func TestAnExcludedStatesIDIsNeverComparedAndItsSelfieIsDeletedAtOnce(t *testing.T) {
+	f := newFixture(t)
+	guest := f.accounts(t, 1)[0]
+	var compared [2][]byte
+	faces := comparing(0.9)
+	faces.seen = &compared
+	illinois := scriptedReader{license: LicenseFacts{Read: true, Jurisdiction: "IL", Country: "USA",
+		ExpiresOn: time.Now().AddDate(2, 0, 0), BirthDate: time.Date(1990, 1, 2, 0, 0, 0, 0, time.UTC)}}
+	service := NewService(f.store, f.objects, illinois).WithFaceComparer(faces)
+	// The person said Missouri, but the license says Illinois: the ID wins.
+	started, err := service.StartWithFace(f.ctx, guest, true, BiometricPolicyVersion, FaceRegions{"MO", "MO"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, side := range []Side{SideFront, SideBack, SideSelfie} {
+		if _, _, err := service.Upload(f.ctx, guest, started.Session.ID, DriversLicense, side, syntheticPhoto(t)); err != nil {
+			t.Fatalf("%s: %v", side, err)
+		}
+	}
+	done, err := service.Submit(f.ctx, guest, started.Session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if compared[0] != nil || compared[1] != nil {
+		t.Fatal("a face was measured for an Illinois ID")
+	}
+	if status, score := f.storedScore(t, done.ID); status == nil || *status != string(FaceSkippedRegion) || score != nil {
+		t.Fatalf("face result = %v, %v", status, score)
+	}
+	var selfiesLeft int
+	if err := f.admin.QueryRow(f.ctx, `SELECT count(*) FROM app.identity_documents WHERE session_id = $1 AND side = 'selfie' AND deleted_at IS NULL`, done.ID).Scan(&selfiesLeft); err != nil || selfiesLeft != 0 {
+		t.Fatalf("%d selfies kept before review, %v", selfiesLeft, err)
 	}
 }

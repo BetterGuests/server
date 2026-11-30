@@ -111,13 +111,22 @@ func decodeJSON(w http.ResponseWriter, body []byte, target any) bool {
 
 func (handler *HTTPHandler) start(w http.ResponseWriter, r *http.Request, account uuid.UUID, body []byte) {
 	var input struct {
-		Consent       bool   `json:"consent"`
-		PolicyVersion string `json:"policy_version"`
+		Consent         bool   `json:"consent"`
+		PolicyVersion   string `json:"policy_version"`
+		ResidenceRegion string `json:"residence_region"`
+		CurrentRegion   string `json:"current_region"`
 	}
 	if !decodeJSON(w, body, &input) {
 		return
 	}
-	started, err := handler.service.Start(r.Context(), account, input.Consent, input.PolicyVersion)
+	var started Started
+	var err error
+	if input.PolicyVersion == BiometricPolicyVersion {
+		started, err = handler.service.StartWithFace(r.Context(), account, input.Consent, input.PolicyVersion,
+			FaceRegions{Residence: input.ResidenceRegion, Current: input.CurrentRegion})
+	} else {
+		started, err = handler.service.Start(r.Context(), account, input.Consent, input.PolicyVersion)
+	}
 	respond(w, http.StatusCreated, started, err)
 }
 

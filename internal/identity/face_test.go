@@ -109,22 +109,64 @@ func TestOnlyAFullyValidatedDocumentReachesSelfieCompared(t *testing.T) {
 	}
 }
 
-func TestTheConsentVersionFollowsTheFaceFlag(t *testing.T) {
+func TestTheSelfieIsAnOptionNeverARequirement(t *testing.T) {
 	off := NewService(nil, nil, nil)
-	if got := off.Requirements(); got != (Requirements{PolicyVersion: PolicyVersion}) {
+	if got := off.Requirements(); got.PolicyVersion != PolicyVersion || got.SelfieRequired || got.FaceAvailable {
 		t.Errorf("off: %+v", got)
 	}
 	on := NewService(nil, nil, nil).WithFaceComparer(scriptedFaces{})
-	if got := on.Requirements(); got != (Requirements{PolicyVersion: BiometricPolicyVersion, SelfieRequired: true}) {
-		t.Errorf("on: %+v", got)
+	got := on.Requirements()
+	if got.PolicyVersion != PolicyVersion || got.SelfieRequired || !got.FaceAvailable ||
+		got.FacePolicyVersion != BiometricPolicyVersion || len(got.FaceExcludedRegions) != 5 {
+		t.Errorf("on: the document-only check must stay the default, with the selfie offered: %+v", got)
 	}
-	if _, err := off.Start(context.Background(), uuid.New(), true, BiometricPolicyVersion); !errors.Is(err, ErrPolicyOutdated) {
+	ctx := context.Background()
+	if _, err := off.StartWithFace(ctx, uuid.New(), true, BiometricPolicyVersion, FaceRegions{"MO", "MO"}); !errors.Is(err, ErrPolicyOutdated) {
 		t.Errorf("off must not record a biometric consent: %v", err)
 	}
-	if _, err := on.Start(context.Background(), uuid.New(), true, PolicyVersion); !errors.Is(err, ErrPolicyOutdated) {
-		t.Errorf("on must refuse the document-only consent: %v", err)
+	if _, err := on.Start(ctx, uuid.New(), true, BiometricPolicyVersion); !errors.Is(err, ErrFaceRegionRequired) {
+		t.Errorf("a biometric consent needs the state answers: %v", err)
 	}
-	if _, err := on.Start(context.Background(), uuid.New(), false, BiometricPolicyVersion); !errors.Is(err, ErrConsentRequired) {
+	if _, err := on.StartWithFace(ctx, uuid.New(), false, BiometricPolicyVersion, FaceRegions{"MO", "MO"}); !errors.Is(err, ErrConsentRequired) {
 		t.Errorf("on must require agreement: %v", err)
+	}
+}
+
+func TestTheFiveStatesAndNonUSAreNeverOffered(t *testing.T) {
+	on := NewService(nil, nil, nil).WithFaceComparer(scriptedFaces{})
+	ctx := context.Background()
+	for _, regions := range []FaceRegions{
+		{"IL", "MO"}, {"MO", "IL"}, // living in, or just visiting, Illinois
+		{"TX", "TX"}, {"WA", "OR"}, {"CO", "CO"}, {"MD", "VA"},
+		{"XX", "XX"}, {"ON", "ON"}, {"", "MO"}, {"MO", ""}, {"Missouri", "MO"},
+	} {
+		if _, err := on.StartWithFace(ctx, uuid.New(), true, BiometricPolicyVersion, regions); err == nil {
+			t.Errorf("%+v was offered the selfie", regions)
+		}
+	}
+	for _, region := range []string{"CO", "IL", "MD", "TX", "WA"} {
+		if FaceAllowedRegion(region) {
+			t.Errorf("%s must be excluded", region)
+		}
+	}
+}
+
+func TestTheIDsOwnStateDecidesBeforeAnyFaceIsMeasured(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		kind    DocumentType
+		license LicenseFacts
+		want    bool
+	}{
+		{"Missouri license", DriversLicense, LicenseFacts{Read: true, Jurisdiction: "MO", Country: "USA"}, true},
+		{"Illinois license", DriversLicense, LicenseFacts{Read: true, Jurisdiction: "IL", Country: "USA"}, false},
+		{"Texas state ID", StateID, LicenseFacts{Read: true, Jurisdiction: "TX"}, false},
+		{"unreadable barcode", DriversLicense, LicenseFacts{}, false},
+		{"Canadian license", DriversLicense, LicenseFacts{Read: true, Jurisdiction: "ON", Country: "CAN"}, false},
+		{"passport: the person's answers decide", Passport, LicenseFacts{}, true},
+	} {
+		if got := licenseRegionAllowed(tc.kind, tc.license); got != tc.want {
+			t.Errorf("%s: %v", tc.name, got)
+		}
 	}
 }

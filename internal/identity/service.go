@@ -58,11 +58,17 @@ func (service *Service) WithFaceComparer(faces FaceComparer) *Service {
 	return service
 }
 
+// Requirements: the document-only check is always the default, so nobody
+// has to give a selfie (Colorado bars refusing service to people who
+// decline biometrics). The selfie comparison is an option.
 func (service *Service) Requirements() Requirements {
-	if service.faces == nil {
-		return Requirements{PolicyVersion: PolicyVersion}
+	requirements := Requirements{PolicyVersion: PolicyVersion}
+	if service.faces != nil {
+		requirements.FaceAvailable = true
+		requirements.FacePolicyVersion = BiometricPolicyVersion
+		requirements.FaceExcludedRegions = FaceExcludedRegions
 	}
-	return Requirements{PolicyVersion: BiometricPolicyVersion, SelfieRequired: true}
+	return requirements
 }
 
 func (service *Service) comparesFaces(session Session) bool {
@@ -80,13 +86,37 @@ func NewService(store Store, objects Objects, reader Reader) *Service {
 	return &Service{store: store, objects: objects, reader: reader, now: time.Now}
 }
 
+// Start begins a document-only check.
 func (service *Service) Start(ctx context.Context, accountID uuid.UUID, consented bool, policyVersion string) (Started, error) {
 	if !consented {
 		return Started{}, ErrConsentRequired
 	}
-	if policyVersion != service.Requirements().PolicyVersion {
+	if policyVersion == BiometricPolicyVersion && service.faces != nil {
+		return Started{}, ErrFaceRegionRequired
+	}
+	if policyVersion != PolicyVersion {
 		return Started{}, ErrPolicyOutdated
 	}
+	return service.start(ctx, accountID, policyVersion)
+}
+
+// StartWithFace begins a check with the optional selfie comparison. It needs
+// the separate biometric consent and the person's two state answers; an
+// excluded or unknown state refuses it (they can use Start instead).
+func (service *Service) StartWithFace(ctx context.Context, accountID uuid.UUID, consented bool, policyVersion string, regions FaceRegions) (Started, error) {
+	if !consented {
+		return Started{}, ErrConsentRequired
+	}
+	if service.faces == nil || policyVersion != BiometricPolicyVersion {
+		return Started{}, ErrPolicyOutdated
+	}
+	if err := regions.check(); err != nil {
+		return Started{}, err
+	}
+	return service.start(ctx, accountID, policyVersion)
+}
+
+func (service *Service) start(ctx context.Context, accountID uuid.UUID, policyVersion string) (Started, error) {
 	started, err := service.store.Start(ctx, accountID, policyVersion)
 	if err == nil {
 		started.Session, err = service.described(started.Session, nil)
@@ -198,7 +228,14 @@ func (service *Service) Submit(ctx context.Context, accountID, sessionID uuid.UU
 		outcome = Outcome{Assurance: AssuranceDocumentReceived, Reasons: []ReviewReason{ReasonProcessingError}, Signals: map[string]any{}}
 	}
 	if service.comparesFaces(session) {
-		outcome = withFaceComparison(outcome, service.compareFaces(ctx, session.DocumentType, documents))
+		if outcome.faceRegionAllowed {
+			outcome = withFaceComparison(outcome, service.compareFaces(ctx, session.DocumentType, documents))
+		} else {
+			// Excluded or unread issuing state: measure nothing and delete
+			// the selfie now, before anyone reviews it.
+			outcome = withFaceComparison(outcome, FaceMatch{Status: FaceSkippedRegion})
+			service.deleteSelfie(ctx, documents)
+		}
 	}
 	saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancelSave()
@@ -234,7 +271,33 @@ func (service *Service) process(ctx context.Context, kind DocumentType, document
 	if err != nil && !errors.Is(err, ErrUnreadable) {
 		return Outcome{}, err
 	}
-	return Assess(kind, qualities, license, passport, service.now()), nil
+	outcome := Assess(kind, qualities, license, passport, service.now())
+	outcome.faceRegionAllowed = licenseRegionAllowed(kind, license)
+	return outcome, nil
+}
+
+// selfieDeleter is the worker function that marks a removed photo deleted.
+type selfieDeleter interface {
+	MarkDeleted(ctx context.Context, documentID uuid.UUID) error
+}
+
+func (service *Service) deleteSelfie(ctx context.Context, documents []Document) {
+	deleter, _ := service.store.(selfieDeleter)
+	for _, document := range documents {
+		if document.Side != SideSelfie || document.Deleted || service.objects == nil {
+			continue
+		}
+		if err := service.objects.Remove(context.WithoutCancel(ctx), document.ObjectKey); err != nil {
+			// The row stays undeleted, so the worker retries after the decision.
+			slog.Warn("Could not delete a selfie that won't be compared", "error_kind", errorKind(err))
+			continue
+		}
+		if deleter != nil {
+			if err := deleter.MarkDeleted(context.WithoutCancel(ctx), document.ID); err != nil {
+				slog.Warn("Could not mark a selfie deleted", "error_kind", errorKind(err))
+			}
+		}
+	}
 }
 
 // ErrUnreadable is what a Reader returns when the photo has no readable

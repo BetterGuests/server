@@ -40,9 +40,15 @@ type FaceMatch struct {
 	SeveralFacesInSelfie bool            `json:"several_faces_in_selfie"`
 }
 
+// Requirements tell the website what to show. The default check never
+// needs a selfie. When the comparison is available, it's offered as an
+// option under its own consent version, except in FaceExcludedRegions.
 type Requirements struct {
-	PolicyVersion  string `json:"policy_version"`
-	SelfieRequired bool   `json:"selfie_required"`
+	PolicyVersion       string   `json:"policy_version"`
+	SelfieRequired      bool     `json:"selfie_required"`
+	FaceAvailable       bool     `json:"face_available,omitempty"`
+	FacePolicyVersion   string   `json:"face_policy_version,omitempty"`
+	FaceExcludedRegions []string `json:"face_excluded_regions,omitempty"`
 }
 
 const (
