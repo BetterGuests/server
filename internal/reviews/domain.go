@@ -21,6 +21,7 @@ const (
 	maxCommentRunes     = 4000
 	maxCreateBodyBytes  = 32 << 10
 	maxListedReviews    = 100
+	maxBatchListings    = 24
 	maxPendingReviews   = 50
 	missingGuestName    = "Guest"
 	missingHostName     = "Host"
@@ -183,6 +184,7 @@ type Store interface {
 	Insert(ctx context.Context, actorID uuid.UUID, review NewReview) error
 	ForBooking(ctx context.Context, actorID, bookingID uuid.UUID) ([]Review, error)
 	ForListing(ctx context.Context, listingID uuid.UUID, limit int) (ListingReviews, error)
+	ForListings(ctx context.Context, listingIDs []uuid.UUID, limit int) ([]Review, error)
 	AboutGuest(ctx context.Context, actorID, guestID uuid.UUID, limit int) (GuestReviews, error)
 	Pending(ctx context.Context, actorID uuid.UUID, completedAfter time.Time, limit int) ([]PendingReview, error)
 	PublishDue(ctx context.Context) (int, error)
@@ -199,6 +201,7 @@ type Creator interface {
 type Reader interface {
 	ForBooking(ctx context.Context, actorID, bookingID uuid.UUID) (BookingReviews, error)
 	ForListing(ctx context.Context, listingID uuid.UUID) (ListingReviews, error)
+	ForListings(ctx context.Context, listingIDs []uuid.UUID) ([]Review, error)
 	AboutMe(ctx context.Context, actorID uuid.UUID) (GuestReviews, error)
 	AboutBookingGuest(ctx context.Context, hostID, bookingID uuid.UUID) (GuestReviews, error)
 	Pending(ctx context.Context, actorID uuid.UUID) ([]PendingReview, error)

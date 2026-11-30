@@ -227,6 +227,18 @@ func TestReviewSummariesAreCachedUntilANewReviewIsPublished(t *testing.T) {
 		if want == 0 && (summary.Summary != "" || found.Average != 0) {
 			t.Fatalf("hidden listing still shows %q rated %v", summary.Summary, found.Average)
 		}
+		batch, err := fixture.service.ForListings(ctx, []uuid.UUID{listing.ID, uuid.New()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(batch) != want {
+			t.Fatalf("batch lookup: want %d public reviews, got %d", want, len(batch))
+		}
+		for _, review := range batch {
+			if review.ListingID != listing.ID || review.ListingTitle == "" {
+				t.Fatalf("batch review missing its listing: %+v", review)
+			}
+		}
 	}
 
 	t.Run("an unpublished listing shows no public reviews or summary", func(t *testing.T) {

@@ -64,6 +64,33 @@ func (handler *HTTPHandler) ListingReviews(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, result)
 }
 
+// ReviewsForListings serves GET /api/v1/reviews?listing_id=…&listing_id=…:
+// the newest published reviews across up to 24 listings, in one request.
+func (handler *HTTPHandler) ReviewsForListings(w http.ResponseWriter, r *http.Request) {
+	raw := r.URL.Query()["listing_id"]
+	if len(raw) > maxBatchListings {
+		writeError(w, http.StatusBadRequest, "too many listings")
+		return
+	}
+	ids := make([]uuid.UUID, 0, len(raw))
+	for _, value := range raw {
+		id, err := uuid.Parse(value)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid listing_id")
+			return
+		}
+		ids = append(ids, id)
+	}
+	found, err := handler.reader.ForListings(r.Context(), ids)
+	if err != nil {
+		writeReviewError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Reviews []Review `json:"reviews"`
+	}{Reviews: found})
+}
+
 func (handler *HTTPHandler) ListingReviewSummary(w http.ResponseWriter, r *http.Request) {
 	listingID, err := uuid.Parse(r.PathValue("listing_id"))
 	if err != nil {

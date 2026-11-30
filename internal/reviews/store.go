@@ -141,6 +141,29 @@ func (store *PostgresReviewStore) ForListing(ctx context.Context, listingID uuid
 	return result, nil
 }
 
+func (store *PostgresReviewStore) ForListings(ctx context.Context, listingIDs []uuid.UUID, limit int) ([]Review, error) {
+	var found []Review
+	err := db.WithPublicTx(ctx, store.DB, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT l.title, `+stayReviewColumns+`
+			 FROM app.listing_reviews r
+			 JOIN app.listings l ON l.id = r.listing_id
+			 WHERE r.listing_id = ANY($1) AND r.published_at IS NOT NULL
+			   AND l.status = 'published' AND NOT app.listing_taken_down(l.id)
+			 ORDER BY r.created_at DESC, r.id
+			 LIMIT $2`, listingIDs, limit)
+		if err != nil {
+			return err
+		}
+		found, err = scanTitledReviews(rows)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list reviews for listings: %w", err)
+	}
+	return found, nil
+}
+
 func (store *PostgresReviewStore) AboutGuest(ctx context.Context, actorID, guestID uuid.UUID, limit int) (GuestReviews, error) {
 	var result GuestReviews
 	err := db.WithUserTx(ctx, store.DB, actorID.String(), func(tx pgx.Tx) error {
@@ -275,6 +298,29 @@ func (store *PostgresReviewStore) SaveSummary(ctx context.Context, actorID uuid.
 		return fmt.Errorf("save review summary: %w", err)
 	}
 	return nil
+}
+
+func scanTitledReviews(rows pgx.Rows) ([]Review, error) {
+	defer rows.Close()
+	found := []Review{}
+	for rows.Next() {
+		var review Review
+		var scores Categories
+		if err := rows.Scan(
+			&review.ListingTitle,
+			&review.ID, &review.BookingID, &review.ListingID, &review.AuthorRole, &review.AuthorName,
+			&review.Rating, &review.Comment,
+			&scores.Cleanliness, &scores.Accuracy, &scores.CheckIn, &scores.Communication, &scores.Location, &scores.Value,
+			&review.CreatedAt, &review.PublishedAt,
+		); err != nil {
+			return nil, err
+		}
+		if scores != (Categories{}) {
+			review.Categories = &scores
+		}
+		found = append(found, review)
+	}
+	return found, rows.Err()
 }
 
 func queryReviews(ctx context.Context, tx pgx.Tx, query string, args ...any) ([]Review, error) {

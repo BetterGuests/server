@@ -54,6 +54,10 @@ func (stub *listingReviewsStub) ForListing(context.Context, uuid.UUID, int) (Lis
 	return ListingReviews{Reviews: []Review{{Rating: 4, Comment: "Nice"}}}, nil
 }
 
+func (stub *listingReviewsStub) ForListings(context.Context, []uuid.UUID, int) ([]Review, error) {
+	return []Review{}, nil
+}
+
 func (stub *listingReviewsStub) AboutGuest(context.Context, uuid.UUID, uuid.UUID, int) (GuestReviews, error) {
 	return GuestReviews{Reviews: []Review{{Rating: 4, Comment: "Tidy"}}}, nil
 }
