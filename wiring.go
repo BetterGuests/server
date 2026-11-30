@@ -22,6 +22,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/compliance"
 	"github.com/BetterGuests/BetterGuests-Server/internal/email"
 	"github.com/BetterGuests/BetterGuests-Server/internal/feedback"
+	"github.com/BetterGuests/BetterGuests-Server/internal/identityproxy"
 	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
 	"github.com/BetterGuests/BetterGuests-Server/internal/messages"
 	"github.com/BetterGuests/BetterGuests-Server/internal/monitoring"
@@ -264,7 +265,13 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		Disconnector: realtimeService,
 	})
 
+	identityHandler, err := buildIdentityProxy()
+	if err != nil {
+		return routeDeps{}, err
+	}
+
 	return routeDeps{
+		identity:            identityHandler,
 		accountDeletion:     accountdeletion.NewHTTPHandler(accountDeletionService),
 		accountDeletionJobs: accountDeletionService,
 		database:            pool,
@@ -664,4 +671,17 @@ func buildRedactionService(pool *pgxpool.Pool) (*verification.RedactionService, 
 		verification.NewProviderRouter(personaConfig),
 		redactionConfig,
 	), nil
+}
+
+// buildIdentityProxy returns nil (routes unmounted) until the native ID
+// check's service URL and secret are set.
+func buildIdentityProxy() (*identityproxy.HTTPHandler, error) {
+	config, enabled, err := identityproxy.ConfigFromLookup(os.Getenv)
+	if err != nil {
+		return nil, fmt.Errorf("identity service configuration: %w", err)
+	}
+	if !enabled {
+		return nil, nil
+	}
+	return identityproxy.NewHTTPHandler(identityproxy.NewClient(config)), nil
 }
