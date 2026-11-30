@@ -7,13 +7,17 @@ import (
 	"time"
 
 	"github.com/BetterGuests/BetterGuests-Server/db"
+	"github.com/BetterGuests/BetterGuests-Server/internal/chores"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const insufficientPrivilegeCode = "42501"
+const (
+	insufficientPrivilegeCode       = "42501"
+	cleaningFeeNeedsChoreConstraint = "listings_cleaning_fee_needs_chore"
+)
 
 type PostgresCashbackStore struct{ DB *pgxpool.Pool }
 
@@ -25,12 +29,16 @@ func (store *PostgresCashbackStore) BookingState(ctx context.Context, actingID, 
 	state := BookingState{BookingID: bookingID}
 	err := db.WithUserTx(ctx, store.DB, actingID.String(), func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
-			`SELECT b.status, COALESCE(p.stripe_payment_intent_id, ''), COALESCE(p.status, ''), COALESCE(p.amount_cents - p.guest_fee_cents, 0), b.ends_on
+			`SELECT b.status, COALESCE(p.stripe_payment_intent_id, ''), COALESCE(p.status, ''), COALESCE(p.amount_cents - p.guest_fee_cents, 0), b.ends_on,
+			        b.cleaning_fee_cents,
+			        COALESCE((SELECT c.refund_cents FROM app.booking_cancellations c WHERE c.booking_id = b.id), 0)
+			        + COALESCE((SELECT r.refund_cents FROM app.stay_reports r WHERE r.booking_id = b.id), 0)
 			 FROM app.bookings b
 			 LEFT JOIN app.payments p ON p.booking_id = b.id
 			 WHERE b.id = $1 AND b.guest_id = $2`,
 			bookingID, actingID,
-		).Scan(&state.BookingStatus, &state.PaymentIntentID, &state.PaymentStatus, &state.AmountCents, &state.EndsOn)
+		).Scan(&state.BookingStatus, &state.PaymentIntentID, &state.PaymentStatus, &state.AmountCents, &state.EndsOn,
+			&state.CleaningFeeCents, &state.AdjustmentCents)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return BookingState{}, ErrBookingNotFound
@@ -41,39 +49,39 @@ func (store *PostgresCashbackStore) BookingState(ctx context.Context, actingID, 
 	return state, nil
 }
 
-func (store *PostgresCashbackStore) BookingPlan(ctx context.Context, actingID, bookingID uuid.UUID) ([]byte, error) {
-	var plan []byte
+func (store *PostgresCashbackStore) BookingTerms(ctx context.Context, actingID, bookingID uuid.UUID) (chores.Terms, error) {
+	var terms chores.Terms
 	err := db.WithUserTx(ctx, store.DB, actingID.String(), func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
-			`SELECT b.chore_plan FROM app.bookings b
+			`SELECT b.chore_plan, b.cleaning_fee_cents FROM app.bookings b
 			 JOIN app.listings l ON l.id = b.listing_id
 			 WHERE b.id = $1 AND (b.guest_id = $2 OR l.host_id = $2)`,
 			bookingID, actingID,
-		).Scan(&plan)
+		).Scan(&terms.Plan, &terms.CleaningFeeCents)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrBookingNotFound
+		return chores.Terms{}, ErrBookingNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("load booking chores: %w", err)
+		return chores.Terms{}, fmt.Errorf("load booking chores: %w", err)
 	}
-	return plan, nil
+	return terms, nil
 }
 
-func (store *PostgresCashbackStore) ListingPlan(ctx context.Context, hostID, listingID uuid.UUID) ([]byte, error) {
-	var plan []byte
+func (store *PostgresCashbackStore) ListingTerms(ctx context.Context, hostID, listingID uuid.UUID) (chores.Terms, error) {
+	var terms chores.Terms
 	err := db.WithUserTx(ctx, store.DB, hostID.String(), func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
-			`SELECT chore_plan FROM app.listings WHERE id = $1 AND host_id = $2`, listingID, hostID,
-		).Scan(&plan)
+			`SELECT chore_plan, refundable_cleaning_fee_cents FROM app.listings WHERE id = $1 AND host_id = $2`, listingID, hostID,
+		).Scan(&terms.Plan, &terms.CleaningFeeCents)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrListingNotFound
+		return chores.Terms{}, ErrListingNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("load listing chores: %w", err)
+		return chores.Terms{}, fmt.Errorf("load listing chores: %w", err)
 	}
-	return plan, nil
+	return terms, nil
 }
 
 func (store *PostgresCashbackStore) SaveListingPlan(ctx context.Context, hostID, listingID uuid.UUID, plan []byte) error {
@@ -81,6 +89,10 @@ func (store *PostgresCashbackStore) SaveListingPlan(ctx context.Context, hostID,
 		tag, err := tx.Exec(ctx,
 			`UPDATE app.listings SET chore_plan = $3, updated_at = now() WHERE id = $1 AND host_id = $2`,
 			listingID, hostID, string(plan))
+		var pgError *pgconn.PgError
+		if errors.As(err, &pgError) && pgError.ConstraintName == cleaningFeeNeedsChoreConstraint {
+			return invalidPlan("%s", needsChoreMessage)
+		}
 		if err != nil {
 			return fmt.Errorf("save listing chores: %w", err)
 		}
@@ -174,13 +186,17 @@ func (store *PostgresCashbackStore) HostBooking(ctx context.Context, hostID, boo
 	booking := HostBooking{BookingID: bookingID}
 	err := db.WithUserTx(ctx, store.DB, hostID.String(), func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
-			`SELECT b.guest_id, l.title, b.ends_on, COALESCE(p.amount_cents - p.guest_fee_cents, 0)
+			`SELECT b.guest_id, l.title, b.ends_on, COALESCE(p.amount_cents - p.guest_fee_cents, 0),
+			        b.cleaning_fee_cents,
+			        COALESCE((SELECT c.refund_cents FROM app.booking_cancellations c WHERE c.booking_id = b.id), 0)
+			        + COALESCE((SELECT r.refund_cents FROM app.stay_reports r WHERE r.booking_id = b.id), 0)
 			 FROM app.bookings b
 			 JOIN app.listings l ON l.id = b.listing_id
 			 LEFT JOIN app.payments p ON p.booking_id = b.id AND p.status = 'succeeded'
 			 WHERE b.id = $1 AND l.host_id = $2`,
 			bookingID, hostID,
-		).Scan(&booking.GuestID, &booking.ListingTitle, &booking.EndsOn, &booking.AmountCents)
+		).Scan(&booking.GuestID, &booking.ListingTitle, &booking.EndsOn, &booking.AmountCents,
+			&booking.CleaningFeeCents, &booking.AdjustmentCents)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return HostBooking{}, ErrBookingNotFound

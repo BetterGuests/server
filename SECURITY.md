@@ -329,3 +329,25 @@ equally deep. A few are worth reading before you trust them blindly:
   erased when the main file is deleted.
 - Not built: contacting the owner automatically, checking company registries, and
   co-host accounts.
+
+## Cleaning fees
+
+- A host's fee is `app.listings.refundable_cleaning_fee_cents`, $0 or $5 to
+  $1,000, and needs at least one chore (database checks). The older
+  `cleaning_fee_cents` column from migration 00010 is never read, so nothing
+  stored there can charge anyone.
+- A database trigger copies the fee and chores onto the booking when it is
+  requested and refuses later changes. Another refuses a payment that does not
+  equal nights times the agreed price plus the agreed fee.
+- The fee is split evenly across the booking's chores. Photos that are accepted
+  or still unreviewed at settlement, 72 hours after checkout, refund their share
+  with no cash back cap. The host keeps the other shares, and the platform fee
+  applies to what the host keeps after those refunds. Bookings without a fee
+  keep the earlier cash back rules, where the platform fee is worked out before
+  cash back.
+- Cancellations refund the whole fee. A problem report refund comes off the
+  nights first, then the fee.
+- Settlement must be enabled (`SETTLEMENT_ENABLED`) for any fee to be refunded
+  through photos.
+- Do not roll the server back to a version without these rules while bookings
+  with a fee are unsettled.

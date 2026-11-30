@@ -224,11 +224,12 @@ func (store *PostgresNotificationStore) EmailBooking(ctx context.Context, bookin
 		`SELECT listing_id, listing_title, city, region, address_line1, address_line2, postal_code,
 		        starts_on, ends_on, check_in_time, check_out_time, guest_name, host_name, is_host, status,
 		        nightly_price_cents, amount_cents, guest_fee_cents, currency,
-		        COALESCE(conversation_id, '00000000-0000-0000-0000-000000000000'::uuid), has_photo
+		        COALESCE(conversation_id, '00000000-0000-0000-0000-000000000000'::uuid), has_photo, cleaning_fee_cents
 		 FROM app.email_booking($1, $2)`, bookingID, accountID).Scan(
 		&b.ListingID, &b.ListingTitle, &b.City, &b.Region, &b.AddressLine1, &b.AddressLine2, &b.PostalCode,
 		&b.StartsOn, &b.EndsOn, &b.CheckInTime, &b.CheckOutTime, &b.GuestName, &b.HostName, &b.IsHost, &b.Status,
-		&b.NightlyCents, &b.AmountCents, &b.GuestFeeCents, &b.Currency, &b.ConversationID, &b.HasPhoto)
+		&b.NightlyCents, &b.AmountCents, &b.GuestFeeCents, &b.Currency, &b.ConversationID, &b.HasPhoto,
+		&b.CleaningFeeCents)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return BookingDetails{}, false, nil
 	}

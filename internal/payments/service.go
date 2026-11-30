@@ -158,7 +158,7 @@ func (service *PaymentService) StartCheckout(ctx context.Context, guestID, booki
 		return CheckoutResult{}, ErrAlreadyPaid
 	}
 
-	amount := quote.Nights * quote.NightlyPriceCents
+	amount := quote.Nights*quote.NightlyPriceCents + quote.CleaningFeeCents
 	request := IntentParams{
 		AmountCents:    amount,
 		Currency:       service.currency,
@@ -213,10 +213,11 @@ func (service *PaymentService) StartCheckout(ctx context.Context, guestID, booki
 	}
 
 	return CheckoutResult{
-		PaymentIntentID: intent.ID,
-		ClientSecret:    intent.ClientSecret,
-		AmountCents:     amount,
-		Currency:        service.currency,
+		PaymentIntentID:  intent.ID,
+		ClientSecret:     intent.ClientSecret,
+		AmountCents:      amount,
+		CleaningFeeCents: quote.CleaningFeeCents,
+		Currency:         service.currency,
 	}, nil
 }
 

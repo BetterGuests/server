@@ -404,12 +404,13 @@ func optionsFor(booking Booking, actorID uuid.UUID, now time.Time) (Options, err
 		return Options{}, err
 	}
 	options := Options{
-		BookingID:    booking.BookingID,
-		Role:         RoleGuest,
-		AmountCents:  booking.AmountCents,
-		Currency:     booking.Currency,
-		Cancellation: booking.Cancellation,
-		Report:       booking.Report,
+		BookingID:        booking.BookingID,
+		Role:             RoleGuest,
+		AmountCents:      booking.AmountCents,
+		CleaningFeeCents: booking.CleaningFeeCents,
+		Currency:         booking.Currency,
+		Cancellation:     booking.Cancellation,
+		Report:           booking.Report,
 	}
 	if booking.HostID == actorID {
 		options.Role = RoleHost
@@ -445,6 +446,6 @@ func guestRefund(booking Booking, checkInAt, now time.Time) (int, *time.Time) {
 	if now.Before(freeUntil) {
 		return booking.AmountCents, &freeUntil
 	}
-	stay := booking.AmountCents - booking.GuestFeeCents
-	return stay - stay/lateRefundDivisor, nil
+	nights := booking.AmountCents - booking.GuestFeeCents - booking.CleaningFeeCents
+	return nights - nights/lateRefundDivisor + booking.CleaningFeeCents, nil
 }

@@ -47,6 +47,41 @@ func PlanFromJSON(raw []byte) (Plan, error) {
 	return plan, nil
 }
 
+func PlanForTerms(terms Terms) (Plan, error) {
+	plan, err := PlanFromJSON(terms.Plan)
+	if err != nil || terms.CleaningFeeCents <= 0 {
+		return plan, err
+	}
+	return plan.SplitCleaningFee(terms.CleaningFeeCents), nil
+}
+
+func (plan Plan) ChoreCount() int {
+	count := 0
+	for _, group := range plan {
+		count += len(group.Chores)
+	}
+	return count
+}
+
+func (plan Plan) SplitCleaningFee(feeCents int) Plan {
+	total := plan.ChoreCount()
+	split := make(Plan, 0, len(plan))
+	position := 0
+	for _, group := range plan {
+		shared := group
+		shared.AmountCents = 0
+		shared.Chores = make([]Chore, 0, len(group.Chores))
+		for _, chore := range group.Chores {
+			chore.ShareCents = feeCents*(position+1)/total - feeCents*position/total
+			position++
+			shared.AmountCents += chore.ShareCents
+			shared.Chores = append(shared.Chores, chore)
+		}
+		split = append(split, shared)
+	}
+	return split
+}
+
 func KnownGroup(groupKey string) bool {
 	for _, standard := range catalog {
 		if standard.key == groupKey {

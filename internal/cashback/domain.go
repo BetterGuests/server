@@ -41,11 +41,12 @@ const (
 )
 
 type PlanView struct {
-	Groups chores.Plan `json:"groups"`
+	Groups           chores.Plan `json:"groups"`
+	CleaningFeeCents int         `json:"cleaning_fee_cents,omitempty"`
 }
 
 type PlanStore interface {
-	ListingPlan(ctx context.Context, hostID, listingID uuid.UUID) ([]byte, error)
+	ListingTerms(ctx context.Context, hostID, listingID uuid.UUID) (chores.Terms, error)
 	SaveListingPlan(ctx context.Context, hostID, listingID uuid.UUID, plan []byte) error
 }
 
@@ -81,12 +82,20 @@ type Refund struct {
 }
 
 type BookingState struct {
-	BookingID       uuid.UUID
-	BookingStatus   string
-	PaymentIntentID string
-	PaymentStatus   string
-	AmountCents     int
-	EndsOn          time.Time
+	BookingID        uuid.UUID
+	BookingStatus    string
+	PaymentIntentID  string
+	PaymentStatus    string
+	AmountCents      int
+	AdjustmentCents  int
+	CleaningFeeCents int
+	EndsOn           time.Time
+}
+
+type paidStay struct {
+	cents            int
+	adjustmentCents  int
+	cleaningFeeCents int
 }
 
 type ReviewTarget struct {
@@ -110,6 +119,7 @@ type Schedule struct {
 type TaskView struct {
 	Instructions string     `json:"instructions,omitempty"`
 	ExampleURL   string     `json:"example_url,omitempty"`
+	ShareCents   int        `json:"share_cents,omitempty"`
 	SubmissionID *uuid.UUID `json:"submission_id,omitempty"`
 	Key          string     `json:"key"`
 	Label        string     `json:"label"`
@@ -140,6 +150,7 @@ type TripView struct {
 type Money struct {
 	Schedule
 	CapCents         int    `json:"cap_cents"`
+	CleaningFeeCents int    `json:"cleaning_fee_cents,omitempty"`
 	ExpectedCents    int    `json:"expected_cents"`
 	SettlementStatus string `json:"settlement_status,omitempty"`
 	CashbackRefund   string `json:"cashback_refund,omitempty"`
@@ -218,16 +229,18 @@ type Store interface {
 	LoadReviewTarget(ctx context.Context, actingID, submissionID uuid.UUID) (ReviewTarget, error)
 	ApplyReview(ctx context.Context, actingID, submissionID uuid.UUID, status TaskStatus, note string, reviewedAt time.Time) error
 	Settlement(ctx context.Context, actingID, bookingID uuid.UUID) (SettlementState, error)
-	BookingPlan(ctx context.Context, actingID, bookingID uuid.UUID) ([]byte, error)
+	BookingTerms(ctx context.Context, actingID, bookingID uuid.UUID) (chores.Terms, error)
 	PlanStore
 }
 
 type HostBooking struct {
-	BookingID    uuid.UUID
-	GuestID      uuid.UUID
-	ListingTitle string
-	AmountCents  int
-	EndsOn       time.Time
+	BookingID        uuid.UUID
+	GuestID          uuid.UUID
+	ListingTitle     string
+	AmountCents      int
+	AdjustmentCents  int
+	CleaningFeeCents int
+	EndsOn           time.Time
 }
 
 type HostReader interface {

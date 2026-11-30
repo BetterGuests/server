@@ -228,12 +228,23 @@ func moneyFor(booking BookingDetails) ([]letterLine, string) {
 		return nil, ""
 	}
 	stay := booking.AmountCents - booking.GuestFeeCents
-	lines := []letterLine{{Label: nightsLabel(booking, stay), Amount: dollars(stay)}}
+	nights := stay - booking.CleaningFeeCents
+	lines := []letterLine{{Label: nightsLabel(booking, nights), Amount: dollars(nights)}}
+	if booking.CleaningFeeCents > 0 {
+		lines = append(lines, letterLine{Label: cleaningFeeLabel, Amount: dollars(booking.CleaningFeeCents)})
+	}
 	if booking.GuestFeeCents > 0 {
 		lines = append(lines, letterLine{Label: "Service fee", Amount: dollars(booking.GuestFeeCents)})
 	}
 	if !booking.IsHost {
-		return append(lines, letterLine{Label: "Total (USD)", Amount: dollars(booking.AmountCents), Strong: true}), ""
+		note := ""
+		if booking.CleaningFeeCents > 0 {
+			note = guestCleaningFeeNote
+		}
+		return append(lines, letterLine{Label: "Total (USD)", Amount: dollars(booking.AmountCents), Strong: true}), note
+	}
+	if booking.CleaningFeeCents > 0 {
+		return hostCleaningFeeLines(lines, booking, nights), hostCleaningFeeNote
 	}
 	fee := fees.HostShare(stay)
 	return append(lines,
@@ -241,6 +252,16 @@ func moneyFor(booking BookingDetails) ([]letterLine, string) {
 		letterLine{Label: "Better Guests fee", Amount: "-" + dollars(fee+booking.GuestFeeCents)},
 		letterLine{Label: "You earn", Amount: dollars(stay - fee), Strong: true},
 	), "Any cashback your guest earns for chores comes out of this amount."
+}
+
+func hostCleaningFeeLines(lines []letterLine, booking BookingDetails, nightsCents int) []letterLine {
+	fee := fees.HostShare(nightsCents)
+	return append(lines,
+		letterLine{Label: "Guest pays", Amount: dollars(booking.AmountCents), Strong: true},
+		letterLine{Label: "Cleaning fee set aside for chores", Amount: "-" + dollars(booking.CleaningFeeCents)},
+		letterLine{Label: "Better Guests fee", Amount: "-" + dollars(fee+booking.GuestFeeCents)},
+		letterLine{Label: "You earn at least", Amount: dollars(nightsCents - fee), Strong: true},
+	)
 }
 
 func nightsLabel(booking BookingDetails, stayCents int) string {

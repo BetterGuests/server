@@ -32,6 +32,7 @@ type MediaManager interface {
 	ReorderPhotos(ctx context.Context, hostID, listingID uuid.UUID, photoIDs []uuid.UUID) (Setup, error)
 	SetPrice(ctx context.Context, hostID, listingID uuid.UUID, nightlyCents int) (Setup, error)
 	SetRules(ctx context.Context, hostID, listingID uuid.UUID, rules []HouseRule) (Setup, error)
+	SetCleaningFee(ctx context.Context, hostID, listingID uuid.UUID, feeCents int) (Setup, error)
 }
 
 type HTTPHandler struct {
@@ -338,6 +339,25 @@ func (handler *HTTPHandler) SetPrice(w http.ResponseWriter, r *http.Request) {
 	writeMediaResult(w, http.StatusOK, setup, err)
 }
 
+func (handler *HTTPHandler) SetCleaningFee(w http.ResponseWriter, r *http.Request) {
+	hostID, listingID, ok := hostAndListing(w, r)
+	if !ok {
+		return
+	}
+	var request struct {
+		CleaningFeeCents *int `json:"cleaning_fee_cents"`
+	}
+	if !decodeMediaBody(w, r, &request) {
+		return
+	}
+	if request.CleaningFeeCents == nil {
+		writeListingError(w, http.StatusBadRequest, ErrInvalidCleaningFee.Error())
+		return
+	}
+	setup, err := handler.manager.SetCleaningFee(r.Context(), hostID, listingID, *request.CleaningFeeCents)
+	writeMediaResult(w, http.StatusOK, setup, err)
+}
+
 func (handler *HTTPHandler) SetRules(w http.ResponseWriter, r *http.Request) {
 	hostID, listingID, ok := hostAndListing(w, r)
 	if !ok {
@@ -387,10 +407,12 @@ func mediaErrorStatus(err error) int {
 		return http.StatusNotFound
 	case errors.Is(err, ErrNotListingOwner):
 		return http.StatusForbidden
-	case errors.Is(err, ErrPhotoAlreadyAdded), errors.Is(err, ErrTooManyPhotos), errors.Is(err, ErrLastPhoto):
+	case errors.Is(err, ErrPhotoAlreadyAdded), errors.Is(err, ErrTooManyPhotos), errors.Is(err, ErrLastPhoto),
+		errors.Is(err, ErrCleaningFeeNeedsChore):
 		return http.StatusConflict
 	case errors.Is(err, ErrPhotoRejected), errors.Is(err, ErrInvalidPhotoKey), errors.Is(err, ErrPhotoNotUploaded),
-		errors.Is(err, ErrInvalidPrice), errors.Is(err, ErrInvalidListing), errors.Is(err, ErrPhotoOrderMismatch):
+		errors.Is(err, ErrInvalidPrice), errors.Is(err, ErrInvalidListing), errors.Is(err, ErrPhotoOrderMismatch),
+		errors.Is(err, ErrInvalidCleaningFee):
 		return http.StatusBadRequest
 	case errors.Is(err, ErrPhotoNotAllowed), errors.Is(err, ErrPhotoTooLargeToCheck), errors.Is(err, ErrDuplicatePhoto):
 		return http.StatusUnprocessableEntity

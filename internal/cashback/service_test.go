@@ -21,17 +21,20 @@ type memoryStore struct {
 	guestID     uuid.UUID
 	bookingPlan []byte
 	listingPlan []byte
+
+	bookingCleaningFee int
+	listingCleaningFee int
 }
 
-func (store *memoryStore) BookingPlan(context.Context, uuid.UUID, uuid.UUID) ([]byte, error) {
-	return store.bookingPlan, nil
+func (store *memoryStore) BookingTerms(context.Context, uuid.UUID, uuid.UUID) (chores.Terms, error) {
+	return chores.Terms{Plan: store.bookingPlan, CleaningFeeCents: store.bookingCleaningFee}, nil
 }
 
-func (store *memoryStore) ListingPlan(_ context.Context, hostID, _ uuid.UUID) ([]byte, error) {
+func (store *memoryStore) ListingTerms(_ context.Context, hostID, _ uuid.UUID) (chores.Terms, error) {
 	if hostID != store.hostID {
-		return nil, ErrListingNotFound
+		return chores.Terms{}, ErrListingNotFound
 	}
-	return store.listingPlan, nil
+	return chores.Terms{Plan: store.listingPlan, CleaningFeeCents: store.listingCleaningFee}, nil
 }
 
 func (store *memoryStore) SaveListingPlan(_ context.Context, _, _ uuid.UUID, plan []byte) error {

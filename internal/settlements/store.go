@@ -23,7 +23,8 @@ func (store *PostgresSettlementStore) ListDue(ctx context.Context, earliestEndsO
 		`SELECT booking_id, guest_id, host_id, payment_intent_id, amount_cents, currency, accepted_task_keys,
 		        earlier_refund_cents, host_stripe_account_id, settlement_id, fee_cents, cashback_cents,
 		        refund_due_cents, payout_cents, stripe_refund_id, stripe_transfer_id, adjustment_cents, guest_fee_cents,
-		        app.settlement_chore_plan(booking_id), app.settlement_refund_returned(booking_id)
+		        app.settlement_chore_plan(booking_id), app.settlement_refund_returned(booking_id),
+		        app.settlement_cleaning_fee(booking_id)
 		 FROM app.bookings_due_for_settlement($1, $2, $3)`,
 		earliestEndsOn, latestEndsOn, batchSize)
 	if err != nil {
@@ -38,7 +39,7 @@ func (store *PostgresSettlementStore) ListDue(ctx context.Context, earliestEndsO
 		var refundID, transferID *string
 		if err := rows.Scan(&booking.BookingID, &booking.GuestID, &booking.HostID, &booking.PaymentIntentID,
 			&booking.AmountCents, &booking.Currency, &booking.AcceptedTaskKeys, &booking.EarlierRefundCents,
-			&booking.HostAccountID, &settlementID, &fee, &total, &refundDue, &payout, &refundID, &transferID, &booking.AdjustmentCents, &booking.GuestFeeCents, &booking.ChorePlan, &booking.RefundReturned); err != nil {
+			&booking.HostAccountID, &settlementID, &fee, &total, &refundDue, &payout, &refundID, &transferID, &booking.AdjustmentCents, &booking.GuestFeeCents, &booking.ChorePlan, &booking.RefundReturned, &booking.CleaningFeeCents); err != nil {
 			return nil, fmt.Errorf("scan due settlement: %w", err)
 		}
 		if settlementID != nil {
@@ -72,7 +73,7 @@ const hostStaysQuery = `SELECT b.id, l.title, b.ends_on, p.guest_id, p.amount_ce
 			        OR (r.booking_id IS NOT NULL AND (r.status <> 'resolved' OR r.refund_status = 'pending'))
 			        OR app.listing_taken_down(b.listing_id)
 			        OR app.is_banned(p.host_id),
-		        COALESCE(s.status = 'settled' OR s.stripe_transfer_id IS NOT NULL, false)
+		        COALESCE(s.status = 'settled' OR s.stripe_transfer_id IS NOT NULL, false), b.cleaning_fee_cents
 			 FROM app.bookings b
 			 JOIN app.listings l ON l.id = b.listing_id AND l.host_id = $1
 			 JOIN app.payments p ON p.booking_id = b.id AND p.host_id = $1 AND p.status = 'succeeded'
@@ -138,7 +139,7 @@ func (store *PostgresSettlementStore) hostStays(ctx context.Context, hostID uuid
 			if err := rows.Scan(&stay.Due.BookingID, &stay.ListingTitle, &stay.EndsOn, &stay.Due.GuestID,
 				&stay.Due.AmountCents, &stay.Due.GuestFeeCents, &stay.Due.Currency, &stay.Due.AcceptedTaskKeys,
 				&stay.Due.EarlierRefundCents, &stay.Due.AdjustmentCents, &stay.Due.ChorePlan, &settlementID,
-				&fee, &total, &refundDue, &payout, &stay.Held, &stay.Sent); err != nil {
+				&fee, &total, &refundDue, &payout, &stay.Held, &stay.Sent, &stay.Due.CleaningFeeCents); err != nil {
 				return err
 			}
 			if settlementID != nil {

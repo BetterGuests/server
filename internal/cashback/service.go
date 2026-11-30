@@ -37,6 +37,7 @@ var (
 )
 
 const (
+	needsChoreMessage   = "keep at least one chore, or remove the cleaning fee first"
 	maxNoteLength       = 500
 	maxPhotoBytes       = 10 << 20
 	maxChoresPerGroup   = 10
@@ -109,6 +110,29 @@ func EarnableCents(plan chores.Plan, acceptedTaskKeys []string, paidCents int) i
 	return min(earned, CapCents(paidCents))
 }
 
+func ReturnableCents(plan chores.Plan, acceptedTaskKeys []string, keptCents, cleaningFeeCents int) int {
+	if cleaningFeeCents <= 0 {
+		return EarnableCents(plan, acceptedTaskKeys, keptCents)
+	}
+	return max(min(acceptedShareCents(plan, acceptedTaskKeys), cleaningFeeCents, keptCents), 0)
+}
+
+func acceptedShareCents(plan chores.Plan, acceptedTaskKeys []string) int {
+	accepted := map[string]bool{}
+	for _, key := range acceptedTaskKeys {
+		accepted[key] = true
+	}
+	earned := 0
+	for _, group := range plan {
+		for _, chore := range group.Chores {
+			if accepted[chore.Key] {
+				earned += chore.ShareCents
+			}
+		}
+	}
+	return earned
+}
+
 func (service *CashbackService) photosOpen(endsOn time.Time) bool {
 	schedule := ScheduleFor(endsOn)
 	now := service.now()
@@ -165,11 +189,11 @@ func (service *CashbackService) requireEarning(ctx context.Context, guestID, boo
 }
 
 func (service *CashbackService) bookingPlan(ctx context.Context, actingID, bookingID uuid.UUID) (chores.Plan, error) {
-	raw, err := service.store.BookingPlan(ctx, actingID, bookingID)
+	terms, err := service.store.BookingTerms(ctx, actingID, bookingID)
 	if err != nil {
 		return nil, err
 	}
-	return chores.PlanFromJSON(raw)
+	return chores.PlanForTerms(terms)
 }
 
 func (service *CashbackService) requireChore(ctx context.Context, guestID, bookingID uuid.UUID, taskKey string) error {
@@ -298,24 +322,36 @@ func (service *CashbackService) Trip(ctx context.Context, guestID, bookingID uui
 	if err != nil {
 		return TripView{}, err
 	}
+	paid := paidStay{
+		cents:            state.AmountCents,
+		adjustmentCents:  state.AdjustmentCents,
+		cleaningFeeCents: state.CleaningFeeCents,
+	}
 	canEarn := verified && isEarning(state) && service.photosOpen(state.EndsOn)
 	view := buildTrip(bookingID, canEarn, verified, service.withExamples(ctx, plan), service.signedAll(ctx, submissions), refunds)
 	view.EarnedCents += settlement.RefundedCents
-	view.Money = moneyFor(plan, state.EndsOn, state.AmountCents, submissions, settlement)
+	view.Money = moneyFor(plan, state.EndsOn, paid, submissions, settlement)
 	return view, nil
 }
 
-func moneyFor(plan chores.Plan, endsOn time.Time, paidCents int, submissions []Submission, settlement SettlementState) Money {
+func moneyFor(plan chores.Plan, endsOn time.Time, paid paidStay, submissions []Submission, settlement SettlementState) Money {
 	accepted := []string{}
 	for _, submission := range submissions {
 		if submission.Status == TaskChecking || submission.Status == TaskApproved {
 			accepted = append(accepted, submission.TaskKey)
 		}
 	}
+	kept := paid.cents
+	limit := CapCents(paid.cents)
+	if paid.cleaningFeeCents > 0 {
+		kept = max(paid.cents-paid.adjustmentCents, 0)
+		limit = paid.cleaningFeeCents
+	}
 	return Money{
 		Schedule:         ScheduleFor(endsOn),
-		CapCents:         CapCents(paidCents),
-		ExpectedCents:    EarnableCents(plan, accepted, paidCents),
+		CapCents:         limit,
+		CleaningFeeCents: paid.cleaningFeeCents,
+		ExpectedCents:    ReturnableCents(plan, accepted, kept, paid.cleaningFeeCents),
 		SettlementStatus: settlement.Status,
 		CashbackRefund:   settlement.RefundStatus,
 	}
@@ -349,7 +385,11 @@ func (service *CashbackService) HostTrip(ctx context.Context, hostID, bookingID 
 		ListingTitle: booking.ListingTitle,
 		EarnedCents:  trip.EarnedCents + settlement.RefundedCents,
 		Bundles:      trip.Bundles,
-		Money:        moneyFor(plan, booking.EndsOn, booking.AmountCents, submissions, settlement),
+		Money: moneyFor(plan, booking.EndsOn, paidStay{
+			cents:            booking.AmountCents,
+			adjustmentCents:  booking.AdjustmentCents,
+			cleaningFeeCents: booking.CleaningFeeCents,
+		}, submissions, settlement),
 	}, nil
 }
 
@@ -405,7 +445,7 @@ func buildTrip(bookingID uuid.UUID, canEarn, verified bool, plan chores.Plan, su
 		bundleView := BundleView{Key: group.Key, Label: group.Label, AmountCents: group.AmountCents}
 		statuses := make([]TaskStatus, 0, len(group.Chores))
 		for _, chore := range group.Chores {
-			taskView := TaskView{Key: chore.Key, Label: chore.Label, Hint: chores.HintFor(chore), Instructions: chore.Note, ExampleURL: chore.PhotoURL, Status: TaskTodo}
+			taskView := TaskView{Key: chore.Key, Label: chore.Label, Hint: chores.HintFor(chore), Instructions: chore.Note, ExampleURL: chore.PhotoURL, ShareCents: chore.ShareCents, Status: TaskTodo}
 			if submission, ok := byTask[chore.Key]; ok {
 				submissionID := submission.ID
 				taskView.SubmissionID = &submissionID
@@ -517,29 +557,33 @@ func (service *CashbackService) withExamples(ctx context.Context, plan chores.Pl
 }
 
 func (service *CashbackService) ListingPlan(ctx context.Context, hostID, listingID uuid.UUID) (PlanView, error) {
-	plan, err := service.storedPlan(ctx, hostID, listingID)
+	plan, cleaningFeeCents, err := service.storedPlan(ctx, hostID, listingID)
 	if err != nil {
 		return PlanView{}, err
 	}
-	return PlanView{Groups: service.withExamples(ctx, plan)}, nil
+	return PlanView{Groups: service.withExamples(ctx, plan), CleaningFeeCents: cleaningFeeCents}, nil
 }
 
-func (service *CashbackService) storedPlan(ctx context.Context, hostID, listingID uuid.UUID) (chores.Plan, error) {
-	raw, err := service.store.ListingPlan(ctx, hostID, listingID)
+func (service *CashbackService) storedPlan(ctx context.Context, hostID, listingID uuid.UUID) (chores.Plan, int, error) {
+	terms, err := service.store.ListingTerms(ctx, hostID, listingID)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return chores.PlanFromJSON(raw)
+	plan, err := chores.PlanFromJSON(terms.Plan)
+	return plan, terms.CleaningFeeCents, err
 }
 
 func (service *CashbackService) SaveListingPlan(ctx context.Context, hostID, listingID uuid.UUID, requested chores.Plan) (PlanView, error) {
-	current, err := service.storedPlan(ctx, hostID, listingID)
+	current, cleaningFeeCents, err := service.storedPlan(ctx, hostID, listingID)
 	if err != nil {
 		return PlanView{}, err
 	}
-	plan, err := service.cleanPlan(listingID, requested)
+	plan, err := service.cleanPlan(listingID, requested, cleaningFeeCents > 0)
 	if err != nil {
 		return PlanView{}, err
+	}
+	if cleaningFeeCents > 0 && plan.ChoreCount() == 0 {
+		return PlanView{}, invalidPlan("%s", needsChoreMessage)
 	}
 	if err := service.requireUploadedExamples(ctx, current, plan); err != nil {
 		return PlanView{}, err
@@ -554,7 +598,7 @@ func (service *CashbackService) SaveListingPlan(ctx context.Context, hostID, lis
 	return service.ListingPlan(ctx, hostID, listingID)
 }
 
-func (service *CashbackService) cleanPlan(listingID uuid.UUID, requested chores.Plan) (chores.Plan, error) {
+func (service *CashbackService) cleanPlan(listingID uuid.UUID, requested chores.Plan, chargesCleaningFee bool) (chores.Plan, error) {
 	byGroup := map[string]chores.Group{}
 	for _, group := range requested {
 		if !chores.KnownGroup(group.Key) {
@@ -572,7 +616,7 @@ func (service *CashbackService) cleanPlan(listingID uuid.UUID, requested chores.
 		if group.AmountCents < 0 || group.AmountCents > chores.MaxAmountCents {
 			return nil, invalidPlan("%s cash back must be from $0 to $10,000", standard.Label)
 		}
-		if group.AmountCents > 0 && len(group.Chores) == 0 {
+		if !chargesCleaningFee && group.AmountCents > 0 && len(group.Chores) == 0 {
 			return nil, invalidPlan("add a chore to %s or set its cash back to $0", standard.Label)
 		}
 		if len(group.Chores) > maxChoresPerGroup {
@@ -656,7 +700,7 @@ func (service *CashbackService) RequestExampleUpload(ctx context.Context, hostID
 	if !allowed || sizeBytes <= 0 || sizeBytes > maxPhotoBytes {
 		return UploadTicket{}, ErrPhotoRejected
 	}
-	if _, err := service.store.ListingPlan(ctx, hostID, listingID); err != nil {
+	if _, err := service.store.ListingTerms(ctx, hostID, listingID); err != nil {
 		return UploadTicket{}, err
 	}
 	key := choreKeyPrefix(listingID) + service.newID().String() + extension

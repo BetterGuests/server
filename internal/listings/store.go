@@ -60,6 +60,8 @@ func (s *PostgresListingStore) Create(
 
 const uniqueViolationCode = "23505"
 
+const cleaningFeeNeedsChoreConstraint = "listings_cleaning_fee_needs_chore"
+
 const maxHostListings = 100
 
 func (s *PostgresListingStore) ListForHost(ctx context.Context, hostID uuid.UUID) ([]HostListing, error) {
@@ -292,7 +294,7 @@ const publicListingColumns = `
 	coalesce(l.host_name, ''), coalesce(l.host_avatar_url, ''), l.city, coalesce(l.region, ''), l.country_code,
 	l.latitude, l.longitude, l.listing_type, l.property_type, l.max_guests,
 	l.bedrooms, l.beds, l.bathrooms::float8, l.minimum_nights,
-	l.nightly_price_cents, l.cleaning_fee_cents, l.currency,
+	l.nightly_price_cents, l.refundable_cleaning_fee_cents, l.currency,
 	l.rating_avg::float8, l.rating_count, l.created_at, l.published_at,
 	to_char(l.check_in_time, 'HH24:MI'), to_char(l.check_out_time, 'HH24:MI'),
 	l.house_rules_set, l.chore_plan`
@@ -382,7 +384,7 @@ func scanPublicListing(rows pgx.Rows) (PublicListing, error) {
 	); err != nil {
 		return PublicListing{}, fmt.Errorf("scan published listing: %w", err)
 	}
-	cashBack, err := offeredCashBack(chorePlan)
+	cashBack, err := offeredCashBack(chores.Terms{Plan: chorePlan, CleaningFeeCents: cleaning})
 	if err != nil {
 		return PublicListing{}, err
 	}
@@ -399,8 +401,8 @@ func scanPublicListing(rows pgx.Rows) (PublicListing, error) {
 	return listing, nil
 }
 
-func offeredCashBack(raw []byte) ([]CashBack, error) {
-	plan, err := chores.PlanFromJSON(raw)
+func offeredCashBack(terms chores.Terms) ([]CashBack, error) {
+	plan, err := chores.PlanForTerms(terms)
 	if err != nil {
 		return nil, err
 	}
@@ -520,8 +522,8 @@ func requireOwnedListing(ctx context.Context, tx pgx.Tx, userID string, listingI
 	var hostID uuid.UUID
 	setup := Setup{Photos: []ListingPhoto{}}
 	err := tx.QueryRow(ctx,
-		`SELECT host_id, status, COALESCE(nightly_price_cents, 0) FROM app.listings WHERE id = $1`, listingID,
-	).Scan(&hostID, &setup.Status, &setup.NightlyPriceCents)
+		`SELECT host_id, status, COALESCE(nightly_price_cents, 0), refundable_cleaning_fee_cents FROM app.listings WHERE id = $1`, listingID,
+	).Scan(&hostID, &setup.Status, &setup.NightlyPriceCents, &setup.CleaningFeeCents)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Setup{}, ErrListingNotFound
 	}
@@ -774,6 +776,25 @@ func (s *PostgresListingStore) SetPrice(ctx context.Context, userID string, list
 			`UPDATE app.listings SET nightly_price_cents = $2, updated_at = now() WHERE id = $1`, listingID, nightlyCents,
 		); err != nil {
 			return fmt.Errorf("set nightly price: %w", err)
+		}
+		return nil
+	})
+}
+
+func (s *PostgresListingStore) SetCleaningFee(ctx context.Context, userID string, listingID uuid.UUID, feeCents int) error {
+	return db.WithUserTx(ctx, s.DB, userID, func(tx pgx.Tx) error {
+		if _, err := lockOwnedListing(ctx, tx, userID, listingID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx,
+			`UPDATE app.listings SET refundable_cleaning_fee_cents = $2, updated_at = now() WHERE id = $1`, listingID, feeCents,
+		)
+		var pgError *pgconn.PgError
+		if errors.As(err, &pgError) && pgError.ConstraintName == cleaningFeeNeedsChoreConstraint {
+			return ErrCleaningFeeNeedsChore
+		}
+		if err != nil {
+			return fmt.Errorf("set cleaning fee: %w", err)
 		}
 		return nil
 	})

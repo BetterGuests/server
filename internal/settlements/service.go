@@ -162,15 +162,15 @@ func planSettlement(due Due, newID func() uuid.UUID) (Settlement, error) {
 	if due.Saved != nil {
 		return *due.Saved, nil
 	}
-	chores, err := chores.PlanFromJSON(due.ChorePlan)
+	plan, err := chores.PlanForTerms(chores.Terms{Plan: due.ChorePlan, CleaningFeeCents: due.CleaningFeeCents})
 	if err != nil {
 		return Settlement{}, err
 	}
 	stay := due.AmountCents - due.GuestFeeCents
 	kept := max(stay-due.AdjustmentCents, 0)
-	earned := cashback.EarnableCents(chores, due.AcceptedTaskKeys, kept)
+	earned := cashback.ReturnableCents(plan, due.AcceptedTaskKeys, kept, due.CleaningFeeCents)
 	total := max(earned, due.EarlierRefundCents)
-	fee := fees.HostShare(kept)
+	fee := fees.HostShare(platformFeeBaseCents(kept, total, due.CleaningFeeCents))
 	return Settlement{
 		ID:             newID(),
 		BookingID:      due.BookingID,
@@ -181,6 +181,13 @@ func planSettlement(due Due, newID func() uuid.UUID) (Settlement, error) {
 		RefundDueCents: total - due.EarlierRefundCents,
 		PayoutCents:    max(kept-fee-total, 0),
 	}, nil
+}
+
+func platformFeeBaseCents(keptCents, returnedCents, cleaningFeeCents int) int {
+	if cleaningFeeCents > 0 {
+		return keptCents - returnedCents
+	}
+	return keptCents
 }
 
 func blockReason(due Due, settlement Settlement, charge Charge) string {
@@ -389,6 +396,7 @@ func (service *PayoutService) StayPayout(ctx context.Context, hostID, bookingID 
 		return nil, err
 	}
 	payout := breakdown(stay.Due.AmountCents-stay.Due.GuestFeeCents, settlement)
+	payout.CleaningFeeCents = stay.Due.CleaningFeeCents
 	payout.BookingID = bookingID
 	payout.Currency = stay.Due.Currency
 	payout.State = state

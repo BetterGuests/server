@@ -100,11 +100,11 @@ func TestMoneyBackWorkflowAgainstPostgres(t *testing.T) {
 		if err := store.SaveListingPlan(ctx, hostID, listing.ID, own); err != nil {
 			t.Fatal(err)
 		}
-		earlier, err := store.BookingPlan(ctx, guestID, bookingID)
-		if err != nil || earlier != nil {
-			t.Fatalf("earlier booking plan = %s, err = %v", earlier, err)
+		earlier, err := store.BookingTerms(ctx, guestID, bookingID)
+		if err != nil || earlier.Plan != nil {
+			t.Fatalf("earlier booking plan = %s, err = %v", earlier.Plan, err)
 		}
-		if _, err := store.BookingPlan(ctx, strangerID, bookingID); !errors.Is(err, ErrBookingNotFound) {
+		if _, err := store.BookingTerms(ctx, strangerID, bookingID); !errors.Is(err, ErrBookingNotFound) {
 			t.Fatalf("stranger plan error = %v", err)
 		}
 		later := uuid.New()
@@ -115,9 +115,9 @@ func TestMoneyBackWorkflowAgainstPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		agreed, err := store.BookingPlan(ctx, guestID, later)
-		if err != nil || !strings.Contains(string(agreed), "custom_plants") {
-			t.Fatalf("later booking plan = %s, err = %v", agreed, err)
+		agreed, err := store.BookingTerms(ctx, guestID, later)
+		if err != nil || !strings.Contains(string(agreed.Plan), "custom_plants") {
+			t.Fatalf("later booking plan = %s, err = %v", agreed.Plan, err)
 		}
 		err = db.WithUserTx(ctx, pool, hostID.String(), func(tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, `UPDATE app.bookings SET chore_plan = '[]' WHERE id = $1`, later)
