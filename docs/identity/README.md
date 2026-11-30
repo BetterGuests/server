@@ -26,7 +26,7 @@
 | [PRIVACY_IMPACT_ASSESSMENT](PRIVACY_IMPACT_ASSESSMENT.md) | Privacy assessment (draft) | none | describes built system | **not signed off** |
 | [REGULATORY_MATRIX](REGULATORY_MATRIX.md) | Legal research by an engineer | none | statute quotes as dated | applicability is for counsel |
 | [BIPA_ASSESSMENT](BIPA_ASSESSMENT.md) | Legal research by an engineer | none | statute text as dated | human photo review question |
-| [PERSONA_REPLACEMENT](PERSONA_REPLACEMENT.md) | Migration plan (draft) | none | switch tested | never run on staging |
+| [VENDOR_REMOVAL](VENDOR_REMOVAL.md) | Record and follow-up steps | none | code removed | vendor deletion not requested |
 | [LEGAL_REVIEW_CHECKLIST](LEGAL_REVIEW_CHECKLIST.md) | Release gates | **gates open** | engineering gates | all legal gates |
 
 ## Labels used in these documents

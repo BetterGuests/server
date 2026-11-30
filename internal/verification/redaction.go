@@ -21,7 +21,6 @@ const (
 	maxRetentionDays       = 1095
 	maxPurgeBatch          = 500
 	minPurgeInterval       = time.Minute
-	redactionPauseBetween  = 250 * time.Millisecond
 	maxDrainPassesPerCycle = 20
 )
 
@@ -36,16 +35,11 @@ type RedactionConfig struct {
 type DueVerification struct {
 	ID        uuid.UUID
 	AccountID uuid.UUID
-	InquiryID string
 }
 
 type RedactionStore interface {
 	ListDueForRedaction(ctx context.Context, retentionDays, holdCapDays, batchSize int) ([]DueVerification, error)
 	MarkRedacted(ctx context.Context, id uuid.UUID) error
-}
-
-type InquiryRedactor interface {
-	RedactInquiry(ctx context.Context, inquiryID string) error
 }
 
 type RedactionReport struct {
@@ -55,10 +49,8 @@ type RedactionReport struct {
 }
 
 type RedactionService struct {
-	store    RedactionStore
-	redactor InquiryRedactor
-	config   RedactionConfig
-	pause    time.Duration
+	store  RedactionStore
+	config RedactionConfig
 }
 
 func RedactionConfigFromEnv() (RedactionConfig, error) {
@@ -115,8 +107,8 @@ func intSetting(lookup func(string) string, name string, fallback, min, max int)
 	return parsed, nil
 }
 
-func NewRedactionService(store RedactionStore, redactor InquiryRedactor, config RedactionConfig) *RedactionService {
-	return &RedactionService{store: store, redactor: redactor, config: config, pause: redactionPauseBetween}
+func NewRedactionService(store RedactionStore, config RedactionConfig) *RedactionService {
+	return &RedactionService{store: store, config: config}
 }
 
 func (service *RedactionService) Enabled() bool { return service.config.Enabled }
@@ -127,21 +119,13 @@ func (service *RedactionService) RunOnce(ctx context.Context) (RedactionReport, 
 		return RedactionReport{}, err
 	}
 	report := RedactionReport{Due: len(due)}
-	for index, item := range due {
+	for _, item := range due {
 		if ctx.Err() != nil {
 			return report, ctx.Err()
 		}
-		if index > 0 {
-			time.Sleep(service.pause)
-		}
-		if err := service.redactor.RedactInquiry(ctx, item.InquiryID); err != nil {
-			report.Failed++
-			slog.Error("ID redaction failed", "verification_id", item.ID, "inquiry_id", item.InquiryID, "error", err)
-			continue
-		}
 		if err := service.store.MarkRedacted(ctx, item.ID); err != nil {
 			report.Failed++
-			slog.Error("ID redaction not recorded", "verification_id", item.ID, "inquiry_id", item.InquiryID, "error", err)
+			slog.Error("ID redaction not recorded", "verification_id", item.ID, "error", err)
 			continue
 		}
 		report.Redacted++

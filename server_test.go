@@ -100,72 +100,27 @@ func TestReadinessChecksDatabase(t *testing.T) {
 	}
 }
 
-type stubVerification struct {
-	started   int
-	processed int
-}
-
-func (stub *stubVerification) StartVerification(context.Context, uuid.UUID, bool) (verification.StartResult, error) {
-	stub.started++
-	return verification.StartResult{InquiryID: "inq_1", SessionToken: "tok"}, nil
-}
-
-func (stub *stubVerification) HandleWebhook(context.Context, string, []byte) error {
-	stub.processed++
-	return nil
-}
-
 func rejectAll(http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 	})
 }
 
-func TestPersonaWebhookRouteIsPublic(t *testing.T) {
-	stub := &stubVerification{}
+func TestVendorIDCheckRoutesAreGone(t *testing.T) {
 	handler := routes(routeDeps{
 		database:     stubPinger{},
 		origins:      []string{"http://localhost:3000"},
-		verification: verification.NewHTTPHandler(stub, stub),
+		verification: verification.NewHTTPHandler(nil, &stubIDDeleter{}),
 		authenticate: rejectAll,
 	})
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/persona", nil)
-	response := httptest.NewRecorder()
+	for _, path := range []string{"/api/v1/webhooks/persona", "/api/v1/webhooks/stripe-identity", "/api/v1/verification/inquiries"} {
+		response := httptest.NewRecorder()
 
-	handler.ServeHTTP(response, request)
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, path, nil))
 
-	if response.Code != http.StatusOK || stub.processed != 1 {
-		t.Fatalf("status = %d, processed = %d", response.Code, stub.processed)
-	}
-}
-
-func TestStartVerificationRouteRequiresAuthentication(t *testing.T) {
-	stub := &stubVerification{}
-	handler := routes(routeDeps{
-		database:     stubPinger{},
-		origins:      []string{"http://localhost:3000"},
-		verification: verification.NewHTTPHandler(stub, stub),
-		authenticate: rejectAll,
-	})
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/verification/inquiries", nil)
-	response := httptest.NewRecorder()
-
-	handler.ServeHTTP(response, request)
-
-	if response.Code != http.StatusUnauthorized || stub.started != 0 {
-		t.Fatalf("status = %d, started = %d", response.Code, stub.started)
-	}
-}
-
-func TestVerificationRoutesAreAbsentWithoutHandler(t *testing.T) {
-	handler := routes(routeDeps{database: stubPinger{}, origins: []string{"http://localhost:3000"}})
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/persona", nil)
-	response := httptest.NewRecorder()
-
-	handler.ServeHTTP(response, request)
-
-	if response.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404", response.Code)
+		if response.Code != http.StatusUnauthorized && response.Code != http.StatusNotFound {
+			t.Errorf("%s: status = %d, want it unserved", path, response.Code)
+		}
 	}
 }
 
@@ -238,12 +193,11 @@ func (stub *stubIDDeleter) DeleteIDData(context.Context, uuid.UUID) (verificatio
 }
 
 func TestDeleteIDDataRouteRequiresAuthentication(t *testing.T) {
-	stub := &stubVerification{}
 	deleter := &stubIDDeleter{}
 	handler := routes(routeDeps{
 		database:     stubPinger{},
 		origins:      []string{"http://localhost:3000"},
-		verification: verification.NewHTTPHandler(stub, stub).WithDeletion(deleter),
+		verification: verification.NewHTTPHandler(nil, deleter),
 		authenticate: rejectAll,
 	})
 	request := httptest.NewRequest(http.MethodDelete, "/api/v1/verification/data", nil)
@@ -257,12 +211,11 @@ func TestDeleteIDDataRouteRequiresAuthentication(t *testing.T) {
 }
 
 func TestDeleteIDDataRouteIsReachedOnlyByDelete(t *testing.T) {
-	stub := &stubVerification{}
 	deleter := &stubIDDeleter{}
 	handler := routes(routeDeps{
 		database:     stubPinger{},
 		origins:      []string{"http://localhost:3000"},
-		verification: verification.NewHTTPHandler(stub, stub).WithDeletion(deleter),
+		verification: verification.NewHTTPHandler(nil, deleter),
 		authenticate: func(next http.Handler) http.Handler { return next },
 	})
 	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch} {

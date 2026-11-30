@@ -2,9 +2,7 @@ package verification
 
 import (
 	"context"
-	"errors"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -30,88 +28,27 @@ func TestVerificationStoreLifecycle(t *testing.T) {
 
 	store := NewPostgresVerificationStore(pool)
 	accountID, otherAccountID := dbtest.SignedUpAccount(t, ctx, pool), dbtest.SignedUpAccount(t, ctx, pool)
-	inquiryID := "inq_" + uuid.NewString()
-	base := time.Now().UTC().Truncate(time.Second)
+	reference := "native_" + uuid.NewString()
+	at := time.Now().UTC().Truncate(time.Second)
 
-	create := func(account uuid.UUID, inquiry string) error {
-		return store.Create(ctx, Verification{ID: uuid.New(), AccountID: account, PersonaInquiryID: inquiry, Status: StatusCreated, CreatedAt: base, UpdatedAt: base})
-	}
-	statusOf := func(account uuid.UUID, inquiry string) Status {
-		var status string
-		_ = db.WithUserTx(ctx, pool, account.String(), func(tx pgx.Tx) error {
-			return tx.QueryRow(ctx, `SELECT status FROM app.identity_verifications WHERE persona_inquiry_id = $1`, inquiry).Scan(&status)
-		})
-		return Status(status)
-	}
-
-	if err := create(accountID, inquiryID); err != nil {
+	if err := store.RecordPass(ctx, accountID, reference, at); err != nil {
 		t.Fatal(err)
 	}
-	if err := create(otherAccountID, "inq_"+uuid.NewString()); err != nil {
-		t.Fatal(err)
+	if err := store.RecordPass(ctx, accountID, reference, at); err == nil {
+		t.Fatal("expected a repeated reference to be rejected")
 	}
-
-	t.Run("duplicate inquiry id is rejected", func(t *testing.T) {
-		if err := create(accountID, inquiryID); err == nil {
-			t.Fatal("expected unique violation")
-		}
-	})
-
-	t.Run("not completed before any event", func(t *testing.T) {
-		completed, err := store.HasCompleted(ctx, accountID)
-		if err != nil || completed {
-			t.Fatalf("completed = %v err = %v", completed, err)
-		}
-	})
-
-	t.Run("event applies and duplicate delivery is a no-op", func(t *testing.T) {
-		for range 2 {
-			if err := store.ApplyStatus(ctx, accountID, inquiryID, StatusNeedsReview, base.Add(time.Second)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if got := statusOf(accountID, inquiryID); got != StatusNeedsReview {
-			t.Fatalf("status = %s", got)
-		}
-	})
-
-	t.Run("older event does not overwrite newer", func(t *testing.T) {
-		if err := store.ApplyStatus(ctx, accountID, inquiryID, StatusCompleted, base.Add(10*time.Second)); err != nil {
-			t.Fatal(err)
-		}
-		if err := store.ApplyStatus(ctx, accountID, inquiryID, StatusNeedsReview, base.Add(5*time.Second)); err != nil {
-			t.Fatal(err)
-		}
-		if got := statusOf(accountID, inquiryID); got != StatusCompleted {
-			t.Fatalf("status = %s", got)
-		}
-		completed, err := store.HasCompleted(ctx, accountID)
-		if err != nil || !completed {
-			t.Fatalf("completed = %v err = %v", completed, err)
-		}
-	})
-
-	t.Run("unknown inquiry", func(t *testing.T) {
-		if err := store.ApplyStatus(ctx, accountID, "inq_missing", StatusCompleted, base); !errors.Is(err, ErrInquiryNotFound) {
-			t.Fatalf("expected ErrInquiryNotFound, got %v", err)
-		}
-	})
-
-	t.Run("another account cannot update the inquiry", func(t *testing.T) {
-		if err := store.ApplyStatus(ctx, otherAccountID, inquiryID, StatusDeclined, base.Add(time.Hour)); !errors.Is(err, ErrInquiryNotFound) {
-			t.Fatalf("expected ErrInquiryNotFound, got %v", err)
-		}
-		if got := statusOf(accountID, inquiryID); got != StatusCompleted {
-			t.Fatalf("status = %s", got)
-		}
-	})
-
-	t.Run("other account is not reported as completed", func(t *testing.T) {
-		completed, err := store.HasCompleted(ctx, otherAccountID)
-		if err != nil || completed {
-			t.Fatalf("completed = %v err = %v", completed, err)
-		}
-	})
+	completed, err := store.HasCompleted(ctx, accountID)
+	if err != nil || !completed {
+		t.Fatalf("completed = %v err = %v", completed, err)
+	}
+	latest, found, err := store.LatestCompleted(ctx, accountID)
+	if err != nil || !found || !latest.CompletedAt.Equal(at) {
+		t.Fatalf("latest = %+v found = %v err = %v", latest, found, err)
+	}
+	completed, err = store.HasCompleted(ctx, otherAccountID)
+	if err != nil || completed {
+		t.Fatalf("another account: completed = %v err = %v", completed, err)
+	}
 }
 
 func TestRedactionQueriesHonorRetentionHoldsAndCap(t *testing.T) {
@@ -136,11 +73,9 @@ func TestRedactionQueriesHonorRetentionHoldsAndCap(t *testing.T) {
 	store := NewPostgresVerificationStore(appPool)
 	now := time.Now().UTC().Truncate(time.Second)
 	day := 24 * time.Hour
-	suffix := uuid.NewString()[:8]
 
 	type fixture struct {
 		name      string
-		inquiry   string
 		id        uuid.UUID
 		createdAt time.Time
 		eventAt   time.Time
@@ -156,18 +91,9 @@ func TestRedactionQueriesHonorRetentionHoldsAndCap(t *testing.T) {
 		{name: "never finished", createdAt: now.Add(-45 * day), wantDue: true},
 		{name: "just created", createdAt: now, wantDue: false},
 	}
-	for index, item := range fixtures {
-		item.inquiry = "inq_" + suffix + string(rune('a'+index))
-		item.id = uuid.New()
+	for _, item := range fixtures {
 		accountID := dbtest.SignedUpAccount(t, ctx, appPool)
-		if err := store.Create(ctx, Verification{ID: item.id, AccountID: accountID, PersonaInquiryID: item.inquiry, Status: StatusCreated, CreatedAt: item.createdAt, UpdatedAt: item.createdAt}); err != nil {
-			t.Fatalf("%s: %v", item.name, err)
-		}
-		if !item.eventAt.IsZero() {
-			if err := store.ApplyStatus(ctx, accountID, item.inquiry, StatusCompleted, item.eventAt); err != nil {
-				t.Fatalf("%s: %v", item.name, err)
-			}
-		}
+		item.id = seedCheck(t, ctx, appPool, accountID, item.createdAt, item.eventAt)
 		if item.hold != "" {
 			holdID := uuid.New()
 			if _, err := migratorPool.Exec(ctx, `INSERT INTO app.identity_verification_holds (id, verification_id, case_reference, approved_by) VALUES ($1, $2, 'case-1', 'counsel')`, holdID, item.id); err != nil {
@@ -181,27 +107,27 @@ func TestRedactionQueriesHonorRetentionHoldsAndCap(t *testing.T) {
 		}
 	}
 
-	dueSet := func(retention, cap int) map[string]bool {
+	dueSet := func(retention, cap int) map[uuid.UUID]bool {
 		due, err := store.ListDueForRedaction(ctx, retention, cap, 500)
 		if err != nil {
 			t.Fatal(err)
 		}
-		set := map[string]bool{}
+		set := map[uuid.UUID]bool{}
 		for _, item := range due {
-			set[item.InquiryID] = true
+			set[item.ID] = true
 		}
 		return set
 	}
 
 	due := dueSet(30, 1095)
 	for _, item := range fixtures {
-		if due[item.inquiry] != item.wantDue {
-			t.Errorf("%s: due = %v, want %v", item.name, due[item.inquiry], item.wantDue)
+		if due[item.id] != item.wantDue {
+			t.Errorf("%s: due = %v, want %v", item.name, due[item.id], item.wantDue)
 		}
 	}
 
 	hostile := dueSet(-5, -5)
-	if hostile[fixtures[6].inquiry] {
+	if hostile[fixtures[6].id] {
 		t.Error("a hostile retention value must not make a brand new inquiry due")
 	}
 
@@ -211,7 +137,7 @@ func TestRedactionQueriesHonorRetentionHoldsAndCap(t *testing.T) {
 	if err := store.MarkRedacted(ctx, fixtures[0].id); err != nil {
 		t.Fatalf("marking twice must be harmless: %v", err)
 	}
-	if dueSet(30, 1095)[fixtures[0].inquiry] {
+	if dueSet(30, 1095)[fixtures[0].id] {
 		t.Error("a redacted verification must stop being due")
 	}
 	var redactedAt *time.Time
@@ -262,23 +188,12 @@ func TestRequestDeletionIsScopedHoldAwareAndPickedUpByTheJob(t *testing.T) {
 
 	store := NewPostgresVerificationStore(appPool)
 	now := time.Now().UTC().Truncate(time.Second)
-	suffix := uuid.NewString()[:8]
 	accountA, accountB, accountC := uuid.New(), uuid.New(), uuid.New()
 	dbtest.SignUp(t, ctx, appPool, accountA, accountB, accountC)
 
-	create := func(account uuid.UUID, label string) (uuid.UUID, string) {
-		id, inquiry := uuid.New(), "inq_"+suffix+label
-		if err := store.Create(ctx, Verification{ID: id, AccountID: account, PersonaInquiryID: inquiry, Status: StatusCreated, CreatedAt: now, UpdatedAt: now}); err != nil {
-			t.Fatal(err)
-		}
-		if err := store.ApplyStatus(ctx, account, inquiry, StatusCompleted, now); err != nil {
-			t.Fatal(err)
-		}
-		return id, inquiry
-	}
-	freeID, freeInquiry := create(accountA, "free")
-	heldID, heldInquiry := create(accountA, "held")
-	otherID, otherInquiry := create(accountB, "other")
+	freeID := seedCheck(t, ctx, appPool, accountA, now, now)
+	heldID := seedCheck(t, ctx, appPool, accountA, now, now)
+	otherID := seedCheck(t, ctx, appPool, accountB, now, now)
 
 	holdID := uuid.New()
 	if _, err := migratorPool.Exec(ctx, `INSERT INTO app.identity_verification_holds (id, verification_id, case_reference, approved_by) VALUES ($1, $2, 'case-2', 'counsel')`, holdID, heldID); err != nil {
@@ -292,19 +207,19 @@ func TestRequestDeletionIsScopedHoldAwareAndPickedUpByTheJob(t *testing.T) {
 		}
 		return at
 	}
-	dueSet := func() map[string]bool {
+	dueSet := func() map[uuid.UUID]bool {
 		due, err := store.ListDueForRedaction(ctx, 30, 1095, 500)
 		if err != nil {
 			t.Fatal(err)
 		}
-		set := map[string]bool{}
+		set := map[uuid.UUID]bool{}
 		for _, item := range due {
-			set[item.InquiryID] = true
+			set[item.ID] = true
 		}
 		return set
 	}
 
-	if dueSet()[freeInquiry] || dueSet()[otherInquiry] {
+	if dueSet()[freeID] || dueSet()[otherID] {
 		t.Fatal("fresh verifications must not be due before anyone asks")
 	}
 
@@ -312,14 +227,14 @@ func TestRequestDeletionIsScopedHoldAwareAndPickedUpByTheJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	flags := map[string]bool{}
+	flags := map[uuid.UUID]bool{}
 	for _, item := range got {
-		flags[item.InquiryID] = item.Held
+		flags[item.ID] = item.Held
 	}
-	if len(got) != 2 || flags[freeInquiry] != false || flags[heldInquiry] != true {
+	if len(got) != 2 || flags[freeID] || !flags[heldID] {
 		t.Fatalf("requested = %+v", got)
 	}
-	if _, present := flags[otherInquiry]; present {
+	if _, present := flags[otherID]; present {
 		t.Fatal("another account's verification must never be returned")
 	}
 	if requestedAt(freeID) == nil || requestedAt(heldID) == nil {
@@ -330,13 +245,13 @@ func TestRequestDeletionIsScopedHoldAwareAndPickedUpByTheJob(t *testing.T) {
 	}
 
 	due := dueSet()
-	if !due[freeInquiry] {
+	if !due[freeID] {
 		t.Error("a requested, unheld verification must be due immediately")
 	}
-	if due[heldInquiry] {
+	if due[heldID] {
 		t.Error("a held verification must wait even when deletion is requested")
 	}
-	if due[otherInquiry] {
+	if due[otherID] {
 		t.Error("an unrequested fresh verification must stay out of the job")
 	}
 
@@ -355,14 +270,14 @@ func TestRequestDeletionIsScopedHoldAwareAndPickedUpByTheJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(again) != 1 || again[0].InquiryID != heldInquiry || !again[0].Held {
+	if len(again) != 1 || again[0].ID != heldID || !again[0].Held {
 		t.Fatalf("only the held verification should remain: %+v", again)
 	}
 
 	if _, err := migratorPool.Exec(ctx, `UPDATE app.identity_verification_holds SET released_at = now(), released_by = 'counsel' WHERE id = $1`, holdID); err != nil {
 		t.Fatal(err)
 	}
-	if !dueSet()[heldInquiry] {
+	if !dueSet()[heldID] {
 		t.Error("once the hold is released, the requested deletion must go through")
 	}
 
@@ -379,46 +294,22 @@ func TestRequestDeletionIsScopedHoldAwareAndPickedUpByTheJob(t *testing.T) {
 	}
 }
 
-func TestLatestOpenInquiryFindsOnlyRecentUnfinishedChecks(t *testing.T) {
-	databaseURL := os.Getenv("TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("set TEST_DATABASE_URL through go run ./cmd/dev test")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	pool, err := pgxpool.New(ctx, databaseURL)
+func seedCheck(t *testing.T, ctx context.Context, pool *pgxpool.Pool, accountID uuid.UUID, createdAt, passedAt time.Time) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	err := db.WithUserTx(ctx, pool, accountID.String(), func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO app.identity_verifications (id, account_id, persona_inquiry_id, status, created_at, updated_at) VALUES ($1, $2, $3, 'created', $4, $4)`,
+			id, accountID, "native_"+id.String(), createdAt); err != nil {
+			return err
+		}
+		if passedAt.IsZero() {
+			return nil
+		}
+		_, err := tx.Exec(ctx, `UPDATE app.identity_verifications SET status = 'completed', last_event_at = $2 WHERE id = $1`, id, passedAt)
+		return err
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
-	store := NewPostgresVerificationStore(pool)
-	accountID, otherAccountID := dbtest.SignedUpAccount(t, ctx, pool), dbtest.SignedUpAccount(t, ctx, pool)
-	now := time.Now().UTC().Truncate(time.Second)
-	create := func(account uuid.UUID, createdAt time.Time) string {
-		inquiryID := "inq_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-		if err := store.Create(ctx, Verification{ID: uuid.New(), AccountID: account, PersonaInquiryID: inquiryID, Status: StatusCreated, CreatedAt: createdAt, UpdatedAt: createdAt}); err != nil {
-			t.Fatal(err)
-		}
-		return inquiryID
-	}
-	since := now.Add(-OpenInquiryReuse)
-
-	create(accountID, now.Add(-OpenInquiryReuse-time.Hour))
-	if _, found, err := store.LatestOpenInquiry(ctx, accountID, since); err != nil || found {
-		t.Fatalf("an old check must not be reused: found = %v err = %v", found, err)
-	}
-
-	older := create(accountID, now.Add(-2*time.Hour))
-	newer := create(accountID, now.Add(-time.Hour))
-	create(otherAccountID, now)
-	if got, found, err := store.LatestOpenInquiry(ctx, accountID, since); err != nil || !found || got != newer {
-		t.Fatalf("got %q found = %v err = %v, want %q", got, found, err, newer)
-	}
-
-	if err := store.ApplyStatus(ctx, accountID, newer, StatusFailed, now); err != nil {
-		t.Fatal(err)
-	}
-	if got, _, err := store.LatestOpenInquiry(ctx, accountID, since); err != nil || got != older {
-		t.Fatalf("a finished check must not be reused: got %q err = %v", got, err)
-	}
+	return id
 }

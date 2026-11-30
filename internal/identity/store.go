@@ -122,11 +122,9 @@ func (store *PostgresStore) Start(ctx context.Context, accountID uuid.UUID, poli
 	var started Started
 	err = db.WithUserTx(ctx, store.DB, accountID.String(), func(tx pgx.Tx) error {
 		var verified bool
-		// Only a current approval blocks a new check. After
-		// verification.ReverifyAfter the rest of the app asks people to
-		// verify again, so they must be able to.
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM app.identity_sessions
-			WHERE account_id = $1 AND state = 'verified' AND decided_at > $2)`,
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM app.identity_sessions s
+			JOIN app.identity_verifications v ON v.id = s.verification_id AND v.revoked_at IS NULL
+			WHERE s.account_id = $1 AND s.state = 'verified' AND s.decided_at > $2)`,
 			accountID, now.Add(-verification.ReverifyAfter)).Scan(&verified); err != nil {
 			return err
 		}

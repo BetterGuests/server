@@ -6,7 +6,7 @@ real dates or a real ID check:
 | Shortcut | Route | What it does |
 |---|---|---|
 | Time skip | `GET`/`POST /api/v1/test/bookings/{booking_id}/time-skip` | Moves one of your own bookings to a later stage (for example, checked out), so reviews, cash-back and payouts can be tried today. |
-| ID skip | `GET`/`POST /api/v1/test/verification/skip` | Records a passed ID check for your account without Persona or Stripe. |
+| ID skip | `GET`/`POST /api/v1/test/verification/skip` | Records a passed ID check for your account without sending an ID. |
 
 The website shows **Skip ahead** and **Skip ID check** buttons when the server
 offers them (`TimeSkip.svelte`, `TestIdSkip.svelte`).

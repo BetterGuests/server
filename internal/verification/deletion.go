@@ -8,9 +8,8 @@ import (
 )
 
 type RequestedDeletion struct {
-	ID        uuid.UUID
-	InquiryID string
-	Held      bool
+	ID   uuid.UUID
+	Held bool
 }
 
 type DeletionStore interface {
@@ -25,12 +24,11 @@ type DeletionResult struct {
 }
 
 type DeletionService struct {
-	store    DeletionStore
-	redactor InquiryRedactor
+	store DeletionStore
 }
 
-func NewDeletionService(store DeletionStore, redactor InquiryRedactor) *DeletionService {
-	return &DeletionService{store: store, redactor: redactor}
+func NewDeletionService(store DeletionStore) *DeletionService {
+	return &DeletionService{store: store}
 }
 
 func (service *DeletionService) DeleteIDData(ctx context.Context, accountID uuid.UUID) (DeletionResult, error) {
@@ -38,22 +36,15 @@ func (service *DeletionService) DeleteIDData(ctx context.Context, accountID uuid
 	if err != nil {
 		return DeletionResult{}, err
 	}
-	providerCtx, cancel := context.WithTimeout(ctx, providerDeadline)
-	defer cancel()
 	var result DeletionResult
 	for _, item := range requested {
 		if item.Held {
 			result.Waiting++
 			continue
 		}
-		if err := service.redactor.RedactInquiry(providerCtx, item.InquiryID); err != nil {
-			result.Retrying++
-			slog.Error("Requested ID deletion failed and will retry", "verification_id", item.ID, "inquiry_id", item.InquiryID, "error", err)
-			continue
-		}
 		if err := service.store.MarkRedacted(ctx, item.ID); err != nil {
 			result.Retrying++
-			slog.Error("Requested ID deletion not recorded and will retry", "verification_id", item.ID, "inquiry_id", item.InquiryID, "error", err)
+			slog.Error("Requested ID deletion not recorded and will retry", "verification_id", item.ID, "error", err)
 			continue
 		}
 		result.Deleted++

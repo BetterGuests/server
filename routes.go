@@ -51,7 +51,6 @@ type routeDeps struct {
 	cashback            *cashback.HTTPHandler
 	verification        *verification.HTTPHandler
 	identity            *identityproxy.HTTPHandler
-	nativeIDOnly        bool
 	payments            *payments.HTTPHandler
 	payouts             *settlements.HTTPHandler
 	compliance          *compliance.HTTPHandler
@@ -104,15 +103,7 @@ func (deps routeDeps) mountVerification(mux *http.ServeMux) {
 	if deps.verification == nil || deps.authenticate == nil {
 		return
 	}
-	mux.HandleFunc("POST /api/v1/webhooks/persona", deps.verification.PersonaWebhook)
-	mux.HandleFunc("POST /api/v1/webhooks/stripe-identity", deps.verification.StripeIdentityWebhook)
 	mux.Handle("DELETE /api/v1/verification/data", deps.authenticate(http.HandlerFunc(deps.verification.DeleteIDData)))
-	if deps.nativeIDOnly {
-		// Vendor checks are retired; webhooks above still finish ones in flight.
-		mux.HandleFunc("POST /api/v1/verification/inquiries", identityproxy.VendorCheckRetired)
-		return
-	}
-	mux.Handle("POST /api/v1/verification/inquiries", deps.authenticate(perAccount(idCheckBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.verification.StartVerification)))))
 }
 
 func (deps routeDeps) mountPayments(mux *http.ServeMux) {
@@ -249,11 +240,6 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.HandleFunc("POST /api/v1/admin/property-proofs/{proof_id}/revoke", deps.proofs.Revoke)
 	api.HandleFunc("POST /api/v1/admin/property-proofs/{proof_id}/overturn", deps.proofs.Overturn)
 	api.HandleFunc("POST /api/v1/admin/property-proofs/{proof_id}/erase", deps.proofs.Erase)
-	api.HandleFunc("GET /api/v1/admin/identity-reviews", deps.verification.ListReviews)
-	api.HandleFunc("GET /api/v1/admin/identity-reviews/{verification_id}/preview", deps.verification.PreviewReview)
-	api.HandleFunc("POST /api/v1/admin/identity-reviews/{verification_id}/decision", deps.verification.DecideReview)
-	api.HandleFunc("POST /api/v1/admin/identity-reviews/{verification_id}/overturn", deps.verification.OverturnReview)
-	api.HandleFunc("POST /api/v1/admin/identity-reviews/{verification_id}/erase", deps.verification.EraseReview)
 	api.HandleFunc("POST /api/v1/admin/property-proofs/{proof_id}/decision", deps.proofs.Decide)
 	api.Handle("POST /api/v1/reviews", perAccountFunc(reviewBudget, deps.reviews.CreateReview))
 	api.HandleFunc("GET /api/v1/reviews/pending", deps.reviews.PendingReviews)

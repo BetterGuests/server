@@ -14,6 +14,7 @@ import (
 
 	"github.com/BetterGuests/BetterGuests-Server/db"
 	"github.com/BetterGuests/BetterGuests-Server/db/dbtest"
+	"github.com/BetterGuests/BetterGuests-Server/internal/verification"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -664,5 +665,32 @@ func TestNativeIdentityNoticesReachThePersonAndTheTeam(t *testing.T) {
 	}
 	if decided := queued(); decided[guest.String()] != "native_id_result" || len(decided) != 1 {
 		t.Fatalf("after approval: %v", decided)
+	}
+}
+
+func TestNativeIdentityDeletedIDDataCanVerifyAgain(t *testing.T) {
+	f := newFixture(t)
+	ids := f.accounts(t, 2)
+	guest, reviewer := ids[0], ids[1]
+	f.makeAdmin(t, reviewer)
+	service := NewService(f.store, f.objects, scriptedReader{})
+	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := service.Upload(f.ctx, guest, started.Session.ID, Passport, SidePassport, syntheticPhoto(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Submit(f.ctx, guest, started.Session.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Decide(f.ctx, reviewer, started.Session.ID, ActionApprove, DecisionDocumentReviewed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verification.NewPostgresVerificationStore(f.store.DB).RequestDeletion(f.ctx, guest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Start(f.ctx, guest, true, PolicyVersion); err != nil {
+		t.Fatalf("deleting ID data must allow verifying again: %v", err)
 	}
 }

@@ -100,23 +100,9 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 
 	complianceService := compliance.NewComplianceService(compliance.NewPostgresComplianceStore(pool))
 
-	personaConfig, err := verification.ConfigFromEnv()
-	if err != nil {
-		return routeDeps{}, fmt.Errorf("persona configuration: %w", err)
-	}
 	verificationStore := verification.NewPostgresVerificationStore(pool)
-	identityProviders := verification.NewProviderRouter(personaConfig)
-	verificationService := verification.NewVerificationService(
-		verificationStore,
-		identityProviders,
-		personaConfig,
-	).WithConsents(complianceService)
-	deletionService := verification.NewDeletionService(verificationStore, identityProviders)
-
+	deletionService := verification.NewDeletionService(verificationStore)
 	currentVerifier := verification.NewCurrentVerifier(verificationStore)
-	if personaConfig.FingerprintKey == "" {
-		slog.Warn("one person on several accounts is not detected: ID_FINGERPRINT_KEY is not set")
-	}
 
 	autoMessageStore := automessages.NewPostgresAutoMessageStore(pool)
 	autoMessageService := automessages.NewAutoMessageService(autoMessageStore, autoMessageStore, autoMessageStore).
@@ -269,14 +255,8 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 	if err != nil {
 		return routeDeps{}, err
 	}
-	nativeIDOnly, err := identityproxy.NativeOnlyFromLookup(os.Getenv, identityHandler != nil)
-	if err != nil {
-		return routeDeps{}, fmt.Errorf("identity configuration: %w", err)
-	}
-
 	return routeDeps{
 		identity:            identityHandler,
-		nativeIDOnly:        nativeIDOnly,
 		accountDeletion:     accountdeletion.NewHTTPHandler(accountDeletionService),
 		accountDeletionJobs: accountDeletionService,
 		database:            pool,
@@ -296,9 +276,8 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 			WithReceiver(messages.TypingEventKind, messages.NewTypingReceiver(messageService)),
 		cashback: cashback.NewHTTPHandler(cashbackService, cashbackService, cashbackService, cashbackService, cashbackService).
 			WithPlans(cashbackService),
-		verification: withStripeIdentity(verification.NewHTTPHandler(verificationService, verificationService).WithStatusReader(verificationStore).WithReconciler(verificationService).WithDeletion(deletionService).
-			WithReviews(verification.NewReviewService(verificationStore).WithInquiries(verificationStore, identityProviders)), personaConfig, verificationService),
-		payments: payments.NewHTTPHandler(paymentService, paymentService),
+		verification: verification.NewHTTPHandler(verificationStore, deletionService),
+		payments:     payments.NewHTTPHandler(paymentService, paymentService),
 		payouts: settlements.NewHTTPHandler(payoutService, payoutService).
 			WithActivity(payoutService).
 			WithStayPayouts(payoutService).
@@ -345,7 +324,7 @@ func buildIDSkip(pool *pgxpool.Pool, passes testskip.PassRecorder, enabled bool)
 	if !enabled {
 		return nil
 	}
-	slog.Warn("test ID skip is on: listed testers can pass their own ID check without a provider")
+	slog.Warn("test ID skip is on: listed testers can pass their own ID check without sending an ID")
 	return testskip.NewIDSkipHTTPHandler(testskip.NewIDSkipService(passes))
 }
 
@@ -640,43 +619,16 @@ func buildProofScan(pool *pgxpool.Pool) *proofscan.Service {
 	return proofscan.NewService(proofscan.NewPostgresStore(pool, proofscan.AutoApproveEnabled(os.Getenv)), reader, proofscan.NewCommandExtractor())
 }
 
-func withStripeIdentity(handler *verification.HTTPHandler, config verification.Config, service *verification.VerificationService) *verification.HTTPHandler {
-	if config.StripeKey == "" || config.StripeWebhookSecret == "" {
-		return handler
-	}
-	sessions := verification.NewStripeIdentityClient(config)
-	return handler.WithStripeIdentity(verification.NewStripeIdentityWebhooks(config.StripeWebhookSecret, sessions, service))
-}
-
 func buildVerificationPauses(pool *pgxpool.Pool) *verification.VerificationPauseService {
 	return verification.NewVerificationPauseService(verification.NewPostgresVerificationStore(pool))
 }
 
-func buildInquiryRecheck(pool *pgxpool.Pool) (*verification.RecheckService, error) {
-	personaConfig, err := verification.ConfigFromEnv()
-	if err != nil {
-		return nil, fmt.Errorf("persona configuration: %w", err)
-	}
-	store := verification.NewPostgresVerificationStore(pool)
-	identityProviders := verification.NewProviderRouter(personaConfig)
-	service := verification.NewVerificationService(store, identityProviders, personaConfig)
-	return verification.NewRecheckService(store, identityProviders, service), nil
-}
-
 func buildRedactionService(pool *pgxpool.Pool) (*verification.RedactionService, error) {
-	personaConfig, err := verification.ConfigFromEnv()
-	if err != nil {
-		return nil, fmt.Errorf("persona configuration: %w", err)
-	}
 	redactionConfig, err := verification.RedactionConfigFromEnv()
 	if err != nil {
 		return nil, fmt.Errorf("ID retention configuration: %w", err)
 	}
-	return verification.NewRedactionService(
-		verification.NewPostgresVerificationStore(pool),
-		verification.NewProviderRouter(personaConfig),
-		redactionConfig,
-	), nil
+	return verification.NewRedactionService(verification.NewPostgresVerificationStore(pool), redactionConfig), nil
 }
 
 // buildIdentityProxy returns nil (routes unmounted) until the native ID
@@ -687,6 +639,7 @@ func buildIdentityProxy() (*identityproxy.HTTPHandler, error) {
 		return nil, fmt.Errorf("identity service configuration: %w", err)
 	}
 	if !enabled {
+		slog.Warn("nobody can verify their ID: IDENTITY_SERVICE_URL is not set")
 		return nil, nil
 	}
 	client := identityproxy.NewClient(config)

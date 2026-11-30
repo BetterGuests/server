@@ -113,27 +113,15 @@ The dashboard cannot override a value the config file sets.
   - `DB_MAX_CONNS` — see scaling math below
   - `ALLOWED_ORIGINS` — JSON array of the web origins allowed to call the API
   - `CLERK_SECRET_KEY`
-  - `PERSONA_API_KEY`, `PERSONA_TEMPLATE_ID`, `PERSONA_WEBHOOK_SECRET` — all
-    three are required; the server refuses to start without them. The API key
-    must be allowed to redact inquiries, because the server deletes ID data
-    through Persona's redact call. It must also be allowed to retrieve and
-    resume inquiries. When a webhook is late or lost, the status check asks
-    Persona directly (at most once every 10 seconds per check), and starting
-    again reuses a check opened in the last 20 hours instead of making a new one.
-  - The webhook must send `inquiry.completed`, `inquiry.approved`,
-    `inquiry.declined`, `inquiry.failed`, `inquiry.expired` and
-    `inquiry.marked-for-review`. Every 15 minutes the server also asks Persona
-    about unsettled checks, each at most hourly, in case a webhook was lost.
-  - The Persona webhook must include related objects in its payload. The server
-    saves the host's name from the passed `verification/government-id` entry and
-    shows it to proof reviewers. Without it, reviewers see "No ID name on file",
-    the server has to ask Persona for each pass, and holds it for review when
-    that answer has no readable name and birth date.
+  - `IDENTITY_SERVICE_URL` and `IDENTITY_SERVICE_SECRET` point at the private
+    identity service (`docs/identity/RAILWAY_DEPLOYMENT.md`), the only way to
+    check an ID. Without them the server starts, logs a warning and nobody can
+    verify.
   - `TEST_TIME_SKIP=true` is for testing only and goes on this service. It
     needs a Stripe test key, or the server refuses to start. It lets any guest or
     host move the dates of their own bookings, which can also change that
     listing's checkout time, and lets anyone signed in pass
-    their own ID check without a provider, so turn it off before the site opens
+    their own ID check without sending an ID, so turn it off before the site opens
     to the public. Those test passes stay in the database after it is
     turned off.
   - `TEST_SKIP_ACCOUNTS` limits who can use those shortcuts while
@@ -143,31 +131,10 @@ The dashboard cannot override a value the config file sets.
     can't open ID-check skipping to the public. An unreadable entry stops the
     server from starting. Everyone else gets 404, which hides the website's
     test buttons. See `docs/test-shortcuts.md`.
-  - Optional Stripe Identity, off by default. `IDENTITY_PROVIDER` is `persona`
-    (default) or `stripe` and picks who runs new ID checks. Persona settings stay
-    required either way, and each existing check is still read and deleted at the
-    provider that made it. `stripe` also needs `APP_WEB_URL`,
-    `STRIPE_IDENTITY_SECRET_KEY` and `STRIPE_IDENTITY_WEBHOOK_SECRET`.
-    - Use a restricted key with Identity verification sessions write access and
-      read access to "Identity Verification Results" and "Recent Detailed
-      Verification Results", so the server can read names and birth dates.
-    - Stripe lets a restricted key read those for 48 hours. Older previews in the
-      admin review need IP restrictions on the key and "All Detailed
-      Verification Results".
-    - Add a separate webhook endpoint, `/api/v1/webhooks/stripe-identity`, with
-      `identity.verification_session.processing`, `.verified`,
-      `.requires_input` and `.canceled`.
-    - Keep the two Stripe settings in place after switching back to `persona`
-      while any Stripe check still has to be read or deleted.
-    - Admin previews show no ID or selfie photos for Stripe checks; open the
-      session in the Stripe dashboard.
-  - Optional `ID_FINGERPRINT_KEY` (at least 32 random characters) turns on
-    detection of one person on several accounts. Keep it stable: changing it
-    stops new checks matching earlier ones.
   - `ID_RETENTION_DAYS` (default 30), `ID_HOLD_CAP_DAYS` (default 1095),
     `ID_PURGE_INTERVAL` (default 6h), `ID_PURGE_BATCH` (default 50),
-    `ID_PURGE_ENABLED` (default true) — the ID deletion job. Do not also turn on
-    Persona's organization-wide auto redaction: it cannot skip a held ID.
+    `ID_PURGE_ENABLED` (default true): the job that erases the ID names and
+    duplicate marks this database kept from earlier checks.
   - `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`
   - Settlement (cashback refunds and host payouts), off by default:
     `SETTLEMENT_ENABLED`, `SETTLEMENT_STARTS_ON` (required when enabled; stays

@@ -1,5 +1,8 @@
 # Native identity verification: architecture
 
+> Persona and Stripe Identity were removed on 29 November 2026
+> (`VENDOR_REMOVAL.md`). Passages about them describe the system before that.
+
 > **Selfie comparison** (`IDENTITY_FACE_MATCH`, added 29 Nov 2026) is **off by default,
 > not deployed and not legally reviewed**. Unless a passage names it, statements here
 > describe the check with that flag off. See `BIPA_ASSESSMENT.md` § 6.

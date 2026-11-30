@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
@@ -36,7 +37,7 @@ func (fake *fakeDeletionStore) MarkRedacted(_ context.Context, id uuid.UUID) err
 func requestedItems(held ...bool) []RequestedDeletion {
 	items := make([]RequestedDeletion, len(held))
 	for index, isHeld := range held {
-		items[index] = RequestedDeletion{ID: uuid.New(), InquiryID: "inq_" + uuid.NewString()[:8], Held: isHeld}
+		items[index] = RequestedDeletion{ID: uuid.New(), Held: isHeld}
 	}
 	return items
 }
@@ -44,53 +45,29 @@ func requestedItems(held ...bool) []RequestedDeletion {
 func TestDeleteIDDataRedactsEverythingNotHeld(t *testing.T) {
 	accountID := uuid.New()
 	store := &fakeDeletionStore{requested: requestedItems(false, true, false)}
-	redactor := &fakeRedactor{}
-	result, err := NewDeletionService(store, redactor).DeleteIDData(context.Background(), accountID)
+	result, err := NewDeletionService(store).DeleteIDData(context.Background(), accountID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result != (DeletionResult{Deleted: 2, Waiting: 1}) {
-		t.Fatalf("result = %+v", result)
+	if result != (DeletionResult{Deleted: 2, Waiting: 1}) || store.accountID != accountID {
+		t.Fatalf("result = %+v account = %s", result, store.accountID)
 	}
-	if store.accountID != accountID {
-		t.Fatalf("account = %s", store.accountID)
-	}
-	for _, call := range redactor.calls {
-		if call == store.requested[1].InquiryID {
-			t.Fatal("a held inquiry must never be sent to the provider")
-		}
-	}
-	if len(store.marked) != 2 {
-		t.Fatalf("marked = %d", len(store.marked))
+	want := []uuid.UUID{store.requested[0].ID, store.requested[2].ID}
+	if !slices.Equal(store.marked, want) {
+		t.Fatalf("a held check must never be erased: marked = %v", store.marked)
 	}
 }
 
 func TestDeleteIDDataWithNothingToDeleteSucceeds(t *testing.T) {
-	result, err := NewDeletionService(&fakeDeletionStore{}, &fakeRedactor{}).DeleteIDData(context.Background(), uuid.New())
+	result, err := NewDeletionService(&fakeDeletionStore{}).DeleteIDData(context.Background(), uuid.New())
 	if err != nil || result != (DeletionResult{}) {
 		t.Fatalf("result = %+v err = %v", result, err)
 	}
 }
 
-func TestDeleteIDDataProviderFailureIsRetriedNotLost(t *testing.T) {
-	items := requestedItems(false, false)
-	store := &fakeDeletionStore{requested: items}
-	redactor := &fakeRedactor{failFor: map[string]error{items[0].InquiryID: ErrPersonaRequest}}
-	result, err := NewDeletionService(store, redactor).DeleteIDData(context.Background(), uuid.New())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result != (DeletionResult{Deleted: 1, Retrying: 1}) {
-		t.Fatalf("result = %+v", result)
-	}
-	if len(store.marked) != 1 || store.marked[0] != items[1].ID {
-		t.Fatal("only the inquiry the provider deleted may be marked")
-	}
-}
-
 func TestDeleteIDDataRecordFailureIsRetried(t *testing.T) {
 	store := &fakeDeletionStore{requested: requestedItems(false), markErr: errors.New("db down")}
-	result, err := NewDeletionService(store, &fakeRedactor{}).DeleteIDData(context.Background(), uuid.New())
+	result, err := NewDeletionService(store).DeleteIDData(context.Background(), uuid.New())
 	if err != nil || result != (DeletionResult{Retrying: 1}) {
 		t.Fatalf("result = %+v err = %v", result, err)
 	}
@@ -98,12 +75,8 @@ func TestDeleteIDDataRecordFailureIsRetried(t *testing.T) {
 
 func TestDeleteIDDataStoreFailureIsAnError(t *testing.T) {
 	store := &fakeDeletionStore{requestErr: errors.New("db down")}
-	redactor := &fakeRedactor{}
-	if _, err := NewDeletionService(store, redactor).DeleteIDData(context.Background(), uuid.New()); err == nil {
+	if _, err := NewDeletionService(store).DeleteIDData(context.Background(), uuid.New()); err == nil {
 		t.Fatal("expected an error")
-	}
-	if len(redactor.calls) != 0 {
-		t.Fatal("nothing may be sent to the provider when the request could not be recorded")
 	}
 }
 
@@ -145,9 +118,9 @@ func TestDeleteIDDataEndpoint(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			stub := &stubDeleter{result: DeletionResult{Deleted: 2, Waiting: 1}, err: test.err}
-			handler := NewHTTPHandler(&stubStarter{}, &stubProcessor{})
+			handler := NewHTTPHandler(nil, nil)
 			if test.withDeleter {
-				handler.WithDeletion(stub)
+				handler = NewHTTPHandler(nil, stub)
 			}
 			recorder := httptest.NewRecorder()
 			handler.DeleteIDData(recorder, deleteRequest(accountID, test.authenticated))

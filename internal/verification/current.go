@@ -43,24 +43,16 @@ func (verifier *CurrentVerifier) CurrentVerificationID(ctx context.Context, acco
 	return completed.ID, true, nil
 }
 
-func summarize(attempts []Attempt, inquiryID string, now time.Time) (StatusResponse, bool) {
+func summarize(attempts []Attempt, now time.Time) StatusResponse {
 	response := StatusResponse{Status: "none", Verified: slices.ContainsFunc(attempts, func(attempt Attempt) bool {
 		return effectiveStatus(attempt, now) == string(StatusCompleted)
 	})}
-	if inquiryID != "" {
-		index := slices.IndexFunc(attempts, func(attempt Attempt) bool { return attempt.InquiryID == inquiryID })
-		if index < 0 {
-			return StatusResponse{}, false
-		}
-		response.Status = effectiveStatus(attempts[index], now)
-		return response, true
-	}
 	if len(attempts) == 0 {
-		return response, true
+		return response
 	}
 	latest := max(slices.IndexFunc(attempts, wentSomewhere), 0)
 	response.Status = effectiveStatus(attempts[latest], now)
-	return response, true
+	return response
 }
 
 func wentSomewhere(attempt Attempt) bool {

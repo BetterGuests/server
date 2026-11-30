@@ -159,12 +159,7 @@ func TestMoneyBackWorkflowAgainstPostgres(t *testing.T) {
 	})
 
 	t.Run("verified guest with unpaid booking cannot submit", func(t *testing.T) {
-		inquiryID := "inq_" + uuid.NewString()
-		now := time.Now().UTC()
-		if err := verificationStore.Create(ctx, verification.Verification{ID: uuid.New(), AccountID: guestID, PersonaInquiryID: inquiryID, Status: verification.StatusCreated, CreatedAt: now, UpdatedAt: now}); err != nil {
-			t.Fatal(err)
-		}
-		if err := verificationStore.ApplyStatus(ctx, guestID, inquiryID, verification.StatusCompleted, now.Add(time.Second)); err != nil {
+		if err := verificationStore.RecordPass(ctx, guestID, "native_"+uuid.NewString(), time.Now().UTC()); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := service.SubmitPhoto(ctx, guestID, bookingID, "run_dishwasher", photo("run_dishwasher")); !errors.Is(err, ErrBookingNotEarning) {

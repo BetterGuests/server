@@ -93,9 +93,8 @@ equally deep. A few are worth reading before you trust them blindly:
   webhook signatures**: done. Checkout creates each Stripe PaymentIntent with
   an idempotency key (`internal/payments/service.go`). The Stripe webhook is
   verified with `webhook.ConstructEventWithOptions` and its timestamp
-  tolerance (`internal/payments/stripe.go`), and the Persona webhook with an
-  HMAC over the body inside a 5-minute window (`internal/verification`).
-  Unsigned or forged deliveries get 401.
+  tolerance (`internal/payments/stripe.go`). Unsigned or forged deliveries get
+  401.
 - **Uploads**: presigned upload links sign both `Content-Type` and
   `Content-Length`, so storage refuses a file whose size differs from the
   size the server approved. After upload, `Stat` checks the file's first
@@ -153,7 +152,7 @@ equally deep. A few are worth reading before you trust them blindly:
 
 - [x] Age confirmation is stored server side; only adults get a row (database CHECK enforces 18 or older)
 - [x] Booking, checkout, listing creation and verification require a confirmed adult account
-- [x] Biometric consent is recorded with a policy version and timestamp before any Persona inquiry is created
+- [x] The ID check records consent to a policy version before a session starts, and selfie terms separately (`internal/identity`)
 - [x] A minor's date of birth is never stored
 - [ ] Withdrawal endpoint for biometric consent
 
@@ -302,27 +301,23 @@ equally deep. A few are worth reading before you trust them blindly:
   refused at review, and is under 365 days old. Booking, publishing, approving a
   booking need such a check. Earning cashback needs
   one that passed and was not revoked, at any age.
-- A check is held for an admin when the name differs from the last accepted ID or
-  cannot be compared, the ID shows someone under 18, the identity is on another
-  account, or an earlier check was declined. Admins cannot review themselves.
-  Persona deletes the inquiry after `ID_RETENTION_DAYS`, so decide before then.
-- A pass with no readable government ID name and birth date is first read back
-  from Persona, then held for an admin as `id_unreadable`.
-- A check Persona marks for review is decided in Persona. The team is alerted
-  and the ID review page links to it.
-- A Persona decline revokes earlier passes.
-- An account can open 5 new Persona inquiries a day; resuming one is free.
+- ID checks run on the identity service and every pass is an admin approval
+  (`docs/identity/`). Admins cannot review themselves.
+- The ID check keeps no name or birth date, so it does not detect one person on
+  several accounts, reject an under-18 ID by itself or supply the host's ID name
+  to proof reviewers.
+- Rows from earlier vendor checks keep counting until they are 365 days old. The
+  `persona_inquiry_id` column now holds `native_` and `test_skip_` references for
+  new rows.
 - Listings pause at once when a host's verification is revoked or a proof is
   withdrawn, and 30 days after it expires. They resume when the cause is gone.
   The 365 and 30 day figures also appear in `app.queue_team_alerts`.
-- The duplicate check stores an HMAC of name and birth date under
-  `ID_FINGERPRINT_KEY`, never the birth date. It is deleted with the ID name.
 
 ## Authority to list
 
 - A host states whether they own the home, own it through a company, manage it or
   rent it. Every submission needs an admin, with the supporting files for that
-  connection. Persona checks identity only.
+  connection. The ID check covers identity only.
 - Managers and renters give the owner's name, a contact and an end date. The six
   hourly job withdraws approvals past that date, which pauses the listing.
 - Supporting files follow the main document's deletion schedule. Owner details are

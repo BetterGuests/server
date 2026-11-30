@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -15,6 +16,8 @@ const (
 	americanBarcodeDate    = "01022006"
 	canadianBarcodeDate    = "20060102"
 	barcodeElementIDLength = 3
+	maxNamePartLength      = 200
+	birthDateLayout        = "2006-01-02"
 )
 
 var ErrNotLicenseBarcode = errors.New("this is not a complete driver's license barcode")
@@ -72,6 +75,14 @@ func barcodeElements(text string) map[string]string {
 		}
 	}
 	return elements
+}
+
+func namePart(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if utf8.RuneCountInString(trimmed) > maxNamePartLength {
+		return ""
+	}
+	return trimmed
 }
 
 func barcodeValue(raw string) string {

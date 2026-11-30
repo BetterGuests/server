@@ -74,7 +74,7 @@ before relying on it.
   (`TestPassportReaderUsesOnlyTheMRZBand`). Human review of a photo is the
   open question for counsel (`BIPA_ASSESSMENT.md`).
 - **Biggest open risk:** the existing Persona / Stripe Identity flows, which
-  the native check is built to **replace** (`PERSONA_REPLACEMENT.md`). Once
+  the native check is built to **replace** (`VENDOR_REMOVAL.md`). Once
   `NATIVE_ID_CHECK_ONLY=true`, no new vendor checks start. What remains is
   past data: keep the redaction worker running and get Persona's written
   confirmation that selfies and any face templates are deleted.

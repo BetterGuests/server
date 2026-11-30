@@ -62,7 +62,6 @@ are set (`cmd/dev test` sets them).
 | Account comes only from the signature | `TestServiceOverHTTPAgainstPostgres` |
 | Main API config, redirects, service down | `TestConfigOnlyAcceptsPrivateOrTLSAddresses`, `TestFailsClosedWhenTheServiceIsDownOrRedirects` |
 | Path traversal and bad IDs never forwarded | `TestRefusesBeforeForwarding`, `TestReviewRoutesForwardOnlyWellFormedIDs` |
-| Native rows never sent to Persona/Stripe | `TestANativeCheckNeverReachesAProvider` |
 | Schema: RLS on every table, FK indexes | `TestDatabaseSecurityBoundary`; `TestEveryForeignKeyHasAnIndex` (server PR #12) |
 
 **Real readers (29 Nov 2026).** `TestRealReadersOnSyntheticDocuments` passed with

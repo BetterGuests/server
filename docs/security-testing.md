@@ -20,7 +20,7 @@ Known `gosec` false positives in this codebase (reviewed November 2026):
 | Rule | Where | Why it's fine |
 |---|---|---|
 | G101 hard-coded credentials | `cmd/dev`, `internal/deployment/deployment_test.go`, SQL fragments | Local test passwords and the literal word `secret` in tests |
-| G117 secret in JSON | Stripe `client_secret`, Persona `session_token` | Returned on purpose to the signed-in user's own browser |
+| G117 secret in JSON | Stripe `client_secret` | Returned on purpose to the signed-in user's own browser |
 | G204 subprocess with variable | `internal/proofscan` | Fixed tool names on temp files |
 | G407 hard-coded nonce | `internal/pms/signin.go` | `cipher.NewGCMWithRandomNonce` takes a nil nonce by design |
 | G704 SSRF taint | calendar and photo fetchers | Every outbound fetch uses `internal/publicweb`, which refuses private addresses at dial time |
@@ -56,8 +56,7 @@ make them fail.
 With the API running locally (`go run ./cmd/dev run`), every route under
 `/api/v1/` except the public ones must answer `401` without a token. Also check:
 
-- Forged or unsigned webhooks (`/webhooks/stripe`, `/webhooks/persona`,
-  `/webhooks/stripe-identity`) → `401`.
+- Forged or unsigned webhooks (`/webhooks/stripe`) → `401`.
 - Malformed IDs, SQL-like strings, CR/LF and `../` in path parameters → `400` or
   `404`, with no internal error text.
 - An untrusted `Origin` → no `Access-Control-Allow-Origin`. The websocket

@@ -14,8 +14,7 @@ import (
 )
 
 type PassRecorder interface {
-	Create(ctx context.Context, record verification.Verification) error
-	Complete(ctx context.Context, completion verification.Completion, judge verification.Judge) ([]verification.ReviewReason, error)
+	RecordPass(ctx context.Context, accountID uuid.UUID, reference string, at time.Time) error
 }
 
 type IDSkipper interface {
@@ -32,28 +31,13 @@ func NewIDSkipService(passes PassRecorder) *IDSkipService {
 }
 
 func (service *IDSkipService) Skip(ctx context.Context, accountID uuid.UUID) error {
-	now := service.now().UTC()
-	inquiryID := verification.TestInquiryPrefix + strings.ReplaceAll(uuid.NewString(), "-", "")
-	err := service.passes.Create(ctx, verification.Verification{
-		ID:               uuid.New(),
-		AccountID:        accountID,
-		PersonaInquiryID: inquiryID,
-		Status:           verification.StatusCreated,
-		CreatedAt:        now,
-		UpdatedAt:        now,
-	})
-	if err != nil {
-		return fmt.Errorf("record the test ID check: %w", err)
-	}
-	completion := verification.Completion{AccountID: accountID, InquiryID: inquiryID, OccurredAt: now}
-	if _, err := service.passes.Complete(ctx, completion, holdNothing); err != nil {
+	reference := verification.TestPassPrefix + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if err := service.passes.RecordPass(ctx, accountID, reference, service.now().UTC()); err != nil {
 		return fmt.Errorf("pass the test ID check: %w", err)
 	}
-	slog.Warn("ID check skipped for testing", "account_id", accountID, "inquiry_id", inquiryID)
+	slog.Warn("ID check skipped for testing", "account_id", accountID, "reference", reference)
 	return nil
 }
-
-func holdNothing(verification.History) []verification.ReviewReason { return nil }
 
 type IDSkipHTTPHandler struct {
 	skipper IDSkipper

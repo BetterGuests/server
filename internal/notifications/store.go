@@ -158,8 +158,6 @@ func (store *PostgresNotificationStore) QueueTeamAlerts(ctx context.Context) ([]
 		     SELECT `+teamAlertColumns+` FROM app.queue_user_report_alerts()
 		     UNION ALL
 		     SELECT `+teamAlertColumns+` FROM app.queue_rejected_photo_alerts()
-		     UNION ALL
-		     SELECT `+teamAlertColumns+` FROM app.queue_persona_review_alerts()
 		 ) alerts`)
 	if err != nil {
 		return nil, fmt.Errorf("queue team alerts: %w", err)

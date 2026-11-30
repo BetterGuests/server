@@ -49,71 +49,35 @@ func (fake *fakeRedactionStore) MarkRedacted(_ context.Context, id uuid.UUID) er
 	return nil
 }
 
-type fakeRedactor struct {
-	failFor map[string]error
-	calls   []string
-}
-
-func (fake *fakeRedactor) RedactInquiry(_ context.Context, inquiryID string) error {
-	fake.calls = append(fake.calls, inquiryID)
-	return fake.failFor[inquiryID]
-}
-
 func dueItems(count int) []DueVerification {
 	items := make([]DueVerification, count)
 	for index := range items {
-		items[index] = DueVerification{ID: uuid.New(), AccountID: uuid.New(), InquiryID: "inq_" + uuid.NewString()[:8]}
+		items[index] = DueVerification{ID: uuid.New(), AccountID: uuid.New()}
 	}
 	return items
 }
 
-func newTestRedactionService(store RedactionStore, redactor InquiryRedactor, batch int) *RedactionService {
-	service := NewRedactionService(store, redactor, RedactionConfig{Enabled: true, RetentionDays: 30, HoldCapDays: 1095, Interval: time.Hour, BatchSize: batch})
-	service.pause = 0
-	return service
+func newTestRedactionService(store RedactionStore, batch int) *RedactionService {
+	return NewRedactionService(store, RedactionConfig{Enabled: true, RetentionDays: 30, HoldCapDays: 1095, Interval: time.Hour, BatchSize: batch})
 }
 
-func TestRedactionRunOnceRedactsAndRecordsEachDueInquiry(t *testing.T) {
+func TestRedactionRunOnceRecordsEachDueCheck(t *testing.T) {
 	store := &fakeRedactionStore{queue: dueItems(3)}
-	redactor := &fakeRedactor{}
-	service := newTestRedactionService(store, redactor, 10)
-	report, err := service.RunOnce(context.Background())
+	report, err := newTestRedactionService(store, 10).RunOnce(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report != (RedactionReport{Due: 3, Redacted: 3}) {
-		t.Fatalf("report = %+v", report)
-	}
-	if len(redactor.calls) != 3 || len(store.marked) != 3 {
-		t.Fatalf("calls = %d marked = %d", len(redactor.calls), len(store.marked))
+	if report != (RedactionReport{Due: 3, Redacted: 3}) || len(store.marked) != 3 {
+		t.Fatalf("report = %+v marked = %d", report, len(store.marked))
 	}
 	if store.lastRetain != 30 || store.lastHoldCap != 1095 || store.lastBatch != 10 {
 		t.Fatalf("store asked for %d/%d/%d", store.lastRetain, store.lastHoldCap, store.lastBatch)
 	}
 }
 
-func TestRedactionFailureOnOneInquiryNeverBlocksOrMarksTheOthers(t *testing.T) {
-	items := dueItems(3)
-	store := &fakeRedactionStore{queue: append([]DueVerification(nil), items...)}
-	redactor := &fakeRedactor{failFor: map[string]error{items[1].InquiryID: ErrPersonaRequest}}
-	service := newTestRedactionService(store, redactor, 10)
-	report, err := service.RunOnce(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if report != (RedactionReport{Due: 3, Redacted: 2, Failed: 1}) {
-		t.Fatalf("report = %+v", report)
-	}
-	for _, id := range store.marked {
-		if id == items[1].ID {
-			t.Fatal("an inquiry whose redaction failed must not be marked redacted")
-		}
-	}
-}
-
 func TestRedactionRecordFailureIsCountedAndRetriedNextCycle(t *testing.T) {
 	store := &fakeRedactionStore{queue: dueItems(2), markErr: errors.New("db down")}
-	service := newTestRedactionService(store, &fakeRedactor{}, 10)
+	service := newTestRedactionService(store, 10)
 	report, err := service.RunOnce(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +92,7 @@ func TestRedactionRecordFailureIsCountedAndRetriedNextCycle(t *testing.T) {
 
 func TestRedactionRunOnceReturnsListErrors(t *testing.T) {
 	store := &fakeRedactionStore{listErr: errors.New("db down")}
-	service := newTestRedactionService(store, &fakeRedactor{}, 10)
+	service := newTestRedactionService(store, 10)
 	if _, err := service.RunOnce(context.Background()); err == nil {
 		t.Fatal("expected list error")
 	}
@@ -136,22 +100,20 @@ func TestRedactionRunOnceReturnsListErrors(t *testing.T) {
 
 func TestRedactionRunOnceStopsWhenContextIsCancelled(t *testing.T) {
 	store := &fakeRedactionStore{queue: dueItems(5)}
-	redactor := &fakeRedactor{}
-	service := newTestRedactionService(store, redactor, 10)
+	service := newTestRedactionService(store, 10)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := service.RunOnce(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v", err)
 	}
-	if len(redactor.calls) != 0 {
-		t.Fatalf("redacted after cancel: %v", redactor.calls)
+	if len(store.marked) != 0 {
+		t.Fatalf("redacted after cancel: %v", store.marked)
 	}
 }
 
 func TestRedactionCycleDrainsEveryBatchWhenBacklogIsLarge(t *testing.T) {
 	store := &fakeRedactionStore{queue: dueItems(25)}
-	redactor := &fakeRedactor{}
-	service := newTestRedactionService(store, redactor, 10)
+	service := newTestRedactionService(store, 10)
 	total := service.RunCycle(context.Background())
 	if total.Redacted != 25 || len(store.queue) != 0 {
 		t.Fatalf("total = %+v remaining = %d", total, len(store.queue))
@@ -159,14 +121,8 @@ func TestRedactionCycleDrainsEveryBatchWhenBacklogIsLarge(t *testing.T) {
 }
 
 func TestRedactionCycleStopsWhenNothingCanBeRedacted(t *testing.T) {
-	items := dueItems(10)
-	failures := map[string]error{}
-	for _, item := range items {
-		failures[item.InquiryID] = ErrPersonaRequest
-	}
-	store := &fakeRedactionStore{queue: items}
-	service := newTestRedactionService(store, &fakeRedactor{failFor: failures}, 10)
-	total := service.RunCycle(context.Background())
+	store := &fakeRedactionStore{queue: dueItems(10), markErr: errors.New("db down")}
+	total := newTestRedactionService(store, 10).RunCycle(context.Background())
 	if total.Failed != 10 || store.listCalls != 1 {
 		t.Fatalf("total = %+v list calls = %d", total, store.listCalls)
 	}
@@ -174,7 +130,7 @@ func TestRedactionCycleStopsWhenNothingCanBeRedacted(t *testing.T) {
 
 func TestRedactionRunDoesNothingWhenDisabled(t *testing.T) {
 	store := &fakeRedactionStore{queue: dueItems(2)}
-	service := NewRedactionService(store, &fakeRedactor{}, RedactionConfig{Enabled: false, BatchSize: 10})
+	service := NewRedactionService(store, RedactionConfig{Enabled: false, BatchSize: 10})
 	done := make(chan struct{})
 	go func() {
 		service.Run(context.Background())
@@ -192,7 +148,7 @@ func TestRedactionRunDoesNothingWhenDisabled(t *testing.T) {
 
 func TestRedactionRunStopsWhenContextIsCancelled(t *testing.T) {
 	store := &fakeRedactionStore{}
-	service := newTestRedactionService(store, &fakeRedactor{}, 10)
+	service := newTestRedactionService(store, 10)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {

@@ -277,22 +277,8 @@ func TestReviewerSeesTheNameFromTheHostsID(t *testing.T) {
 	unnamed := f.draft(t, uuid.New())
 	adminID := f.makeAdmin(t)
 	verifications := verification.NewPostgresVerificationStore(f.pool)
-	inquiryID := "inq_" + uuid.NewString()
-	at := time.Now().UTC().Truncate(time.Second)
 	name := verification.IDName{First: "John", Middle: "Michael", Last: "Smith", Suffix: "Jr"}
 
-	if err := verifications.Create(f.ctx, verification.Verification{ID: uuid.New(), AccountID: named.HostID, PersonaInquiryID: inquiryID, Status: verification.StatusCreated, CreatedAt: at, UpdatedAt: at}); err != nil {
-		t.Fatal(err)
-	}
-	apply := func(status verification.Status, offset time.Duration, saved verification.IDName) {
-		t.Helper()
-		if err := verifications.ApplyStatus(f.ctx, named.HostID, inquiryID, status, at.Add(offset)); err != nil {
-			t.Fatal(err)
-		}
-		if err := verifications.SyncIDName(f.ctx, named.HostID, inquiryID, saved); err != nil {
-			t.Fatal(err)
-		}
-	}
 	reviewNames := func(readerID uuid.UUID) map[uuid.UUID]verification.IDName {
 		t.Helper()
 		items, err := f.proofs.store.ListSubmitted(f.ctx, readerID)
@@ -308,7 +294,7 @@ func TestReviewerSeesTheNameFromTheHostsID(t *testing.T) {
 	f.submit(t, named)
 	f.submit(t, unnamed)
 
-	apply(verification.StatusCompleted, time.Second, name)
+	f.passWithName(t, named.HostID, name)
 	names := reviewNames(adminID)
 	if names[named.ID] != name {
 		t.Fatalf("admin must see the ID name, got %+v", names[named.ID])
@@ -316,13 +302,6 @@ func TestReviewerSeesTheNameFromTheHostsID(t *testing.T) {
 	if got, listed := names[unnamed.ID]; !listed || got != (verification.IDName{}) {
 		t.Fatalf("a host with no saved name must still be listed: %+v %v", got, listed)
 	}
-
-	t.Run("an event without a name keeps the saved one", func(t *testing.T) {
-		apply(verification.StatusCompleted, 2*time.Second, verification.IDName{})
-		if got := reviewNames(adminID)[named.ID]; got != name {
-			t.Fatalf("name = %+v", got)
-		}
-	})
 
 	t.Run("another account cannot read the name", func(t *testing.T) {
 		var visible int
@@ -334,22 +313,7 @@ func TestReviewerSeesTheNameFromTheHostsID(t *testing.T) {
 		}
 	})
 
-	t.Run("a decline removes the name", func(t *testing.T) {
-		apply(verification.StatusDeclined, 3*time.Second, verification.IDName{})
-		if got := reviewNames(adminID)[named.ID]; got != (verification.IDName{}) {
-			t.Fatalf("name = %+v", got)
-		}
-	})
-
-	t.Run("a late older completion does not bring a declined name back", func(t *testing.T) {
-		apply(verification.StatusCompleted, time.Second, name)
-		if got := reviewNames(adminID)[named.ID]; got != (verification.IDName{}) {
-			t.Fatalf("name = %+v", got)
-		}
-	})
-
 	t.Run("scheduled redaction keeps the name", func(t *testing.T) {
-		apply(verification.StatusCompleted, 4*time.Second, name)
 		completed, found, err := verifications.LatestCompleted(f.ctx, named.HostID)
 		if err != nil || !found {
 			t.Fatal(found, err)
@@ -366,7 +330,6 @@ func TestReviewerSeesTheNameFromTheHostsID(t *testing.T) {
 		if _, err := verifications.RequestDeletion(f.ctx, named.HostID); err != nil {
 			t.Fatal(err)
 		}
-		apply(verification.StatusCompleted, 5*time.Second, name)
 		if got := reviewNames(adminID)[named.ID]; got != (verification.IDName{}) {
 			t.Fatalf("name = %+v", got)
 		}
@@ -375,20 +338,10 @@ func TestReviewerSeesTheNameFromTheHostsID(t *testing.T) {
 
 func TestHeldIDNameIsDeletedOnceTheHoldIsReleased(t *testing.T) {
 	f := newFixture(t)
-	hostID, verificationID := dbtest.SignedUpAccount(t, f.ctx, f.pool), uuid.New()
+	hostID := dbtest.SignedUpAccount(t, f.ctx, f.pool)
 	verifications := verification.NewPostgresVerificationStore(f.pool)
-	inquiryID := "inq_" + uuid.NewString()
-	at := time.Now().UTC().Truncate(time.Second)
+	verificationID := f.passWithName(t, hostID, verification.IDName{First: "John", Last: "Smith"})
 
-	if err := verifications.Create(f.ctx, verification.Verification{ID: verificationID, AccountID: hostID, PersonaInquiryID: inquiryID, Status: verification.StatusCreated, CreatedAt: at, UpdatedAt: at}); err != nil {
-		t.Fatal(err)
-	}
-	if err := verifications.ApplyStatus(f.ctx, hostID, inquiryID, verification.StatusCompleted, at); err != nil {
-		t.Fatal(err)
-	}
-	if err := verifications.SyncIDName(f.ctx, hostID, inquiryID, verification.IDName{First: "John", Last: "Smith"}); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := f.super.Exec(f.ctx, `INSERT INTO app.identity_verification_holds (id, verification_id, case_reference, approved_by) VALUES ($1, $2, 'case-1', 'counsel')`, uuid.New(), verificationID); err != nil {
 		t.Fatal(err)
 	}
@@ -614,4 +567,18 @@ func TestManagerPermissionIsReviewedWithItsPapersAndEnds(t *testing.T) {
 	if _, err := listings.NewPostgresListingStore(f.pool).DeleteUntouched(f.ctx, listing.HostID.String(), listing.ID); !errors.Is(err, nil) {
 		t.Fatal(err)
 	}
+}
+
+func (f fixture) passWithName(t *testing.T, accountID uuid.UUID, name verification.IDName) uuid.UUID {
+	t.Helper()
+	f.pass(t, accountID, time.Now().UTC().Truncate(time.Second))
+	completed, found, err := verification.NewPostgresVerificationStore(f.pool).LatestCompleted(f.ctx, accountID)
+	if err != nil || !found {
+		t.Fatal(found, err)
+	}
+	if _, err := f.super.Exec(f.ctx, `INSERT INTO app.identity_names (verification_id, account_id, first_name, middle_name, last_name, suffix, verified_at) VALUES ($1, $2, $3, $4, $5, $6, now())`,
+		completed.ID, accountID, name.First, name.Middle, name.Last, name.Suffix); err != nil {
+		t.Fatal(err)
+	}
+	return completed.ID
 }
