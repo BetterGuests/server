@@ -1,8 +1,8 @@
 # Native identity verification: architecture
 
-Status: **design, in progress** (branch `konner/identity-service`). Nothing
-here is enabled for real users. See `LEGAL_REVIEW_CHECKLIST.md` for the release
-gates.
+Status: **server built and tested, not deployed, not legally reviewed.** The
+web UI is pending write access to BetterGuests/web. Nothing here is enabled for
+real users. See `LEGAL_REVIEW_CHECKLIST.md` for the release gates.
 
 ## 1. What already exists (inspected on `main` @ `78e6dcc`)
 
@@ -44,8 +44,9 @@ That's in scope for `BIPA_ASSESSMENT.md`.
    ├─ deletion worker: removes document images when no longer needed
    └─ writes the outcome to app.identity_verifications (provider "native")
    │
-   ├──► PostgreSQL: own least-privilege role, own tables (app.identity_*),
-   │    RLS forced, no access to unrelated tables
+   ├──► PostgreSQL: app.identity_* tables, RLS forced, column-level grants.
+   │    Uses the existing betterguests_app role (a dedicated role is a
+   │    follow-up that needs Railway database admin; see THREAT_MODEL.md)
    └──► Private bucket (separate from listing photos): documents under
         identity/<session>/…, server-side encryption, deleted automatically
 ```
@@ -54,8 +55,9 @@ Why a separate service (Jason: "server on a separate job on Railway"):
 
 - **Blast radius.** Document images and the image and barcode decoders never
   run inside the public API process.
-- **Credentials.** Only this service holds the document-bucket keys and the
-  service secret, and only its database role can touch identity tables.
+- **Credentials.** Only this service holds the document-bucket keys. The
+  service secret is shared with the main API only. Identity tables are guarded
+  by row-level security per account.
 - **Resources.** Image decoding and ZXing are CPU and memory heavy. They scale
   and fail independently, so a decoder crash can't take bookings down.
 - **Not public.** The service has no Railway domain. The main API is the only
@@ -119,3 +121,16 @@ that would make an invalid transition is refused.
 | Storage of document fields | Not persisted. Only the outcome, method, assurance level, document type, expiry month, issuing country/state and policy version are kept | Data minimisation; Illinois driver's-license restrictions (625 ILCS 5/6-117.1) |
 | Fail mode | Fail closed: any error leaves the session not verified | Requirement 11 |
 | Test shortcuts | The native service has none. Existing shortcuts are gated by the PR #3 allow-list | Requirement 11 |
+
+## 6. Where the code is
+
+| Piece | Location |
+|---|---|
+| Sessions, handoff, state machine, intake, MRZ, assessment, store, service | `internal/identity` |
+| Document readers (ZXing PDF417, Tesseract MRZ band) | `internal/identity/reader.go` |
+| Service HTTP API and signature check | `internal/identity/{http,servicesig}.go` |
+| Deletion and expiry worker | `internal/identity/worker.go` |
+| Service binary and Railway config | `cmd/identity`, `deploy/railway.identity.json` |
+| Main API routes (signed forwarding) | `internal/identityproxy`, `routes.go` |
+| Schema, RLS, approval and worker functions | `db/migrations/00083_native_identity.sql` |
+| Docs | `docs/identity/*.md` (API_REFERENCE, VERIFICATION_ASSURANCE, THREAT_MODEL, RAILWAY_DEPLOYMENT, TESTING, REGULATORY_MATRIX, BIPA_ASSESSMENT, DATA_RETENTION, PRIVACY_IMPACT_ASSESSMENT, INCIDENT_RESPONSE, LEGAL_REVIEW_CHECKLIST) |

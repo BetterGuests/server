@@ -1,0 +1,54 @@
+# Incident response: native ID check
+
+For incidents that could expose ID photos or verification decisions. Use with
+the company's general incident process. **Legal notice duties need counsel.**
+
+## Triggers
+
+- Alert: photos not deleted (`"ID documents could not be deleted"`).
+- Alert: unsigned calls to the service (`"Refused an unsigned identity request"` spike).
+- `IDENTITY_SERVICE_SECRET` or bucket keys exposed (commit, log, screenshot, chat).
+- A reviewer account compromised, or unexpected `document_viewed` audit events.
+- A verification approved that shouldn't have been.
+- Bucket made public or accessed from an unknown location.
+
+## First hour
+
+1. **Contain.** Remove `IDENTITY_SERVICE_URL` and `IDENTITY_SERVICE_SECRET`
+   from the API and redeploy (routes return 404), or scale the service to 0
+   (API returns 503). Nothing is approved while it's off.
+2. **Rotate.** New `IDENTITY_SERVICE_SECRET` on both services; new bucket
+   access key; revoke the old one. Remove the admin row of any compromised
+   reviewer (`app.admin_accounts`).
+3. **Preserve.** Export `app.identity_audit_events` for the period, the bucket
+   access logs, and Railway logs. Don't delete photos that are evidence until
+   counsel decides (this is the one case the worker should be paused).
+4. **Record** times, people involved and actions in the incident log.
+
+## Assess
+
+- Which sessions and photos could have been read? Bucket logs and
+  `document_viewed` events, by session.
+- Were any decisions changed? `decided_*` events and `identity_verifications`
+  rows with `native_` prefix in the window.
+- Whose data? Accounts on affected sessions (`identity_sessions.account_id`).
+
+## Notify (counsel decides)
+
+Illinois PIPA (815 ILCS 530) § 10 requires notice to Illinois residents "in
+the most expedient time possible and without unreasonable delay" after a breach
+of "personal information", which includes a name with a driver's license or
+state ID number. Photos of IDs carry both. If more than 500 Illinois residents
+are affected by a single breach, the Attorney General must also be notified
+(§ 10, retrieved 29 Nov 2026). Other states' and countries' rules may apply
+(`REGULATORY_MATRIX.md`).
+
+## Recover
+
+1. Fix the cause; add a test for it.
+2. Revoke wrongly approved checks (`revoke`, reason `revoked_by_team` or
+   `suspected_tampering`), and ask those people to verify again.
+3. Re-enable: set the variables again, run the staging smoke test
+   (`RAILWAY_DEPLOYMENT.md` § 7), then production.
+4. Resume the worker; confirm the backlog of photos is deleted.
+5. Write the post-incident review within 5 working days.

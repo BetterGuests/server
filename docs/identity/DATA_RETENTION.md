@@ -1,0 +1,48 @@
+# Native ID check: data retention
+
+**Draft for legal review.** Periods marked "proposed" need counsel's sign-off
+(`LEGAL_REVIEW_CHECKLIST.md`). Illinois 625 ILCS 5/6-117.1(a) says driver's
+license information "may not be maintained or stored for longer than what is
+strictly necessary"; that's the standard applied here.
+
+## What is kept, why, and for how long
+
+| Data | Where | Purpose | Who can read | Retention |
+|---|---|---|---|---|
+| Document photos (re-encoded JPEG, no EXIF) | private bucket `identity/<session>/<doc>.jpg` | a reviewer's decision | the account owner's session (metadata only); admins while in review (audited) | deleted by the worker within ~5 minutes of approval, rejection, cancel or expiry. Unreviewed: closed after `IDENTITY_REVIEW_LIMIT_DAYS` (default **30, proposed**; max 90), then deleted. Bucket lifecycle backstop: 90 days |
+| Photo metadata (side, size, dimensions, quality numbers) | `app.identity_documents` | show capture problems; prove deletion | owner, admins | kept with the session, `deleted_at` set when the photo is removed |
+| Session (state, document type, assurance, review reasons, non-identifying signals, issuing country/state, expiry **month**, policy version, consent time, decision, reviewer) | `app.identity_sessions` | the outcome, appeals, audit | owner, admins | **proposed:** life of the account, deleted with it (FK cascade on account deletion) |
+| Handoff token **hash** | `app.identity_handoffs` | single-use QR | owner | **proposed:** with the session; useless after 10 minutes |
+| Audit events (who did what, no document data) | `app.identity_audit_events` | security and appeals | admins | **proposed:** 3 years, then delete (not yet automated) |
+| Verification outcome | `app.identity_verifications` (`native_<session>`) | existing "passed" checks across the product | owner, existing admin tools | follows the existing verification retention (redaction worker) |
+
+**Not stored anywhere:** name, document number, birth date, address, MRZ or
+barcode text, face crops. They exist only in memory while one submission is
+assessed, plus a temporary file the barcode and MRZ readers write (mode 0600)
+and delete when they finish.
+
+## Places data could persist
+
+| Place | Status |
+|---|---|
+| Database replicas and backups | Session metadata only (no fields, no photos). Backups follow the existing schedule; deletion takes effect as backups age out. **Counsel:** confirm backup retention is acceptable |
+| Bucket versions | Versioning must be off or expire noncurrent versions in 1 day (`RAILWAY_DEPLOYMENT.md`) |
+| Temporary files | `os.MkdirTemp` per read, removed with `defer`; on a crash, the container's disk is discarded on restart |
+| Logs | Errors are logged by type only; no document fields, no tokens |
+| Sentry / PostHog | The service has no Sentry or analytics. The website must keep both off the ID check pages (web UI work) |
+| Browser storage | The website must not put photos or tokens in local or session storage (web UI work) |
+| URLs | The handoff token is in the URL fragment, never sent to a server |
+| Caches and queues | None; processing is synchronous inside the submit request |
+
+## Deletion on request
+
+- **Cancel** (person): the photos are deleted on the next worker run.
+- **Account deletion**: deletion is soft (an `account_deletions` row), so the
+  worker closes every open session of a deleted account (open ones cancelled,
+  submitted ones rejected with `account_deleted`) and deletes their photos on
+  its next run (`TestNativeIdentityDeletedAccountsLoseTheirPhotos`). Session
+  metadata then follows the account-deletion policy. **Counsel:** confirm
+  whether it should be erased as well.
+- **Legal hold**: not implemented for native sessions. The existing
+  `identity_verification_holds` covers vendor checks only. Follow-up before
+  launch if counsel requires holds.
