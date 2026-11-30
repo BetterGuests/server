@@ -29,7 +29,8 @@ const detailColumns = `b.id, b.listing_id, b.guest_id, l.host_id, b.status, b.st
 	COALESCE(p.amount_cents, 0),
 	EXISTS (SELECT 1 FROM app.listing_suspensions s WHERE s.listing_id = b.listing_id AND s.lifted_at IS NULL),
 	l.time_zone, COALESCE(b.decline_reason, ''), b.cleaning_fee_cents,
-	COALESCE(b.stay_cents, (b.ends_on - b.starts_on) * COALESCE(b.nightly_price_cents, l.nightly_price_cents, 0))`
+	COALESCE(b.stay_cents, (b.ends_on - b.starts_on) * COALESCE(b.nightly_price_cents, l.nightly_price_cents, 0)),
+	COALESCE(b.verification_level, '')`
 
 const detailFrom = `FROM app.bookings b
 	JOIN app.listings l ON l.id = b.listing_id
@@ -84,8 +85,8 @@ func (store *PostgresBookingStore) Create(ctx context.Context, actingUserID stri
 		var totalCents int
 		err := tx.QueryRow(
 			ctx,
-			`INSERT INTO app.bookings (id, listing_id, guest_id, status, starts_on, ends_on, created_at, verification_id)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			`INSERT INTO app.bookings (id, listing_id, guest_id, status, starts_on, ends_on, created_at, verification_id, verification_level)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''))
 			 RETURNING COALESCE(stay_cents, 0) + cleaning_fee_cents`,
 			booking.ID,
 			booking.ListingID,
@@ -95,6 +96,7 @@ func (store *PostgresBookingStore) Create(ctx context.Context, actingUserID stri
 			booking.EndsOn,
 			booking.CreatedAt,
 			booking.VerificationID,
+			booking.VerificationLevel,
 		).Scan(&totalCents)
 
 		var pgError *pgconn.PgError
@@ -240,6 +242,7 @@ func scanDetail(row pgx.Row) (Detail, error) {
 		&detail.Nights, &detail.NightlyPriceCents, &detail.Currency, &detail.PaymentStatus, &chargedCents,
 		&detail.ListingPaused, &detail.ListingTimeZone, &detail.DeclineReason, &detail.CleaningFeeCents,
 		&detail.StayCents,
+		&detail.VerificationLevel,
 	)
 	if err != nil {
 		return Detail{}, err

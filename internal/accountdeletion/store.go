@@ -78,7 +78,13 @@ func (store *PostgresAccountDeletionStore) DeleteData(ctx context.Context, accou
 		emails = []string{}
 	}
 	err := store.asUser(ctx, accountID, "delete account data", func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `SELECT app.delete_account_data($1)`, emails)
+		if _, err := tx.Exec(ctx, `SELECT app.delete_account_data($1)`, emails); err != nil {
+			return err
+		}
+		// Progressive verification's phone and card hashes go too, except for
+		// a banned account: keeping those is what stops a banned guest from
+		// returning, a fraud-prevention purpose privacy laws allow.
+		_, err := tx.Exec(ctx, `DELETE FROM app.account_identifiers WHERE account_id = $1 AND NOT app.is_banned($1)`, accountID)
 		return err
 	})
 	var pgError *pgconn.PgError

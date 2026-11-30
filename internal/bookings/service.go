@@ -32,7 +32,37 @@ var (
 	ErrListingPaused        = errors.New("this listing is not taking bookings right now")
 	ErrTripOverlaps         = errors.New("you already have a trip on these dates")
 	ErrStayTooShort         = errors.New("this place needs a longer stay")
+	// ErrBookingRefused is deliberately vague: it covers an account linked to
+	// a banned one, and says nothing about whose.
+	ErrBookingRefused = errors.New("we can't take this booking; contact support if you think this is a mistake")
 )
+
+// StepsRequiredError lists what a guest must still do before booking
+// ("phone", "agreement", "id_check"), in order.
+type StepsRequiredError struct{ Missing []string }
+
+func (steps *StepsRequiredError) Error() string {
+	return "finish verifying your account before booking: " + strings.Join(steps.Missing, ", ")
+}
+
+// Admission is the gate's answer for a booking it lets through.
+type Admission struct {
+	Level          string
+	VerificationID *uuid.UUID
+}
+
+// LinkChecker reports a guest whose phone or card is on a banned account.
+// At approval that refuses the booking without saying why (ErrBookingRefused).
+type LinkChecker interface {
+	LinkedToBan(ctx context.Context, accountID uuid.UUID) (bool, error)
+}
+
+// GuestGate decides, on the server, whether a guest may make this booking
+// (progressive verification, internal/trust). Without one, the old rule
+// applies: every guest needs a current ID check.
+type GuestGate interface {
+	Admit(ctx context.Context, guestID, listingID uuid.UUID, startsOn, endsOn time.Time) (Admission, error)
+}
 
 type VerificationChecker interface {
 	CurrentVerificationID(ctx context.Context, accountID uuid.UUID) (uuid.UUID, bool, error)
@@ -54,6 +84,8 @@ type BookingService struct {
 	store     BookingStore
 	details   DetailStore
 	verified  VerificationChecker
+	gate      GuestGate
+	links     LinkChecker
 	publisher Publisher
 	payments  PaymentHold
 	bans      BanChecker
@@ -67,6 +99,19 @@ func NewBookingService(store BookingStore) *BookingService {
 
 func (service *BookingService) WithVerification(checker VerificationChecker) *BookingService {
 	service.verified = checker
+	return service
+}
+
+// WithGate turns on progressive verification: the gate replaces the
+// every-guest ID rule for new bookings.
+func (service *BookingService) WithGate(gate GuestGate) *BookingService {
+	service.gate = gate
+	return service
+}
+
+// WithLinkCheck refuses approval for a guest linked to a banned account.
+func (service *BookingService) WithLinkCheck(links LinkChecker) *BookingService {
+	service.links = links
 	return service
 }
 
@@ -112,7 +157,15 @@ func (service *BookingService) CreateBooking(
 	}
 
 	var verificationID *uuid.UUID
-	if service.verified != nil {
+	level := ""
+	switch {
+	case service.gate != nil:
+		admission, err := service.gate.Admit(ctx, guestID, input.ListingID, input.StartsOn, input.EndsOn)
+		if err != nil {
+			return Booking{}, err
+		}
+		verificationID, level = admission.VerificationID, admission.Level
+	case service.verified != nil:
 		id, current, err := service.verified.CurrentVerificationID(ctx, guestID)
 		if err != nil {
 			return Booking{}, fmt.Errorf("check verification: %w", err)
@@ -124,14 +177,15 @@ func (service *BookingService) CreateBooking(
 	}
 
 	booking := Booking{
-		VerificationID: verificationID,
-		ID:             service.newID(),
-		ListingID:      input.ListingID,
-		GuestID:        guestID,
-		Status:         StatusRequested,
-		StartsOn:       input.StartsOn,
-		EndsOn:         input.EndsOn,
-		CreatedAt:      service.now().UTC(),
+		VerificationID:    verificationID,
+		VerificationLevel: level,
+		ID:                service.newID(),
+		ListingID:         input.ListingID,
+		GuestID:           guestID,
+		Status:            StatusRequested,
+		StartsOn:          input.StartsOn,
+		EndsOn:            input.EndsOn,
+		CreatedAt:         service.now().UTC(),
 
 		ExpectedTotalCents: input.ExpectedTotalCents,
 	}
@@ -240,6 +294,15 @@ func (service *BookingService) Approve(ctx context.Context, hostID, bookingID uu
 	}
 	if err := service.refuseBannedGuest(ctx, detail.GuestID); err != nil {
 		return Detail{}, err
+	}
+	if service.links != nil {
+		linked, err := service.links.LinkedToBan(ctx, detail.GuestID)
+		if err != nil {
+			return Detail{}, fmt.Errorf("check guest links: %w", err)
+		}
+		if linked {
+			return Detail{}, ErrBookingRefused
+		}
 	}
 	switch detail.Status {
 	case StatusRequested:

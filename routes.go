@@ -32,6 +32,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/stays"
 	"github.com/BetterGuests/BetterGuests-Server/internal/teamevents"
 	"github.com/BetterGuests/BetterGuests-Server/internal/testskip"
+	"github.com/BetterGuests/BetterGuests-Server/internal/trust"
 	"github.com/BetterGuests/BetterGuests-Server/internal/usermap"
 	"github.com/BetterGuests/BetterGuests-Server/internal/verification"
 	"github.com/BetterGuests/BetterGuests-Server/internal/waitlist"
@@ -52,6 +53,7 @@ type routeDeps struct {
 	cashback            *cashback.HTTPHandler
 	verification        *verification.HTTPHandler
 	identity            *identityproxy.HTTPHandler
+	trust               *trust.HTTPHandler
 	payments            *payments.HTTPHandler
 	payouts             *settlements.HTTPHandler
 	compliance          *compliance.HTTPHandler
@@ -230,6 +232,17 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 		api.Handle("GET /api/v1/admin/identity/reviews/{session_id}/documents/{document_id}", perAccountFunc(idReviewBudget, deps.identity.ReviewPhoto))
 		api.Handle("POST /api/v1/admin/identity/reviews/{session_id}/decision", perAccountFunc(idReviewBudget, deps.identity.Decide))
 		api.Handle("POST /api/v1/admin/identity/reviews/{session_id}/hold", perAccountFunc(idReviewBudget, deps.identity.LegalHold))
+	}
+	if deps.trust != nil {
+		// Progressive guest verification (docs/trust/PROGRESSIVE_VERIFICATION.md).
+		// Mounted only when GUEST_VERIFICATION=progressive.
+		api.HandleFunc("GET /api/v1/trust/status", deps.trust.Status)
+		api.Handle("POST /api/v1/trust/phone", perAccountFunc(idSessionBudget, deps.trust.SyncPhone))
+		api.Handle("POST /api/v1/trust/agreement", perAccountFunc(idSessionBudget, deps.trust.AcceptAgreement))
+		api.Handle("GET /api/v1/trust/requirements", perAccountFunc(accountWritesBudget, deps.trust.Requirements))
+		api.HandleFunc("GET /api/v1/listings/{listing_id}/guest-id-requirement", deps.trust.ListingRequirement)
+		api.Handle("PUT /api/v1/listings/{listing_id}/guest-id-requirement", perAccount(accountWritesBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.trust.ListingRequirement))))
+		api.Handle("PUT /api/v1/admin/accounts/{account_id}/id-requirement", perAccountFunc(idReviewBudget, deps.trust.TeamRequirement))
 	}
 	if deps.pms != nil {
 		api.HandleFunc("GET /api/v1/hosting/pms/providers", deps.pms.Providers)

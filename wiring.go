@@ -45,6 +45,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/teamevents"
 	"github.com/BetterGuests/BetterGuests-Server/internal/testskip"
 	"github.com/BetterGuests/BetterGuests-Server/internal/timezones"
+	"github.com/BetterGuests/BetterGuests-Server/internal/trust"
 	"github.com/BetterGuests/BetterGuests-Server/internal/usermap"
 	"github.com/BetterGuests/BetterGuests-Server/internal/verification"
 	"github.com/BetterGuests/BetterGuests-Server/internal/waitlist"
@@ -170,6 +171,15 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		WithPublisher(tripPublisher).
 		WithPayments(paymentService).
 		WithBans(banStore)
+	trustService, err := buildTrust(pool, clerkPhones{accounts: accountStore, fetcher: nameFetcher}, currentVerifier)
+	if err != nil {
+		return routeDeps{}, fmt.Errorf("guest verification configuration: %w", err)
+	}
+	var trustHandler *trust.HTTPHandler
+	if trustService != nil {
+		bookingService.WithGate(trustService).WithLinkCheck(trustService)
+		trustHandler = trust.NewHTTPHandler(trustService)
+	}
 
 	objectStore, err := cashback.NewObjectStoreFromEnv()
 	if err != nil {
@@ -259,6 +269,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 	}
 	return routeDeps{
 		identity:            identityHandler,
+		trust:               trustHandler,
 		accountDeletion:     accountdeletion.NewHTTPHandler(accountDeletionService),
 		accountDeletionJobs: accountDeletionService,
 		database:            pool,
