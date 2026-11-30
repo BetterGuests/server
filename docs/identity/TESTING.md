@@ -165,10 +165,10 @@ skips there.
 | Face code never linked into the main API | `TestTheMainAPINeverLinksFaceComparison` |
 
 Results: the full suite passed against a throwaway local PostgreSQL with every
-migration through 00088, using the same roles and variables as
+migration through 00090, using the same roles and variables as
 `go run ./cmd/dev test` (Docker wasn't available, so that command itself wasn't
 run). `-race` passed for `internal/identity`, `internal/identityproxy`,
-`internal/facematch` and `cmd/identity`. 00088's down and up steps were applied
+`internal/facematch` and `cmd/identity`. 00090's down and up steps were applied
 by hand with selfie rows present. The Linux amd64 build succeeded; it was not run
 on Linux. `TestRealReadersOnSyntheticDocuments` with Tesseract 5.5.5 failed its
 passport MRZ case (composite check digit) identically on unchanged `main`.

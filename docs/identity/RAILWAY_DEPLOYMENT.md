@@ -74,7 +74,7 @@ The build command is
   runs on every build, flag on or off, so a build needs GitHub to be reachable
   and the files unchanged. A failed build leaves the running deployment in place.
 - The binary grows by about 39 MB. No apt packages or cgo are needed.
-- Apply migration `00088_native_identity_face_match.sql` before this code runs.
+- Apply migration `00090_native_identity_face_match.sql` before this code runs.
 - Turning on: close the gates, ship the website's selfie step and disclosure,
   then set `IDENTITY_FACE_MATCH=true`. The log shows `Face comparison is on`.
   A bad value or unusable models stops the service.
