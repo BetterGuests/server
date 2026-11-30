@@ -178,6 +178,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 	var trustHandler *trust.HTTPHandler
 	if trustService != nil {
 		bookingService.WithGate(trustService).WithLinkCheck(trustService)
+		paymentService.WithCardRecorder(trustService)
 		trustHandler = trust.NewHTTPHandler(trustService)
 	}
 

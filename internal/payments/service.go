@@ -45,6 +45,7 @@ type PaymentService struct {
 	controller IntentController
 	refunds    RefundReader
 	publisher  Publisher
+	cards      CardRecorder
 	currency   string
 	now        func() time.Time
 	newID      func() uuid.UUID
@@ -89,6 +90,41 @@ func (service *PaymentService) WithController(controller IntentController) *Paym
 func (service *PaymentService) WithRefundReader(refunds RefundReader) *PaymentService {
 	service.refunds = refunds
 	return service
+}
+
+// CardRecorder keeps a keyed hash of a held card's fingerprint, so a banned
+// guest's card is recognized on a new account (internal/trust).
+type CardRecorder interface {
+	RecordCard(ctx context.Context, accountID uuid.UUID, fingerprint string)
+}
+
+// cardFingerprinter is implemented by gateways that can read the card
+// behind a payment (StripeGateway).
+type cardFingerprinter interface {
+	CardFingerprint(ctx context.Context, intentID string) (string, error)
+}
+
+func (service *PaymentService) WithCardRecorder(cards CardRecorder) *PaymentService {
+	service.cards = cards
+	return service
+}
+
+func (service *PaymentService) recordCard(ctx context.Context, event Event) {
+	if service.cards == nil {
+		return
+	}
+	reader, ok := service.parser.(cardFingerprinter)
+	if !ok {
+		return
+	}
+	fingerprint, err := reader.CardFingerprint(ctx, event.IntentID)
+	if err != nil || fingerprint == "" {
+		if err != nil {
+			slog.Warn("Could not read the card behind a hold", "error", err)
+		}
+		return
+	}
+	service.cards.RecordCard(ctx, event.GuestID, fingerprint)
 }
 
 func (service *PaymentService) WithPublisher(publisher Publisher) *PaymentService {
@@ -182,6 +218,10 @@ func (service *PaymentService) StartCheckout(ctx context.Context, guestID, booki
 		GuestID:        guestID,
 		IdempotencyKey: "booking-" + bookingID.String() + "-" + fmt.Sprint(amount) + "-" + fmt.Sprint(holdOnly),
 		ManualCapture:  holdOnly,
+		ChallengeCard:  quote.VerificationLevel == "id_check",
+	}
+	if request.ChallengeCard {
+		request.IdempotencyKey += "-3ds"
 	}
 	var earlier IntentState
 	reusable := false
@@ -381,6 +421,9 @@ func (service *PaymentService) HandleWebhook(ctx context.Context, signature stri
 		if err := service.returnStrandedCharge(ctx, event); err != nil {
 			return err
 		}
+	}
+	if status == StatusAuthorized {
+		service.recordCard(ctx, event)
 	}
 	service.announce(ctx, event, status)
 	return nil

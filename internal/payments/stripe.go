@@ -47,6 +47,15 @@ func (gateway *StripeGateway) newIntent(ctx context.Context, params IntentParams
 	if params.ManualCapture {
 		request.CaptureMethod = stripe.String(string(stripe.PaymentIntentCaptureMethodManual))
 	}
+	if params.ChallengeCard {
+		// Ask the bank to challenge the cardholder. The bank decides; Stripe
+		// reports the outcome on the charge (three_d_secure.result).
+		request.PaymentMethodOptions = &stripe.PaymentIntentPaymentMethodOptionsParams{
+			Card: &stripe.PaymentIntentPaymentMethodOptionsCardParams{
+				RequestThreeDSecure: stripe.String(string(stripe.PaymentIntentPaymentMethodOptionsCardRequestThreeDSecureChallenge)),
+			},
+		}
+	}
 	request.Context = ctx
 	request.AddMetadata(MetadataBookingID, params.BookingID.String())
 	request.AddMetadata(MetadataGuestID, params.GuestID.String())
@@ -223,4 +232,21 @@ func refundSource(metadata map[string]string) string {
 		}
 	}
 	return ""
+}
+
+// CardFingerprint reads the fingerprint of the card behind a payment. Stripe
+// gives the same fingerprint for the same card number within one account.
+// Only a keyed hash of it is stored (internal/trust).
+func (gateway *StripeGateway) CardFingerprint(ctx context.Context, intentID string) (string, error) {
+	params := &stripe.PaymentIntentParams{}
+	params.Context = ctx
+	params.AddExpand("payment_method")
+	intent, err := gateway.client().Get(intentID, params)
+	if err != nil {
+		return "", fmt.Errorf("stripe get payment intent: %w", err)
+	}
+	if intent.PaymentMethod == nil || intent.PaymentMethod.Card == nil {
+		return "", nil
+	}
+	return intent.PaymentMethod.Card.Fingerprint, nil
 }
