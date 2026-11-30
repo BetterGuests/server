@@ -201,6 +201,8 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 		api.Handle("POST /api/v1/listings/{listing_id}/calendar-sync/feeds/{feed_id}/refresh", perAccount(calendarSyncBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.calendars.Refresh))))
 		api.Handle("DELETE /api/v1/listings/{listing_id}/calendar-sync/feeds/{feed_id}", deps.compliance.RequireAdult(http.HandlerFunc(deps.calendars.RemoveFeed)))
 		api.Handle("POST /api/v1/listings/{listing_id}/calendar-sync/link", perAccount(calendarSyncBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.calendars.ResetLink))))
+		api.Handle("POST /api/v1/listings/{listing_id}/calendar-sync/blocks", perAccount(calendarSyncBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.calendars.Block))))
+		api.Handle("DELETE /api/v1/listings/{listing_id}/calendar-sync/blocks/{block_id}", deps.compliance.RequireAdult(http.HandlerFunc(deps.calendars.Unblock)))
 	}
 	if deps.identity != nil {
 		// Native ID check (docs/identity/API_REFERENCE.md). Mounted only when

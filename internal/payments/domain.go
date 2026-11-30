@@ -108,6 +108,7 @@ type Event struct {
 	BookingID  uuid.UUID
 	GuestID    uuid.UUID
 	OccurredAt time.Time
+	TestMode   bool
 	Dispute    *Dispute
 	Refund     *RefundNotice
 }

@@ -93,6 +93,39 @@ func (handler *HTTPHandler) ResetLink(w http.ResponseWriter, r *http.Request) {
 	respond(w, overview, err)
 }
 
+func (handler *HTTPHandler) Block(w http.ResponseWriter, r *http.Request) {
+	hostID, listingID, ok := hostAndListing(w, r)
+	if !ok {
+		return
+	}
+	var request struct {
+		StartsOn string `json:"starts_on"`
+		EndsOn   string `json:"ends_on"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBytes))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil || decoder.Decode(&struct{}{}) != io.EOF {
+		write(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON request"})
+		return
+	}
+	overview, err := handler.manager.Block(r.Context(), hostID, listingID, request.StartsOn, request.EndsOn)
+	respond(w, overview, err)
+}
+
+func (handler *HTTPHandler) Unblock(w http.ResponseWriter, r *http.Request) {
+	hostID, listingID, ok := hostAndListing(w, r)
+	if !ok {
+		return
+	}
+	blockID, err := uuid.Parse(r.PathValue("block_id"))
+	if err != nil {
+		writeError(w, ErrBlockNotFound)
+		return
+	}
+	overview, err := handler.manager.Unblock(r.Context(), hostID, listingID, blockID)
+	respond(w, overview, err)
+}
+
 func hostAndListing(w http.ResponseWriter, r *http.Request) (uuid.UUID, uuid.UUID, bool) {
 	hostID, ok := accounts.UserID(r.Context())
 	if !ok {
@@ -144,6 +177,10 @@ func writeError(w http.ResponseWriter, err error) {
 		{ErrUnreachable, http.StatusUnprocessableEntity},
 		{ErrNotACalendar, http.StatusUnprocessableEntity},
 		{ErrTooLarge, http.StatusUnprocessableEntity},
+		{ErrInvalidDates, http.StatusBadRequest},
+		{ErrDatesBooked, http.StatusConflict},
+		{ErrAlreadyBlocked, http.StatusConflict},
+		{ErrBlockNotFound, http.StatusNotFound},
 	}
 	for _, entry := range statuses {
 		if errors.Is(err, entry.known) {

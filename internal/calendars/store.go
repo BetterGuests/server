@@ -50,9 +50,10 @@ func (store *PostgresCalendarStore) Overview(ctx context.Context, hostID, listin
 		}
 		var err error
 		overview.Blocks, err = readBlocks(ctx, tx, `
-			SELECT f.name, b.starts_on, b.ends_on
+			SELECT CASE WHEN b.feed_id IS NULL THEN b.id::text ELSE '' END,
+			       coalesce(f.name, 'Blocked by you'), b.starts_on, b.ends_on
 			FROM app.listing_calendar_blocks b
-			JOIN app.listing_calendar_feeds f ON f.id = b.feed_id
+			LEFT JOIN app.listing_calendar_feeds f ON f.id = b.feed_id
 			WHERE b.listing_id = $1 AND b.ends_on >= $2
 			ORDER BY b.starts_on, f.name
 			LIMIT 500`, listingID, today)
@@ -60,7 +61,7 @@ func (store *PostgresCalendarStore) Overview(ctx context.Context, hostID, listin
 			return err
 		}
 		overview.Conflicts, err = readBlocks(ctx, tx, `
-			SELECT f.name, b.starts_on, b.ends_on
+			SELECT '', f.name, b.starts_on, b.ends_on
 			FROM app.listing_calendar_blocks b
 			JOIN app.listing_calendar_feeds f ON f.id = b.feed_id
 			WHERE b.listing_id = $1 AND b.ends_on >= $2
@@ -109,12 +110,12 @@ func readBlocks(ctx context.Context, tx pgx.Tx, query string, listingID uuid.UUI
 	defer rows.Close()
 	blocks := []Block{}
 	for rows.Next() {
-		var name string
+		var id, name string
 		var startsOn, endsOn time.Time
-		if err := rows.Scan(&name, &startsOn, &endsOn); err != nil {
+		if err := rows.Scan(&id, &name, &startsOn, &endsOn); err != nil {
 			return nil, fmt.Errorf("read blocked dates: %w", err)
 		}
-		blocks = append(blocks, Block{FeedName: name, StartsOn: startsOn.Format(time.DateOnly), EndsOn: endsOn.Format(time.DateOnly)})
+		blocks = append(blocks, Block{ID: id, FeedName: name, StartsOn: startsOn.Format(time.DateOnly), EndsOn: endsOn.Format(time.DateOnly)})
 	}
 	return blocks, rows.Err()
 }

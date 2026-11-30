@@ -23,6 +23,7 @@ type Range struct {
 }
 
 type Block struct {
+	ID       string `json:"id,omitempty"`
 	FeedName string `json:"feed_name"`
 	StartsOn string `json:"starts_on"`
 	EndsOn   string `json:"ends_on"`
@@ -55,6 +56,8 @@ type Store interface {
 	AddFeed(ctx context.Context, hostID, listingID uuid.UUID, feed Feed, blocks []Range, syncedAt time.Time) error
 	Feed(ctx context.Context, hostID, listingID, feedID uuid.UUID) (Feed, error)
 	RemoveFeed(ctx context.Context, hostID, listingID, feedID uuid.UUID) error
+	AddHostBlock(ctx context.Context, hostID, listingID uuid.UUID, dates Range) error
+	RemoveHostBlock(ctx context.Context, hostID, listingID, blockID uuid.UUID) error
 	ReplaceBlocks(ctx context.Context, due DueFeed, blocks []Range, syncedAt time.Time) error
 	RecordFailure(ctx context.Context, due DueFeed, reason string, attemptedAt time.Time) error
 	ClaimDue(ctx context.Context, notAttemptedSince time.Time, limit int) ([]DueFeed, error)
@@ -71,6 +74,8 @@ type Manager interface {
 	Refresh(ctx context.Context, hostID, listingID, feedID uuid.UUID) (Overview, error)
 	RemoveFeed(ctx context.Context, hostID, listingID, feedID uuid.UUID) (Overview, error)
 	ResetLink(ctx context.Context, hostID, listingID uuid.UUID) (Overview, error)
+	Block(ctx context.Context, hostID, listingID uuid.UUID, startsOn, endsOn string) (Overview, error)
+	Unblock(ctx context.Context, hostID, listingID, blockID uuid.UUID) (Overview, error)
 	Export(ctx context.Context, token string) ([]byte, error)
 }
 
@@ -103,4 +108,8 @@ var (
 	ErrUnreachable     = errors.New("we could not open that calendar link")
 	ErrNotACalendar    = errors.New("that link is not a calendar we can read")
 	ErrTooLarge        = errors.New("that calendar is too large")
+	ErrInvalidDates    = errors.New("pick dates from today up to two years ahead")
+	ErrDatesBooked     = errors.New("a booking is already on those dates")
+	ErrAlreadyBlocked  = errors.New("you already blocked some of those dates")
+	ErrBlockNotFound   = errors.New("blocked dates not found")
 )

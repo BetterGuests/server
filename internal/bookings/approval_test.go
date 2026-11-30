@@ -466,3 +466,19 @@ func TestARequestFromABannedGuestCannotBeApprovedEvenOnARetry(t *testing.T) {
 		}
 	}
 }
+
+type releasedHoldStub struct{ *holdStub }
+
+func (releasedHoldStub) Released(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
+	return true, nil
+}
+
+func TestApproveSaysTheHoldWasReleasedWhenTheGuestGotThereFirst(t *testing.T) {
+	service, _, hold, detail := holdFixture("authorized")
+	hold.captureErr = errors.New("payment intent is canceled")
+	service.WithPayments(releasedHoldStub{hold})
+
+	if _, err := service.Approve(context.Background(), detail.HostID, detail.ID); !errors.Is(err, ErrHoldReleased) {
+		t.Fatalf("expected ErrHoldReleased, got %v", err)
+	}
+}

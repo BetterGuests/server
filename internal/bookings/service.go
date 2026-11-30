@@ -24,6 +24,8 @@ var (
 	ErrNotCancellable       = errors.New("booking can no longer be cancelled")
 	ErrPaymentNotAuthorized = errors.New("the guest has not put a card on hold for this booking")
 	ErrCaptureFailed        = errors.New("the payment could not be completed")
+	ErrHoldReleased         = errors.New("the card hold was released, most likely because the guest cancelled")
+	ErrOwnListing           = errors.New("this is your own place, so block the dates instead of booking them")
 	ErrStayAlreadyStarted   = errors.New("the check-in date has passed, so this booking can no longer be approved")
 	ErrGuestBanned          = errors.New("this guest is suspended, so the booking cannot be approved")
 	ErrReleaseFailed        = errors.New("we could not release the card, so the booking was not cancelled")
@@ -238,11 +240,31 @@ func (service *BookingService) Approve(ctx context.Context, hostID, bookingID uu
 	}
 	if service.payments != nil {
 		if err := service.payments.Capture(ctx, hostID, bookingID); err != nil {
+			if service.holdReleased(ctx, hostID, bookingID) {
+				return Detail{}, ErrHoldReleased
+			}
 			slog.Error("Capture held payment", "error", err)
 			return Detail{}, ErrCaptureFailed
 		}
 	}
 	return service.finish(ctx, hostID, bookingID, detail.GuestID)
+}
+
+type releaseChecker interface {
+	Released(ctx context.Context, actorID, bookingID uuid.UUID) (bool, error)
+}
+
+func (service *BookingService) holdReleased(ctx context.Context, hostID, bookingID uuid.UUID) bool {
+	checker, ok := service.payments.(releaseChecker)
+	if !ok {
+		return false
+	}
+	released, err := checker.Released(ctx, hostID, bookingID)
+	if err != nil {
+		slog.Warn("Check whether the card hold was released", "error", err, "booking_id", bookingID)
+		return false
+	}
+	return released
 }
 
 func (service *BookingService) refuseBannedGuest(ctx context.Context, guestID uuid.UUID) error {

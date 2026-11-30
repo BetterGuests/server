@@ -38,6 +38,7 @@ type bookingEvent struct {
 }
 
 type PaymentService struct {
+	checkouts  checkoutTurns
 	store      Store
 	intents    IntentCreator
 	parser     EventParser
@@ -119,6 +120,18 @@ func (service *PaymentService) recordCharge(ctx context.Context, bookingID uuid.
 	}
 }
 
+func (service *PaymentService) Released(ctx context.Context, actorID, bookingID uuid.UUID) (bool, error) {
+	hold, found, err := service.store.HoldForBooking(ctx, actorID, bookingID)
+	if err != nil || !found || service.controller == nil {
+		return false, err
+	}
+	intent, exists, err := service.controller.Lookup(ctx, hold.IntentID)
+	if err != nil || !exists {
+		return false, err
+	}
+	return intent.Status == StatusCanceled, nil
+}
+
 func (service *PaymentService) Release(ctx context.Context, actorID, bookingID uuid.UUID) error {
 	hold, found, err := service.store.HoldForBooking(ctx, actorID, bookingID)
 	if err != nil || !found {
@@ -131,6 +144,9 @@ func (service *PaymentService) Release(ctx context.Context, actorID, bookingID u
 }
 
 func (service *PaymentService) StartCheckout(ctx context.Context, guestID, bookingID uuid.UUID) (CheckoutResult, error) {
+	done := service.checkouts.wait(checkoutKey{guestID: guestID, bookingID: bookingID})
+	defer done()
+
 	quote, err := service.store.QuoteBooking(ctx, guestID, bookingID)
 	if err != nil {
 		return CheckoutResult{}, err
@@ -497,7 +513,7 @@ func (service *PaymentService) recheckRefund(ctx context.Context, sent SentRefun
 
 func reportUnmatched(ctx context.Context, event Event, status Status) {
 	level := slog.LevelWarn
-	if status == StatusAuthorized || status == StatusSucceeded {
+	if !event.TestMode && (status == StatusAuthorized || status == StatusSucceeded) {
 		level = slog.LevelError
 	}
 	slog.Log(ctx, level, "Stripe event matches no recorded payment",

@@ -156,7 +156,7 @@ func (gateway *StripeGateway) ParseEvent(body []byte, signature string) (Event, 
 		return Event{}, fmt.Errorf("%w: %v", ErrInvalidSignature, err)
 	}
 
-	parsed := Event{ID: event.ID, Type: string(event.Type), OccurredAt: time.Unix(event.Created, 0).UTC()}
+	parsed := Event{ID: event.ID, Type: string(event.Type), OccurredAt: time.Unix(event.Created, 0).UTC(), TestMode: !event.Livemode}
 	if isDisputeEvent(parsed.Type) {
 		var dispute stripe.Dispute
 		if err := json.Unmarshal(event.Data.Raw, &dispute); err != nil {

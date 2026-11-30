@@ -119,6 +119,47 @@ func TestSyncedDatesBlockBookingsAndOurBookingsAreExported(t *testing.T) {
 		t.Fatalf("freed dates stayed blocked: %v", err)
 	}
 
+	day := func(offset int) string { return first.AddDate(0, 0, offset).Format(time.DateOnly) }
+	if _, err := service.Block(ctx, hostID, listing.ID, day(3), day(5)); !errors.Is(err, ErrDatesBooked) {
+		t.Fatalf("blocking over a booking: %v", err)
+	}
+	blocked, err := service.Block(ctx, hostID, listing.ID, day(20), day(23))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mine string
+	for _, block := range blocked.Blocks {
+		if block.ID != "" {
+			mine = block.ID
+		}
+	}
+	if mine == "" {
+		t.Fatalf("the host block has no id: %+v", blocked.Blocks)
+	}
+	if _, err := service.Block(ctx, hostID, listing.ID, day(22), day(24)); !errors.Is(err, ErrAlreadyBlocked) {
+		t.Fatalf("blocking twice: %v", err)
+	}
+	if _, err := book(21, 22); !errors.Is(err, bookings.ErrBookingOverlaps) {
+		t.Fatalf("booking over a host block: %v", err)
+	}
+	if exported, err := service.Export(ctx, reset.ExportToken); err != nil || !strings.Contains(string(exported), mine) {
+		t.Fatalf("host block missing from the export: %v", err)
+	}
+	if _, err := bookingService.CreateBooking(ctx, hostID, bookings.CreateBookingInput{
+		ListingID: listing.ID, StartsOn: first.AddDate(0, 0, 30), EndsOn: first.AddDate(0, 0, 32),
+	}); !errors.Is(err, bookings.ErrOwnListing) {
+		t.Fatalf("host booking own place: %v", err)
+	}
+	if _, err := service.Unblock(ctx, uuid.New(), listing.ID, uuid.MustParse(mine)); !errors.Is(err, ErrListingNotFound) {
+		t.Fatalf("a stranger unblocked dates: %v", err)
+	}
+	if _, err := service.Unblock(ctx, hostID, listing.ID, uuid.MustParse(mine)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := book(21, 22); err != nil {
+		t.Fatalf("unblocked dates stayed blocked: %v", err)
+	}
+
 	removed, err := service.RemoveFeed(ctx, hostID, listing.ID, added.Feeds[0].ID)
 	if err != nil || len(removed.Feeds) != 0 || len(removed.Blocks) != 0 {
 		t.Fatalf("removed %+v, error %v", removed, err)

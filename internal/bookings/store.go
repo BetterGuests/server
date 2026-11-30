@@ -65,6 +65,17 @@ func (store *PostgresBookingStore) Create(ctx context.Context, actingUserID stri
 			return fmt.Errorf("ensure guest account: %w", err)
 		}
 
+		var own bool
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM app.listings WHERE id = $1 AND host_id = $2)`,
+			booking.ListingID, booking.GuestID,
+		).Scan(&own); err != nil {
+			return fmt.Errorf("check listing owner: %w", err)
+		}
+		if own {
+			return ErrOwnListing
+		}
+
 		_, err := tx.Exec(
 			ctx,
 			`INSERT INTO app.bookings (id, listing_id, guest_id, status, starts_on, ends_on, created_at, verification_id)
