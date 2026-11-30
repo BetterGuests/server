@@ -39,7 +39,7 @@ func (store *PostgresCancellationStore) Booking(ctx context.Context, actorID, bo
 			`SELECT b.id, b.listing_id, l.title, b.guest_id, l.host_id, b.status, b.starts_on,
 			        to_char(l.check_in_time, 'HH24:MI'), l.time_zone, b.decided_at,
 			        COALESCE(p.amount_cents, 0), COALESCE(p.guest_fee_cents, 0), COALESCE(p.currency, 'usd'), COALESCE(p.status, ''),
-			        COALESCE(p.stripe_payment_intent_id, '')
+			        COALESCE(p.stripe_payment_intent_id, ''), b.cleaning_fee_cents
 			 FROM app.bookings b
 			 JOIN app.listings l ON l.id = b.listing_id
 			 LEFT JOIN app.payments p ON p.booking_id = b.id
@@ -49,6 +49,7 @@ func (store *PostgresCancellationStore) Booking(ctx context.Context, actorID, bo
 			&booking.BookingID, &booking.ListingID, &booking.ListingTitle, &booking.GuestID, &booking.HostID,
 			&booking.Status, &booking.StartsOn, &booking.CheckInTime, &booking.TimeZone, &booking.ApprovedAt,
 			&booking.AmountCents, &booking.GuestFeeCents, &booking.Currency, &booking.PaymentStatus, &booking.PaymentIntentID,
+			&booking.CleaningFeeCents,
 		); err != nil {
 			return err
 		}
@@ -207,7 +208,7 @@ func (store *PostgresCancellationStore) TeamReports(ctx context.Context, adminID
 			        r.status, r.refund_cents, r.refund_status, COALESCE(r.resolution_note, ''), r.created_at,
 			        COALESCE(NULLIF(guest.display_name, ''), 'Guest'),
 			        COALESCE(NULLIF(l.host_name, ''), NULLIF(host.display_name, ''), 'Host'),
-			        r.guest_id <> $2 AND r.host_id <> $2, r.resolved_at
+			        r.guest_id <> $2 AND r.host_id <> $2, r.resolved_at, COALESCE(app.settlement_cleaning_fee(r.booking_id), 0)
 			 FROM app.stay_reports r
 			 LEFT JOIN app.bookings b ON b.id = r.booking_id
 			 LEFT JOIN app.listings l ON l.id = b.listing_id
@@ -226,7 +227,7 @@ func (store *PostgresCancellationStore) TeamReports(ctx context.Context, adminID
 				&report.BookingID, &report.GuestID, &report.HostID, &report.ListingTitle, &report.Details,
 				&report.AmountCents, &report.PaymentIntentID, &report.Status, &report.RefundCents,
 				&report.RefundStatus, &report.Note, &report.CreatedAt,
-				&report.GuestName, &report.HostName, &report.CanDecide, &report.ResolvedAt,
+				&report.GuestName, &report.HostName, &report.CanDecide, &report.ResolvedAt, &report.CleaningFeeCents,
 			); err != nil {
 				return err
 			}

@@ -28,7 +28,7 @@ const detailColumns = `b.id, b.listing_id, b.guest_id, l.host_id, b.status, b.st
 	(b.ends_on - b.starts_on), COALESCE(b.nightly_price_cents, l.nightly_price_cents, 0), l.currency, COALESCE(p.status, ''),
 	COALESCE(p.amount_cents, 0),
 	EXISTS (SELECT 1 FROM app.listing_suspensions s WHERE s.listing_id = b.listing_id AND s.lifted_at IS NULL),
-	l.time_zone, COALESCE(b.decline_reason, '')`
+	l.time_zone, COALESCE(b.decline_reason, ''), b.cleaning_fee_cents`
 
 const detailFrom = `FROM app.bookings b
 	JOIN app.listings l ON l.id = b.listing_id
@@ -217,13 +217,13 @@ func scanDetail(row pgx.Row) (Detail, error) {
 		&detail.GuestName, &detail.ListingTitle, &detail.ListingCity, &detail.ListingRegion,
 		&detail.HostName, &detail.HostAvatarURL,
 		&detail.Nights, &detail.NightlyPriceCents, &detail.Currency, &detail.PaymentStatus, &chargedCents,
-		&detail.ListingPaused, &detail.ListingTimeZone, &detail.DeclineReason,
+		&detail.ListingPaused, &detail.ListingTimeZone, &detail.DeclineReason, &detail.CleaningFeeCents,
 	)
 	if err != nil {
 		return Detail{}, err
 	}
 	detail.GuestVerified = detail.VerificationID != nil
-	detail.TotalCents = detail.Nights * detail.NightlyPriceCents
+	detail.TotalCents = detail.Nights*detail.NightlyPriceCents + detail.CleaningFeeCents
 	if chargedCents > 0 {
 		detail.TotalCents = chargedCents
 	}

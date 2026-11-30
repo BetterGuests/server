@@ -80,23 +80,24 @@ const (
 )
 
 type Booking struct {
-	BookingID       uuid.UUID
-	ListingID       uuid.UUID
-	ListingTitle    string
-	GuestID         uuid.UUID
-	HostID          uuid.UUID
-	Status          string
-	StartsOn        time.Time
-	CheckInTime     string
-	TimeZone        string
-	ApprovedAt      *time.Time
-	AmountCents     int
-	GuestFeeCents   int
-	Currency        string
-	PaymentStatus   string
-	PaymentIntentID string
-	Cancellation    *Cancellation
-	Report          *Report
+	BookingID        uuid.UUID
+	ListingID        uuid.UUID
+	ListingTitle     string
+	GuestID          uuid.UUID
+	HostID           uuid.UUID
+	Status           string
+	StartsOn         time.Time
+	CheckInTime      string
+	TimeZone         string
+	ApprovedAt       *time.Time
+	AmountCents      int
+	GuestFeeCents    int
+	CleaningFeeCents int
+	Currency         string
+	PaymentStatus    string
+	PaymentIntentID  string
+	Cancellation     *Cancellation
+	Report           *Report
 }
 
 type Cancellation struct {
@@ -128,24 +129,26 @@ type Report struct {
 
 type TeamReport struct {
 	Report
-	GuestName  string     `json:"guest_name"`
-	HostName   string     `json:"host_name"`
-	CanDecide  bool       `json:"can_decide"`
-	ResolvedAt *time.Time `json:"resolved_at,omitempty"`
+	GuestName        string     `json:"guest_name"`
+	HostName         string     `json:"host_name"`
+	CleaningFeeCents int        `json:"cleaning_fee_cents,omitempty"`
+	CanDecide        bool       `json:"can_decide"`
+	ResolvedAt       *time.Time `json:"resolved_at,omitempty"`
 }
 
 type Options struct {
-	BookingID      uuid.UUID     `json:"booking_id"`
-	Role           Role          `json:"role"`
-	CanCancel      bool          `json:"can_cancel"`
-	AmountCents    int           `json:"amount_cents"`
-	RefundCents    int           `json:"refund_cents"`
-	Currency       string        `json:"currency"`
-	FreeUntil      *time.Time    `json:"free_until,omitempty"`
-	CanReport      bool          `json:"can_report"`
-	ReportClosesAt *time.Time    `json:"report_closes_at,omitempty"`
-	Cancellation   *Cancellation `json:"cancellation,omitempty"`
-	Report         *Report       `json:"report,omitempty"`
+	BookingID        uuid.UUID     `json:"booking_id"`
+	Role             Role          `json:"role"`
+	CanCancel        bool          `json:"can_cancel"`
+	AmountCents      int           `json:"amount_cents"`
+	CleaningFeeCents int           `json:"cleaning_fee_cents,omitempty"`
+	RefundCents      int           `json:"refund_cents"`
+	Currency         string        `json:"currency"`
+	FreeUntil        *time.Time    `json:"free_until,omitempty"`
+	CanReport        bool          `json:"can_report"`
+	ReportClosesAt   *time.Time    `json:"report_closes_at,omitempty"`
+	Cancellation     *Cancellation `json:"cancellation,omitempty"`
+	Report           *Report       `json:"report,omitempty"`
 }
 
 type Decision struct {

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/chores"
 	"github.com/BetterGuests/BetterGuests-Server/internal/stays"
 	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
@@ -237,28 +238,30 @@ func validPropertyType(value PropertyType) bool {
 }
 
 var (
-	ErrListingNotFound      = errors.New("listing not found")
-	ErrListingInUse         = errors.New("this listing cannot be deleted")
-	ErrDuplicateListing     = errors.New("a published listing already exists at this address")
-	ErrNotListingOwner      = errors.New("only the host can publish this listing")
-	ErrVerificationRequired = errors.New("a current ID verification is required to publish a listing")
-	ErrPriceRequired        = errors.New("set a nightly price before publishing")
-	ErrPhotoRequired        = errors.New("add at least 5 photos before publishing")
-	ErrUploadsDisabled      = errors.New("photo uploads are not available")
-	ErrPhotoRejected        = errors.New("photo must be a JPEG, PNG or WebP image up to 10 MB")
-	ErrPhotoNotAllowed      = errors.New("that photo cannot be used")
-	ErrPhotoCheckFailed     = errors.New("we could not check that photo right now, try again")
-	ErrPhotoTooLargeToCheck = errors.New("photo must be 7 MB or smaller")
-	ErrInvalidPhotoKey      = errors.New("photo key is not valid for this listing")
-	ErrPhotoNotUploaded     = errors.New("photo was not uploaded")
-	ErrPhotoAlreadyAdded    = errors.New("that photo is already on the listing")
-	ErrDuplicatePhoto       = errors.New("it is already on your listing")
-	ErrPhotoOrderMismatch   = errors.New("the photo order must list each photo on the listing once")
-	ErrTooManyPhotos        = errors.New("a listing can have up to 20 photos")
-	ErrPhotoNotFound        = errors.New("photo not found")
-	ErrLastPhoto            = errors.New("a published listing needs at least 5 photos")
-	ErrPhotosRefused        = errors.New("some photos cannot be used, remove them to publish")
-	ErrInvalidPrice         = errors.New("nightly price must be between $1 and $100,000")
+	ErrListingNotFound       = errors.New("listing not found")
+	ErrListingInUse          = errors.New("this listing cannot be deleted")
+	ErrDuplicateListing      = errors.New("a published listing already exists at this address")
+	ErrNotListingOwner       = errors.New("only the host can publish this listing")
+	ErrVerificationRequired  = errors.New("a current ID verification is required to publish a listing")
+	ErrPriceRequired         = errors.New("set a nightly price before publishing")
+	ErrPhotoRequired         = errors.New("add at least 5 photos before publishing")
+	ErrUploadsDisabled       = errors.New("photo uploads are not available")
+	ErrPhotoRejected         = errors.New("photo must be a JPEG, PNG or WebP image up to 10 MB")
+	ErrPhotoNotAllowed       = errors.New("that photo cannot be used")
+	ErrPhotoCheckFailed      = errors.New("we could not check that photo right now, try again")
+	ErrPhotoTooLargeToCheck  = errors.New("photo must be 7 MB or smaller")
+	ErrInvalidPhotoKey       = errors.New("photo key is not valid for this listing")
+	ErrPhotoNotUploaded      = errors.New("photo was not uploaded")
+	ErrPhotoAlreadyAdded     = errors.New("that photo is already on the listing")
+	ErrDuplicatePhoto        = errors.New("it is already on your listing")
+	ErrPhotoOrderMismatch    = errors.New("the photo order must list each photo on the listing once")
+	ErrTooManyPhotos         = errors.New("a listing can have up to 20 photos")
+	ErrPhotoNotFound         = errors.New("photo not found")
+	ErrLastPhoto             = errors.New("a published listing needs at least 5 photos")
+	ErrPhotosRefused         = errors.New("some photos cannot be used, remove them to publish")
+	ErrInvalidPrice          = errors.New("nightly price must be between $1 and $100,000")
+	ErrInvalidCleaningFee    = errors.New("the cleaning fee must be $0, or from $5 to $1,000")
+	ErrCleaningFeeNeedsChore = errors.New("add at least one chore before charging a cleaning fee")
 )
 
 type ListingPublishStore interface {
@@ -818,6 +821,16 @@ func (service *ListingService) SetPrice(ctx context.Context, hostID, listingID u
 		return Setup{}, ErrInvalidPrice
 	}
 	if err := service.media.SetPrice(ctx, hostID.String(), listingID, nightlyCents); err != nil {
+		return Setup{}, err
+	}
+	return service.Setup(ctx, hostID, listingID)
+}
+
+func (service *ListingService) SetCleaningFee(ctx context.Context, hostID, listingID uuid.UUID, feeCents int) (Setup, error) {
+	if feeCents != 0 && (feeCents < chores.MinCleaningFeeCents || feeCents > chores.MaxCleaningFeeCents) {
+		return Setup{}, ErrInvalidCleaningFee
+	}
+	if err := service.media.SetCleaningFee(ctx, hostID.String(), listingID, feeCents); err != nil {
 		return Setup{}, err
 	}
 	return service.Setup(ctx, hostID, listingID)

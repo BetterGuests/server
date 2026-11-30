@@ -270,28 +270,35 @@ type Email struct {
 	UnsubscribeURL string
 }
 
+const (
+	cleaningFeeLabel     = "Cleaning fee"
+	guestCleaningFeeNote = "Get the cleaning fee back by sending a photo of each chore after checkout. Your host can reject a photo and keep that share."
+	hostCleaningFeeNote  = "Your guest gets the cleaning fee back for each chore photo you do not reject. You keep the rest, less our fee on what you keep."
+)
+
 type BookingDetails struct {
-	ListingID      uuid.UUID
-	ListingTitle   string
-	City           string
-	Region         string
-	AddressLine1   string
-	AddressLine2   string
-	PostalCode     string
-	StartsOn       time.Time
-	EndsOn         time.Time
-	CheckInTime    string
-	CheckOutTime   string
-	GuestName      string
-	HostName       string
-	IsHost         bool
-	Status         string
-	NightlyCents   int
-	AmountCents    int
-	GuestFeeCents  int
-	Currency       string
-	ConversationID uuid.UUID
-	HasPhoto       bool
+	ListingID        uuid.UUID
+	ListingTitle     string
+	City             string
+	Region           string
+	AddressLine1     string
+	AddressLine2     string
+	PostalCode       string
+	StartsOn         time.Time
+	EndsOn           time.Time
+	CheckInTime      string
+	CheckOutTime     string
+	GuestName        string
+	HostName         string
+	IsHost           bool
+	Status           string
+	NightlyCents     int
+	AmountCents      int
+	GuestFeeCents    int
+	CleaningFeeCents int
+	Currency         string
+	ConversationID   uuid.UUID
+	HasPhoto         bool
 }
 
 type BookingReader interface {

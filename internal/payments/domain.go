@@ -60,6 +60,7 @@ type Quote struct {
 	BookingStatus     string
 	Nights            int
 	NightlyPriceCents int
+	CleaningFeeCents  int
 	StartsOn          time.Time
 	TimeZone          string
 }
@@ -93,10 +94,11 @@ type Intent struct {
 }
 
 type CheckoutResult struct {
-	PaymentIntentID string `json:"payment_intent_id"`
-	ClientSecret    string `json:"client_secret"`
-	AmountCents     int    `json:"amount_cents"`
-	Currency        string `json:"currency"`
+	PaymentIntentID  string `json:"payment_intent_id"`
+	ClientSecret     string `json:"client_secret"`
+	AmountCents      int    `json:"amount_cents"`
+	CleaningFeeCents int    `json:"cleaning_fee_cents,omitempty"`
+	Currency         string `json:"currency"`
 }
 
 type Event struct {

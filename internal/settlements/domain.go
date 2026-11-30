@@ -75,6 +75,7 @@ type Due struct {
 	Currency           string
 	AcceptedTaskKeys   []string
 	ChorePlan          []byte
+	CleaningFeeCents   int
 	EarlierRefundCents int
 	AdjustmentCents    int
 	HostAccountID      string
@@ -191,15 +192,16 @@ type HostStay struct {
 }
 
 type StayPayout struct {
-	BookingID     uuid.UUID `json:"booking_id"`
-	Currency      string    `json:"currency"`
-	State         StayState `json:"state"`
-	ReviewEndsOn  string    `json:"review_ends_on"`
-	StayCents     int       `json:"stay_cents"`
-	RefundedCents int       `json:"refunded_cents"`
-	FeeCents      int       `json:"fee_cents"`
-	CashbackCents int       `json:"cashback_cents"`
-	PayoutCents   int       `json:"payout_cents"`
+	BookingID        uuid.UUID `json:"booking_id"`
+	Currency         string    `json:"currency"`
+	State            StayState `json:"state"`
+	ReviewEndsOn     string    `json:"review_ends_on"`
+	StayCents        int       `json:"stay_cents"`
+	CleaningFeeCents int       `json:"cleaning_fee_cents,omitempty"`
+	RefundedCents    int       `json:"refunded_cents"`
+	FeeCents         int       `json:"fee_cents"`
+	CashbackCents    int       `json:"cashback_cents"`
+	PayoutCents      int       `json:"payout_cents"`
 }
 
 type StayReader interface {

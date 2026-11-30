@@ -59,6 +59,7 @@ type Detail struct {
 	HostAvatarURL     string    `json:"host_avatar_url,omitempty"`
 	Nights            int       `json:"nights"`
 	NightlyPriceCents int       `json:"nightly_price_cents"`
+	CleaningFeeCents  int       `json:"cleaning_fee_cents"`
 	TotalCents        int       `json:"total_cents"`
 	Currency          string    `json:"currency"`
 	PaymentStatus     string    `json:"payment_status,omitempty"`

@@ -12,11 +12,12 @@ import (
 )
 
 type mediaStoreStub struct {
-	owner   uuid.UUID
-	setup   Setup
-	added   []ListingPhoto
-	price   int
-	removed string
+	cleaningFee int
+	owner       uuid.UUID
+	setup       Setup
+	added       []ListingPhoto
+	price       int
+	removed     string
 
 	racingPhotos []ListingPhoto
 }
@@ -81,6 +82,11 @@ func (stub *mediaStoreStub) SetRules(_ context.Context, _ string, _ uuid.UUID, r
 
 func (stub *mediaStoreStub) SetPrice(_ context.Context, _ string, _ uuid.UUID, nightlyCents int) error {
 	stub.price = nightlyCents
+	return nil
+}
+
+func (stub *mediaStoreStub) SetCleaningFee(_ context.Context, _ string, _ uuid.UUID, feeCents int) error {
+	stub.cleaningFee = feeCents
 	return nil
 }
 
