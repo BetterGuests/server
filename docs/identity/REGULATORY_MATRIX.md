@@ -1,5 +1,16 @@
 # Regulatory matrix: native ID check
 
+> **Document status**
+>
+> | | |
+> |---|---|
+> | Type | Legal research (draft, by an engineer) |
+> | Legal review | **Not reviewed by a lawyer. Not legal advice.** Nothing here states that BetterGuest complies with any law. |
+> | Code | Describes server PRs #17–#27 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
+> | Verified | Quotes marked "statute text" were read from official sites or verbatim mirrors on the dates shown. |
+> | Not verified | Rows marked "secondary" or "not retrieved"; whether any law applies to BetterGuest is for counsel. |
+> | Last updated | 29 November 2026 |
+
 **Not legal advice. Nothing here is a finding of compliance.** It's an
 engineering map of which laws touch the ID check, what the code does about
 each, and what's still open. Updated 29 November 2026.

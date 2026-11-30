@@ -1,5 +1,16 @@
 # Deploying the identity-verification service
 
+> **Document status**
+>
+> | | |
+> |---|---|
+> | Type | Operations runbook (draft) |
+> | Legal review | **Not reviewed by a lawyer. Not legal advice.** Nothing here states that BetterGuest complies with any law. |
+> | Code | Describes server PRs #17–#27 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
+> | Verified | Settings match what the code reads. |
+> | Not verified | **Never executed.** No staging deploy, alerts not set up. |
+> | Last updated | 29 November 2026 |
+
 **Nothing here has been deployed.** Each step needs Jason's authorization.
 Do staging first; production only after `LEGAL_REVIEW_CHECKLIST.md` is signed off.
 
@@ -10,7 +21,7 @@ separate from the listing-photo bucket:
 
 - private, no public access, server-side encryption on;
 - an access key scoped to this bucket only;
-- a lifecycle rule that expires objects under `identity/` after **90 days**
+- a lifecycle rule that expires objects under `identity/` after **30 days**
   (backstop: the worker normally deletes them within minutes of a decision);
 - versioning **off**, or with noncurrent versions expired after 1 day, so
   deletions aren't kept as old versions.
@@ -40,8 +51,8 @@ Variables:
 | `DB_EXPECTED_ROLE` | `betterguests_app` |
 | `IDENTITY_SERVICE_SECRET` | 64 random characters, shared only with the API service |
 | `IDENTITY_S3_ENDPOINT`, `IDENTITY_S3_BUCKET`, `IDENTITY_S3_ACCESS_KEY_ID`, `IDENTITY_S3_SECRET_ACCESS_KEY` | the new bucket (and `IDENTITY_S3_REGION`, `IDENTITY_S3_URL_STYLE` if needed) |
-| `IDENTITY_REVIEW_LIMIT_DAYS` | `30` (1–90) until counsel sets the limit |
-| `IDENTITY_AUDIT_RETENTION_DAYS` | `1095` (365–3650) until counsel sets the period |
+| `IDENTITY_REVIEW_LIMIT_DAYS` | leave unset (default 7; allowed 1–90) |
+| `IDENTITY_AUDIT_RETENTION_DAYS` | leave unset (default 365; allowed 365–3650) |
 | `PORT` | set by Railway |
 
 Don't give this service `S3_*`, Stripe, Persona, Clerk, Resend or PMS keys.

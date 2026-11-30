@@ -1,5 +1,16 @@
 # Native ID check: testing
 
+> **Document status**
+>
+> | | |
+> |---|---|
+> | Type | Test plan and recorded results |
+> | Legal review | **Not reviewed by a lawyer. Not legal advice.** Nothing here states that BetterGuest complies with any law. |
+> | Code | Describes server PRs #17–#27 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
+> | Verified | Results are copied from real local runs on 29 Nov 2026 (Windows, Go 1.26.11, PostgreSQL 17). |
+> | Not verified | Real ZXingReader and tesseract, real browsers and cameras, CI, staging. |
+> | Last updated | 29 November 2026 |
+
 All test documents are synthetic: plain gradient images generated in the test,
 and the public ICAO 9303 specimen MRZ ("Utopia", ERIKSSON ANNA MARIA). Never use
 a real ID in tests, staging or screenshots.
@@ -34,6 +45,10 @@ are set (`cmd/dev test` sets them).
 | Approval passes existing checks; revoke clears | same, … / "revoking clears the passing verification" |
 | Automatic document deletion | … / "the worker deletes finished photos", `TestWorkerMarksPhotosDeletedOnlyAfterTheBucketConfirms` |
 | Deleted accounts lose their photos | `TestNativeIdentityDeletedAccountsLoseTheirPhotos` |
+| Nothing kept from license barcodes (CA 1798.90.1, TX 521.126) | `TestAssessKeepsNothingFromALicenseBarcode` |
+| Replay refused across replicas | `TestReplayIsRefusedAcrossReplicas` |
+| Legal holds and audit retention | `TestNativeIdentityLegalHoldsAndAuditRetention` |
+| Stuck processing goes to a person | `TestNativeIdentityStuckProcessingGoesToAPerson` |
 | Passport MRZ, check digits, expiry | `TestParsesTheICAOSpecimen`, `TestTamperedFieldsFailTheirChecks`, `TestPassportReaderUsesOnlyTheMRZBand` |
 | License barcode assessment | `TestAssessNeverApprovesAndExplainsWhatToCheck` (barcode parsing itself: Jason's tests in `internal/verification`) |
 | No document fields in signals | `TestAssessKeepsOnlyNonIdentifyingFacts` |
@@ -49,6 +64,8 @@ are set (`cmd/dev test` sets them).
 test machine; readers are tested with a stand-in command); staging end-to-end.
 
 ## Results (29 November 2026, Windows, Go 1.26.11, local PostgreSQL 17)
+
+Latest run: on top of the whole stack (through PR #27), after the second review pass.
 
 Reported as run; nothing omitted.
 

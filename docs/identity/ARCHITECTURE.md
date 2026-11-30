@@ -1,5 +1,16 @@
 # Native identity verification: architecture
 
+> **Document status**
+>
+> | | |
+> |---|---|
+> | Type | Engineering design |
+> | Legal review | **Not reviewed by a lawyer. Not legal advice.** Nothing here states that BetterGuest complies with any law. |
+> | Code | Describes server PRs #17–#27 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
+> | Verified | Matches the code in the PRs (checked 29 Nov 2026). |
+> | Not verified | Never run on Railway; no staging environment yet. |
+> | Last updated | 29 November 2026 |
+
 Status: **server built and tested, not deployed, not legally reviewed.** The
 web UI is pending write access to BetterGuests/web. Nothing here is enabled for
 real users. See `LEGAL_REVIEW_CHECKLIST.md` for the release gates.
