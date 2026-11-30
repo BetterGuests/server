@@ -1,0 +1,104 @@
+package identity
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// WorkerStore is the cross-account part of the store, used only by the
+// worker through security-definer functions.
+type WorkerStore interface {
+	CloseStale(ctx context.Context, reviewLimit time.Duration) (int, error)
+	DocumentsToDelete(ctx context.Context, batch int) ([]DeletionCandidate, error)
+	MarkDeleted(ctx context.Context, documentID uuid.UUID) error
+}
+
+const (
+	WorkerInterval   = 5 * time.Minute
+	deletionBatch    = 100
+	maxBatchesPerRun = 20
+)
+
+// Worker expires stale sessions and deletes the photos of finished ones.
+// A photo is marked deleted only after the bucket confirms removal, so a
+// failed delete is retried on the next run.
+type Worker struct {
+	store       WorkerStore
+	objects     Objects
+	reviewLimit time.Duration
+}
+
+func NewWorker(store WorkerStore, objects Objects, reviewLimit time.Duration) *Worker {
+	if reviewLimit <= 0 {
+		reviewLimit = DefaultReviewLimit
+	}
+	return &Worker{store: store, objects: objects, reviewLimit: reviewLimit}
+}
+
+// RunReport is logged after each run and feeds the Railway alerts.
+type RunReport struct {
+	Closed        int
+	Deleted       int
+	FailedDeletes int
+}
+
+func (worker *Worker) RunOnce(ctx context.Context) (RunReport, error) {
+	var report RunReport
+	closed, err := worker.store.CloseStale(ctx, worker.reviewLimit)
+	if err != nil {
+		return report, err
+	}
+	report.Closed = closed
+	if worker.objects == nil {
+		return report, ErrStorageNotSetUp
+	}
+	for range maxBatchesPerRun {
+		candidates, err := worker.store.DocumentsToDelete(ctx, deletionBatch)
+		if err != nil {
+			return report, err
+		}
+		progress := 0
+		for _, candidate := range candidates {
+			if err := worker.objects.Remove(ctx, candidate.ObjectKey); err != nil {
+				report.FailedDeletes++
+				continue
+			}
+			if err := worker.store.MarkDeleted(ctx, candidate.DocumentID); err != nil {
+				report.FailedDeletes++
+				continue
+			}
+			report.Deleted++
+			progress++
+		}
+		if len(candidates) < deletionBatch || progress == 0 {
+			break
+		}
+	}
+	return report, nil
+}
+
+// Run repeats RunOnce until ctx ends. Failed deletions are logged at error
+// level, which the monitoring alert in RAILWAY_DEPLOYMENT.md watches for.
+func (worker *Worker) Run(ctx context.Context) {
+	ticker := time.NewTicker(WorkerInterval)
+	defer ticker.Stop()
+	for {
+		report, err := worker.RunOnce(ctx)
+		switch {
+		case err != nil:
+			slog.Error("ID document cleanup failed", "error_kind", errorKind(err))
+		case report.FailedDeletes > 0:
+			slog.Error("ID documents could not be deleted", "failed", report.FailedDeletes, "deleted", report.Deleted)
+		case report.Closed > 0 || report.Deleted > 0:
+			slog.Info("ID document cleanup", "closed_sessions", report.Closed, "deleted", report.Deleted)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
