@@ -264,3 +264,68 @@ func (handler *HTTPHandler) sessionAction(w http.ResponseWriter, r *http.Request
 	}
 	handler.client.forward(w, r, account, http.MethodPost, path, nil, nil)
 }
+
+// Admin review. The service checks app.is_admin() in the database, refuses
+// a reviewer's own check, and audits every opened review and viewed photo.
+
+func reviewPath(w http.ResponseWriter, r *http.Request, suffix string) (string, bool) {
+	id, err := uuid.Parse(r.PathValue("session_id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, identity.ErrNotFound.Error())
+		return "", false
+	}
+	return "/internal/v1/reviews/" + id.String() + suffix, true
+}
+
+func (handler *HTTPHandler) ReviewQueue(w http.ResponseWriter, r *http.Request) {
+	account, ok := signedIn(w, r)
+	if !ok {
+		return
+	}
+	handler.client.forward(w, r, account, http.MethodGet, "/internal/v1/reviews", nil, nil)
+}
+
+func (handler *HTTPHandler) ReviewItem(w http.ResponseWriter, r *http.Request) {
+	account, ok := signedIn(w, r)
+	if !ok {
+		return
+	}
+	path, ok := reviewPath(w, r, "")
+	if !ok {
+		return
+	}
+	handler.client.forward(w, r, account, http.MethodGet, path, nil, nil)
+}
+
+func (handler *HTTPHandler) ReviewPhoto(w http.ResponseWriter, r *http.Request) {
+	account, ok := signedIn(w, r)
+	if !ok {
+		return
+	}
+	documentID, err := uuid.Parse(r.PathValue("document_id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, identity.ErrNotFound.Error())
+		return
+	}
+	path, ok := reviewPath(w, r, "/documents/"+documentID.String())
+	if !ok {
+		return
+	}
+	handler.client.forward(w, r, account, http.MethodGet, path, nil, nil)
+}
+
+func (handler *HTTPHandler) Decide(w http.ResponseWriter, r *http.Request) {
+	account, ok := signedIn(w, r)
+	if !ok {
+		return
+	}
+	path, ok := reviewPath(w, r, "/decision")
+	if !ok {
+		return
+	}
+	body, ok := readJSON(w, r)
+	if !ok {
+		return
+	}
+	handler.client.forward(w, r, account, http.MethodPost, path, nil, body)
+}

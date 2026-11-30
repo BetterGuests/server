@@ -32,6 +32,7 @@ var (
 	idSessionBudget      = middleware.RateLimiterConfig{RequestsPerWindow: 10, Window: time.Hour}
 	idClaimBudget        = middleware.RateLimiterConfig{RequestsPerWindow: 10, Window: 15 * time.Minute}
 	idUploadBudget       = middleware.RateLimiterConfig{RequestsPerWindow: 60, Window: time.Hour}
+	idReviewBudget       = middleware.RateLimiterConfig{RequestsPerWindow: 600, Window: time.Hour}
 	checkoutBudget       = middleware.RateLimiterConfig{RequestsPerWindow: 20, Window: time.Hour}
 	waitlistJoinBudget   = middleware.RateLimiterConfig{RequestsPerWindow: 5, Window: time.Hour}
 	payoutActivityBudget = middleware.RateLimiterConfig{RequestsPerWindow: 120, Window: time.Hour}
