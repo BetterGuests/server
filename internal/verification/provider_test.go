@@ -141,3 +141,17 @@ func TestASkippedTestCheckNeverReachesAProvider(t *testing.T) {
 		t.Fatalf("err = %v calls = %v", err, *calls)
 	}
 }
+
+func TestANativeCheckNeverReachesAProvider(t *testing.T) {
+	providers, calls := router(ProviderPersona, true)
+	id := NativeInquiryPrefix + "0123456789abcdef0123456789abcdef"
+	if err := providers.RedactInquiry(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := providers.GetInquiry(context.Background(), id); err == nil {
+		t.Fatal("a native check was looked up at a provider")
+	}
+	if _, err := providers.ResumeInquiry(context.Background(), id); err == nil || len(*calls) != 0 {
+		t.Fatalf("err = %v calls = %v", err, *calls)
+	}
+}
