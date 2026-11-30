@@ -21,15 +21,14 @@ type PassportFacts struct {
 	MRZ  MRZ
 }
 
-// Outcome is the automated assessment stored on the session: an assurance
-// level, reasons for the reviewer, and non-identifying signals.
 type Outcome struct {
 	Assurance       Assurance
 	Reasons         []ReviewReason
 	Signals         map[string]any
 	IssuingCountry  string
 	IssuingRegion   string
-	DocumentExpires *time.Time // first day of the expiry month
+	DocumentExpires *time.Time
+	Face            *FaceMatch
 }
 
 // Assess grades a submission. It never approves anyone: every outcome goes

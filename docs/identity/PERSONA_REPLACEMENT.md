@@ -1,5 +1,9 @@
 # Replacing Persona with the native ID check
 
+> **Selfie comparison** (`IDENTITY_FACE_MATCH`, added 29 Nov 2026) is **off by default,
+> not deployed and not legally reviewed**. Unless a passage names it, statements here
+> describe the check with that flag off. See `BIPA_ASSESSMENT.md` § 6.
+
 > **Document status**
 >
 > | | |
@@ -17,7 +21,7 @@ The native check exists to replace Persona (and Stripe Identity). Vendor
 checks that use a selfie or face match are the main legal exposure found in
 `REGULATORY_MATRIX.md`: Illinois BIPA (ID-verification vendors have been
 sued; Onfido settled for $28.5 million), the Washington My Health My Data Act
-and the Colorado biometric amendment. The native check computes nothing from
+and the Colorado biometric amendment. With selfie comparison off, the native check computes nothing from
 faces and keeps no license data.
 
 ## What changes for people

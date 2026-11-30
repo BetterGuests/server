@@ -31,8 +31,6 @@ func NewHTTPHandler(service *Service, verifier *Verifier, ready func(ctx context
 	return &HTTPHandler{service: service, verifier: verifier, ready: ready}
 }
 
-// Routes mounts the service API. Paths start /internal/v1 so they can't be
-// mistaken for, or collide with, the public API.
 func (handler *HTTPHandler) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
@@ -47,6 +45,7 @@ func (handler *HTTPHandler) Routes() http.Handler {
 	signed("POST /internal/v1/sessions/{session_id}/submit", handler.submit)
 	signed("POST /internal/v1/sessions/{session_id}/cancel", handler.cancel)
 	signed("GET /internal/v1/status", handler.latest)
+	signed("GET /internal/v1/requirements", handler.requirements)
 	signed("GET /internal/v1/reviews", handler.queue)
 	signed("GET /internal/v1/reviews/{session_id}", handler.reviewItem)
 	signed("GET /internal/v1/reviews/{session_id}/documents/{document_id}", handler.reviewPhoto)
@@ -149,6 +148,10 @@ func (handler *HTTPHandler) latest(w http.ResponseWriter, r *http.Request, accou
 		return
 	}
 	respond(w, http.StatusOK, session, err)
+}
+
+func (handler *HTTPHandler) requirements(w http.ResponseWriter, _ *http.Request, _ uuid.UUID, _ []byte) {
+	writeJSON(w, http.StatusOK, handler.service.Requirements())
 }
 
 func (handler *HTTPHandler) upload(w http.ResponseWriter, r *http.Request, account uuid.UUID, body []byte) {
@@ -268,6 +271,7 @@ func respond(w http.ResponseWriter, status int, value any, err error) {
 		writeError(w, http.StatusGone, ErrHandoffInvalid.Error())
 	case errors.Is(err, ErrConsentRequired), errors.Is(err, ErrPolicyOutdated), errors.Is(err, ErrUnknownDocument),
 		errors.Is(err, ErrWrongSide), errors.Is(err, ErrSidesMissing), errors.Is(err, ErrDecisionReason),
+		errors.Is(err, ErrSideNotOffered), errors.Is(err, ErrBiometricConsent), errors.Is(err, ErrSelfieMissing),
 		errors.Is(err, ErrUnsupportedImage), errors.Is(err, ErrImageDimensions), errors.Is(err, ErrImageCorrupt):
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, ErrUploadTooLarge):

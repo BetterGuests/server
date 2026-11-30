@@ -1,5 +1,9 @@
 # Regulatory matrix: native ID check
 
+> **Selfie comparison** (`IDENTITY_FACE_MATCH`, added 29 Nov 2026) is **off by default,
+> not deployed and not legally reviewed**. Unless a passage names it, statements here
+> describe the check with that flag off. See `BIPA_ASSESSMENT.md` § 6.
+
 > **Document status**
 >
 > | | |
@@ -24,7 +28,7 @@ before relying on it.
 
 | Law | Applies to the native check? | Status |
 |---|---|---|
-| Illinois BIPA | Designed not to: no face geometry is computed | Low for native; vendor selfie checks are being **replaced** (past data remains) |
+| Illinois BIPA | Flag off: no face geometry is computed. **Selfie comparison on: assume yes** | Low with the flag off; **gates open** for selfie comparison; past vendor data remains |
 | Illinois driver's-license law (625 ILCS 5/6-117.1) | Yes | Met by design: no license data stored, photos deleted after review |
 | Illinois PIPA (815 ILCS 530) | Yes | Security and breach-notice duties; operational |
 | California Civ. Code 1798.90.1 (license "swipe" law) | Yes, if Californians use a California license | Purpose fits; no barcode data kept (this PR) |

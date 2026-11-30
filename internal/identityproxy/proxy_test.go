@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -115,7 +116,7 @@ func TestRefusesBeforeForwarding(t *testing.T) {
 	badIDResponse := httptest.NewRecorder()
 	handler.Submit(badIDResponse, asAccount(badID, account))
 
-	badSide := httptest.NewRequest(http.MethodPost, "/x?side=selfie&document_type=passport", nil)
+	badSide := httptest.NewRequest(http.MethodPost, "/x?side=signature&document_type=passport", nil)
 	badSide.SetPathValue("session_id", uuid.NewString())
 	badSideResponse := httptest.NewRecorder()
 	handler.Upload(badSideResponse, asAccount(badSide, account))
@@ -126,6 +127,27 @@ func TestRefusesBeforeForwarding(t *testing.T) {
 	if signedOut.Code != http.StatusUnauthorized || badIDResponse.Code != http.StatusNotFound ||
 		badSideResponse.Code != http.StatusUnprocessableEntity || badJSON.Code != http.StatusBadRequest || forwarded != 0 {
 		t.Fatalf("codes %d %d %d %d, forwarded %d", signedOut.Code, badIDResponse.Code, badSideResponse.Code, badJSON.Code, forwarded)
+	}
+}
+
+func TestForwardsTheSelfieAndRequirementsToTheService(t *testing.T) {
+	var forwarded []string
+	handler, closeService := handlerFor(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		forwarded = append(forwarded, r.Method+" "+r.URL.Path)
+	}))
+	defer closeService()
+	account, sessionID := uuid.New(), uuid.NewString()
+
+	selfie := httptest.NewRequest(http.MethodPost, "/x?side=selfie&document_type=passport", bytes.NewReader([]byte{0xFF, 0xD8, 0xFF}))
+	selfie.SetPathValue("session_id", sessionID)
+	handler.Upload(httptest.NewRecorder(), asAccount(selfie, account))
+	handler.Requirements(httptest.NewRecorder(), asAccount(httptest.NewRequest(http.MethodGet, "/x", nil), account))
+	signedOut := httptest.NewRecorder()
+	handler.Requirements(signedOut, httptest.NewRequest(http.MethodGet, "/x", nil))
+
+	want := []string{"PUT /internal/v1/sessions/" + sessionID + "/documents/selfie", "GET /internal/v1/requirements"}
+	if !slices.Equal(forwarded, want) || signedOut.Code != http.StatusUnauthorized {
+		t.Fatalf("forwarded %v, signed out %d", forwarded, signedOut.Code)
 	}
 }
 

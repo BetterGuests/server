@@ -1,5 +1,9 @@
 # Native ID check documentation
 
+> **Selfie comparison** (`IDENTITY_FACE_MATCH`, added 29 Nov 2026) is **off by default,
+> not deployed and not legally reviewed**. Unless a passage names it, statements here
+> describe the check with that flag off. See `BIPA_ASSESSMENT.md` § 6.
+
 > **Read this first.** These documents were written by BetterGuest engineering.
 > **None of them has been reviewed by a lawyer, and none of them is legal
 > advice.** Nothing in this folder states that BetterGuest complies with any

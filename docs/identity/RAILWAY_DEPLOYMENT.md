@@ -1,5 +1,9 @@
 # Deploying the identity-verification service
 
+> **Selfie comparison** (`IDENTITY_FACE_MATCH`, added 29 Nov 2026) is **off by default,
+> not deployed and not legally reviewed**. Unless a passage names it, statements here
+> describe the check with that flag off. See `BIPA_ASSESSMENT.md` § 6.
+
 > **Document status**
 >
 > | | |
@@ -37,7 +41,8 @@ one new migrator insert policy on `identity_verifications` limited to
 
 New Railway service `identity-verification` from this repo:
 
-- Config file: `deploy/railway.identity.json` (builds `./cmd/identity`, health check `/ready`).
+- Config file: `deploy/railway.identity.json` (fetches and verifies the face models, builds
+  `./cmd/identity` with them, health check `/ready`).
 - **No public domain.** Private networking only.
 - Replicas: 1 to start; more are safe (request nonces are shared through the database).
 - Resources: start at 1 vCPU / 1 GB (image decoding, ZXing and Tesseract).
@@ -54,8 +59,31 @@ Variables:
 | `IDENTITY_REVIEW_LIMIT_DAYS` | leave unset (default 7; allowed 1–90) |
 | `IDENTITY_AUDIT_RETENTION_DAYS` | leave unset (default 365; allowed 365–3650) |
 | `PORT` | set by Railway |
+| `IDENTITY_FACE_MATCH` | leave unset (off). `true` turns on selfie comparison; **not before the legal gates** |
+| `IDENTITY_FACE_MODEL_DIR` | leave unset; the models are built into the binary. For local runs only |
 
 Don't give this service `S3_*`, Stripe, Persona, Clerk, Resend or PMS keys.
+
+### Selfie comparison
+
+The build command is
+`go run ./cmd/facemodels && go build -tags facemodels -o identity ./cmd/identity`.
+
+- `cmd/facemodels` downloads two files from the OpenCV Zoo on GitHub
+  (about 39 MB) and fails the build unless their SHA-256 checksums match. This
+  runs on every build, flag on or off, so a build needs GitHub to be reachable
+  and the files unchanged. A failed build leaves the running deployment in place.
+- The binary grows by about 39 MB. No apt packages or cgo are needed.
+- Apply migration `00088_native_identity_face_match.sql` before this code runs.
+- Turning on: close the gates, ship the website's selfie step and disclosure,
+  then set `IDENTITY_FACE_MATCH=true`. The log shows `Face comparison is on`.
+  A bad value or unusable models stops the service.
+- Local run: `go run ./cmd/facemodels` (or `-from <folder>` with copies), then
+  run the service with `IDENTITY_FACE_MATCH=true` and
+  `IDENTITY_FACE_MODEL_DIR=internal/facematch/models`.
+- Memory: about 330 MB peak for one comparison of two 12-megapixel photos in a
+  local test, on top of the service's other work. Time on Apple M4: about 1.1 s
+  on one core. Not measured on Railway.
 
 ## 4. Main API
 
@@ -80,6 +108,7 @@ Logs are JSON (`level`, `message`). Alert on:
 | Service unreachable from the API | `message = "ID check service unreachable"` (API logs) |
 | Unsigned calls | more than 5 `"Refused an unsigned identity request"` in 10 min (someone on the private network is probing) |
 | Processing failures | rate of `"ID check processing failed; sending to manual review"` |
+| Comparisons failing (flag on) | rate of `"Face comparison unavailable; the reviewer gets no score"` |
 | Review backlog | count of `identity_sessions` in `manual_review` older than 3 days (database query; no PII) |
 | Latency, CPU, memory | Railway metrics on the service |
 
@@ -89,6 +118,7 @@ None of these logs contain document data; keep it that way when adding more.
 
 | Change | How |
 |---|---|
+| Disable selfie comparison | unset `IDENTITY_FACE_MATCH` and redeploy the identity service. Stored selfies and scores still follow retention |
 | Disable the feature | remove `IDENTITY_SERVICE_URL` and `IDENTITY_SERVICE_SECRET` from the API and redeploy: routes disappear. Existing native verifications keep counting. |
 | Stop the service | scale `identity-verification` to 0. The API returns 503; nothing is approved. |
 | Code | revert the PRs in reverse order (review, API routes, service, store). |

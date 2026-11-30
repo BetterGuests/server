@@ -1,5 +1,9 @@
 # Native ID check: testing
 
+> **Selfie comparison** (`IDENTITY_FACE_MATCH`, added 29 Nov 2026) is **off by default,
+> not deployed and not legally reviewed**. Unless a passage names it, statements here
+> describe the check with that flag off. See `BIPA_ASSESSMENT.md` § 6.
+
 > **Document status**
 >
 > | | |
@@ -132,3 +136,43 @@ No new Go modules. The service uses the Go standard library image decoders,
 the existing `minio-go` client, and two packages already in the build image:
 `zxing-cpp-tools` (Apache-2.0) and `tesseract-ocr` (Apache-2.0). Neither
 includes face detection or matching. Keep them patched with the base image.
+
+## Selfie comparison (29 November 2026, macOS arm64, Go 1.26.5, PostgreSQL 17.12)
+
+All pictures are drawn by `internal/facematch/testdata/reference.py` or
+generated in the tests: no photographs of people or IDs.
+
+```bash
+go run ./cmd/facemodels
+go run ./cmd/dev test
+FACEMATCH_REQUIRE_MODELS=1 go test -count=1 -v ./internal/facematch/
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags facemodels -o /dev/null ./cmd/identity
+```
+
+Without the models, tests that need them skip unless
+`FACEMATCH_REQUIRE_MODELS=1`. CI's `test` job doesn't fetch them; the
+`face-models` job does, but runs without a database, so the end-to-end test
+skips there.
+
+| What | Test |
+|---|---|
+| Detector boxes, landmarks and scores match OpenCV 5.1.0 (within 0.5 px and 0.002) | `TestDetectorMatchesOpenCVOnDrawnFaces` |
+| Recognizer templates match OpenCV (within 0.001 per value) on the same aligned picture | `TestRecognizerMatchesOpenCVOnTheSameAlignedPicture` |
+| Whole comparison within 0.01 of OpenCV | `TestWholeComparisonStaysCloseToOpenCV` |
+| Checksums, startup refusal, errors, crashes, timeouts, no face, several faces, sideways | `internal/facematch` |
+| Real matcher through the service and database | `TestARealComparisonReachesTheReviewerThroughTheService` |
+| Consent version, flag off behaviour, holds, deletion, erasure, no automatic decision | `internal/identity/face*_test.go` |
+| Face code never linked into the main API | `TestTheMainAPINeverLinksFaceComparison` |
+
+Results: the full suite passed against a throwaway local PostgreSQL with every
+migration through 00088, using the same roles and variables as
+`go run ./cmd/dev test` (Docker wasn't available, so that command itself wasn't
+run). `-race` passed for `internal/identity`, `internal/identityproxy`,
+`internal/facematch` and `cmd/identity`. 00088's down and up steps were applied
+by hand with selfie rows present. The Linux amd64 build succeeded; it was not run
+on Linux. `TestRealReadersOnSyntheticDocuments` with Tesseract 5.5.5 failed its
+passport MRZ case (composite check digit) identically on unchanged `main`.
+`govulncheck` and `gosec` weren't run.
+
+**Not tested:** real faces, accuracy, printed ID photos, phone cameras,
+spoofing, Railway build or runtime, x86 speed.

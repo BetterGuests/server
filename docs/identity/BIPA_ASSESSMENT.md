@@ -1,5 +1,9 @@
 # Illinois BIPA assessment: native identity check
 
+> **Selfie comparison** (`IDENTITY_FACE_MATCH`, added 29 Nov 2026) is **off by default,
+> not deployed and not legally reviewed**. Unless a passage names it, statements here
+> describe the check with that flag off. See `BIPA_ASSESSMENT.md` § 6.
+
 > **Document status**
 >
 > | | |
@@ -57,15 +61,16 @@ selfie-to-ID matching, liveness from face movement) is the activity that
 creates face geometry. Courts have treated automated face analysis of
 photographs as within BIPA. Counsel should confirm the current case law.
 
-So the native check is built to **never compute anything from a face**:
+So the native check, **with `IDENTITY_FACE_MATCH` off (the default), never computes
+anything from a face**. Turning it on changes that; see § 6.
 
 | Control | Where |
 |---|---|
-| No face detection, landmarks, embeddings, matching or liveness code or libraries | `internal/identity` (no imaging dependencies beyond Go's standard JPEG/PNG decoders); dependency review in `TESTING.md` |
+| With the flag off no face model is loaded and no face code runs; face code is confined to `internal/facematch` | `cmd/identity`, `TestSelfieUploadWithTheFlagOffAnswersAsBefore`, `TestTheMainAPINeverLinksFaceComparison` |
 | The image pipeline only decodes, re-encodes, and measures **whole-image** blur, glare and brightness (no region of the face is located or measured) | `internal/identity/intake.go` (`measure`) |
 | Data read is limited to the **PDF417 barcode** (license or state ID) and the **passport MRZ**, which are text | `internal/verification/barcode.go`, `internal/identity/mrz.go` |
 | Automation never marks anyone verified; a trained person reviews | `internal/identity/state.go` (`TestOnlyAnAdminApprovalReachesVerified`) |
-| No selfie is requested | UI (pending) |
+| With the flag off no selfie is requested or accepted | `TestNativeIdentitySelfieNeedsTheBiometricConsent` |
 | A future biometric method must ship disabled behind a flag and requires legal sign-off plus every § 15 safeguard before enabling | `LEGAL_REVIEW_CHECKLIST.md` |
 
 **Human review of the ID photo.** A reviewer looking at the photo on an ID
@@ -93,8 +98,8 @@ Questions for counsel and the vendors:
 3. Is there a **public** § 15(a) retention schedule covering vendor-held data?
 4. Do the vendor contracts restrict use, sale and disclosure (§§ 15(c), (d))?
 
-The native check is designed to avoid these questions by not collecting
-biometrics at all.
+With selfie comparison off, the native check avoids these questions by not
+collecting biometrics. With it on, they apply to BetterGuest directly.
 
 ## 4. Related Illinois law: driver's license information (625 ILCS 5/6-117.1)
 
@@ -129,3 +134,33 @@ consent the product currently collects (§ (c) "express permission"), or under
 
 The native check may be enabled for Illinois residents only after counsel
 signs off on sections 2 and 4 of this document. See `LEGAL_REVIEW_CHECKLIST.md`.
+
+## 6. Selfie comparison (`IDENTITY_FACE_MATCH`): gates open
+
+**Turning this on means BetterGuest itself collects face geometry. Treat BIPA
+§ 15 as applying. Nothing here claims it is satisfied. Do not enable it for real
+people.**
+
+What is computed: face position and five landmarks in the ID photo and selfie,
+a 128-number template for each, and their cosine similarity. The detector also
+runs on every face in the picture, including bystanders and an ID's secondary
+portrait.
+
+| Item | Handling |
+|---|---|
+| Face templates and landmarks | Held in memory for one comparison, overwritten where the code holds the buffer, never stored or logged. Go gives no guarantee that every copy is wiped from memory |
+| Score, status, several-faces flag | Stored on the session. Assume the score is **biometric information** (§ 10) until counsel says otherwise |
+| Selfie photo | Same bucket, deletion, review limit, legal hold and account deletion as ID photos |
+
+| § 15 | Built | Open |
+|---|---|---|
+| (a) public retention and destruction policy | Photos deleted after the decision; score erased after account deletion or 3 years from the session's creation | **No public policy is published.** Score is kept after its purpose (the decision) ends; counsel to decide whether it must be erased then. A legal hold suspends erasure. Backups |
+| (b) notice and written release before collection | A distinct policy version, `native-id-face-2026-11-29`, required before a selfie is accepted; version and time recorded | **The disclosure and release wording doesn't exist or isn't approved.** Whether a checkbox is a sufficient release. Withdrawal after submission has no route |
+| (c) no profit | No sale or sharing in code | Policy statement and terms |
+| (d) no disclosure | No third party receives photos, templates or scores from this check; the bucket and database hosts process them | Processor terms |
+| (e) reasonable care | Isolated service, private bucket, audited views | Dedicated database role: the main API's role can read the score. Bucket encryption is a bucket setting, not verified. No independent security test |
+
+Also open: **no liveness check**; the **SFace training data licence is
+unstated** by its source (the model files are published as MIT for YuNet and
+Apache 2.0 for SFace); **accuracy on selfie against printed ID photo is
+unmeasured**, including differences across demographic groups.

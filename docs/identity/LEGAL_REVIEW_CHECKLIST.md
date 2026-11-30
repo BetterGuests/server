@@ -1,5 +1,9 @@
 # Release gates and legal review checklist
 
+> **Selfie comparison** (`IDENTITY_FACE_MATCH`, added 29 Nov 2026) is **off by default,
+> not deployed and not legally reviewed**. Unless a passage names it, statements here
+> describe the check with that flag off. See `BIPA_ASSESSMENT.md` § 6.
+
 > **Document status**
 >
 > | | |
@@ -23,7 +27,7 @@ checked by the named owner. Engineering can't check legal gates.
 | Server routes, server-side state machine | done | `API_REFERENCE.md`, `state.go` |
 | Only an admin (not the subject) can verify | done | `TestNativeIdentitySelfReviewAndFailClosed` |
 | Fail closed | done | `TestFailsClosedWhenTheServiceIsDownOrRedirects` |
-| No biometric processing | done | `BIPA_ASSESSMENT.md` |
+| No biometric processing with `IDENTITY_FACE_MATCH` off (default) | done | `BIPA_ASSESSMENT.md` |
 | Photos deleted after decision; review limit | done | worker tests |
 | Legal holds and audit retention | done | `TestNativeIdentityLegalHoldsAndAuditRetention` |
 | Photos deleted on account deletion | done | `TestNativeIdentityDeletedAccountsLoseTheirPhotos` |
@@ -35,6 +39,22 @@ checked by the named owner. Engineering can't check legal gates.
 | Dedicated database role | **open** (needs Railway DB admin) | `THREAT_MODEL.md` |
 | Dependency and secret scans clean | see `TESTING.md` | |
 | Staging smoke test with synthetic documents | **not run** (no staging) | `RAILWAY_DEPLOYMENT.md` § 7 |
+
+## Selfie comparison gates (all must close before `IDENTITY_FACE_MATCH` is on)
+
+| Gate | Status |
+|---|---|
+| Off by default; distinct consent version enforced; no automatic decision | done, tested locally |
+| Public BIPA § 15(a) retention and destruction policy | **open** |
+| § 15(b) disclosure and written release wording, approved and shown before the camera | **open** |
+| §§ 15(c)–(e) terms, processor terms, bucket encryption checked | **open** |
+| Withdrawal of biometric consent after submission | **open**, not built |
+| Liveness check, or a written decision to go without | **open**, not built |
+| SFace training data licence settled | **open** |
+| Accuracy measured on consented selfie and printed-ID pairs, across ages and skin tones | **open**, unmeasured |
+| Washington, Colorado, Texas and other biometric laws | **open** |
+| Reviewer guidance on reading the score | **open** |
+| Run on the Railway image and on real phones | **open** |
 
 ## Questions for counsel
 
@@ -60,6 +80,12 @@ checked by the named owner. Engineering can't check legal gates.
    a vendor check that includes selfie matching?
 10. **Appeals.** Is starting a new check enough, or is a formal appeal record
     required?
+11. **Face score.** Is it biometric information, and must it be erased at the
+    decision instead of after account deletion or 3 years?
+12. **Release.** What wording and form satisfies § 15(b), and what must happen
+    when someone withdraws it?
+13. **Bystanders.** Faces other than the person's are detected in memory; what
+    follows?
 
 ## Sign-off
 
@@ -67,5 +93,6 @@ checked by the named owner. Engineering can't check legal gates.
 |---|---|---|---|
 | Engineering gates complete | | | |
 | Legal questions 1–10 answered | qualified counsel | | |
+| Selfie comparison gates and questions 11–13 | qualified counsel and company leadership | | |
 | Disclosures approved for publication | counsel | | |
 | Production deployment approved | company leadership | | |

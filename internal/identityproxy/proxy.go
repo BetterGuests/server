@@ -220,9 +220,17 @@ func (handler *HTTPHandler) Status(w http.ResponseWriter, r *http.Request) {
 }
 
 var (
-	sides = map[string]bool{"front": true, "back": true, "passport": true}
+	sides = map[string]bool{"front": true, "back": true, "passport": true, "selfie": true}
 	kinds = map[string]bool{"drivers_license": true, "state_id": true, "passport": true}
 )
+
+func (handler *HTTPHandler) Requirements(w http.ResponseWriter, r *http.Request) {
+	account, ok := signedIn(w, r)
+	if !ok {
+		return
+	}
+	handler.client.forward(w, r, account, http.MethodGet, "/internal/v1/requirements", nil, nil)
+}
 
 // Upload takes one photo as the raw request body (image/jpeg or image/png).
 func (handler *HTTPHandler) Upload(w http.ResponseWriter, r *http.Request) {

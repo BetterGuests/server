@@ -38,7 +38,8 @@ const sessionColumns = `s.id, s.account_id, s.state, COALESCE(s.document_type, '
 	s.assurance, s.review_reasons, COALESCE(s.decision_reason, ''), s.decided_at, s.documents_deleted_at IS NOT NULL,
 	s.created_at, COALESCE(s.issuing_country, ''), COALESCE(s.issuing_region, ''), s.document_expires_month,
 	COALESCE((SELECT array_agg(d.side ORDER BY d.side) FROM app.identity_documents d WHERE d.session_id = s.id AND d.deleted_at IS NULL), '{}'),
-	EXISTS (SELECT 1 FROM app.identity_handoffs h WHERE h.session_id = s.id AND h.used_at IS NOT NULL)`
+	EXISTS (SELECT 1 FROM app.identity_handoffs h WHERE h.session_id = s.id AND h.used_at IS NOT NULL),
+	s.policy_version`
 
 func scanSession(row pgx.Row) (Session, error) {
 	var session Session
@@ -47,7 +48,7 @@ func scanSession(row pgx.Row) (Session, error) {
 	err := row.Scan(&session.ID, &session.AccountID, &state, &kind, &session.ExpiresAt, &session.SubmittedAt,
 		&assurance, &reasons, &decision, &session.DecidedAt, &session.DocumentsGone,
 		&session.CreatedAt, &session.IssuingCountry, &session.IssuingRegion, &session.DocumentExpires,
-		&sides, &session.PhoneConnected)
+		&sides, &session.PhoneConnected, &session.PolicyVersion)
 	if err != nil {
 		return Session{}, err
 	}
@@ -258,13 +259,11 @@ func (store *PostgresStore) Latest(ctx context.Context, accountID uuid.UUID) (Se
 	return found, err
 }
 
-// SaveDocument records an uploaded side. It returns the object key of a
-// photo this one replaced (a retake), for the caller to delete.
 func (store *PostgresStore) SaveDocument(ctx context.Context, accountID, sessionID uuid.UUID, kind DocumentType, document Document) (replacedKey string, err error) {
 	if !kind.Valid() {
 		return "", ErrUnknownDocument
 	}
-	if !document.Side.fits(kind) {
+	if document.Side != SideSelfie && !document.Side.fits(kind) {
 		return "", ErrWrongSide
 	}
 	quality, err := json.Marshal(document.Quality)
@@ -281,6 +280,9 @@ func (store *PostgresStore) SaveDocument(ctx context.Context, accountID, session
 		}
 		if !store.now().Before(session.ExpiresAt) {
 			return fmt.Errorf("%w: the session expired", ErrInvalidTransition)
+		}
+		if document.Side == SideSelfie && session.PolicyVersion != BiometricPolicyVersion {
+			return ErrBiometricConsent
 		}
 		if session.DocumentType != "" && session.DocumentType != kind {
 			return ErrDocumentChanged
@@ -380,9 +382,6 @@ func (store *PostgresStore) Submit(ctx context.Context, accountID, sessionID uui
 	return session, documents, started, err
 }
 
-// RecordOutcome stores the automated assessment and hands the session to a
-// reviewer. action is ActionProcessed, or ActionProcessError when processing
-// failed: both end in manual review, never in verified.
 func (store *PostgresStore) RecordOutcome(ctx context.Context, accountID, sessionID uuid.UUID, action Action, outcome Outcome) (Session, error) {
 	signals, err := json.Marshal(outcome.Signals)
 	if err != nil {
@@ -402,6 +401,9 @@ func (store *PostgresStore) RecordOutcome(ctx context.Context, accountID, sessio
 		if err != nil {
 			return err
 		}
+		if err := saveFaceMatch(ctx, tx, sessionID, outcome.Face); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx,
 			`UPDATE app.identity_sessions SET state = $2, assurance = $3, review_reasons = $4, signals = $5,
 			        issuing_country = NULLIF($6, ''), issuing_region = NULLIF($7, ''), document_expires_month = $8, updated_at = now()
@@ -419,7 +421,34 @@ func (store *PostgresStore) RecordOutcome(ctx context.Context, accountID, sessio
 	return updated, err
 }
 
-// Cancel stops an unsubmitted session. Its photos are deleted by the worker.
+func saveFaceMatch(ctx context.Context, tx pgx.Tx, sessionID uuid.UUID, match *FaceMatch) error {
+	if match == nil {
+		return nil
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE app.identity_sessions SET face_status = $2, face_score = $3, face_several_in_selfie = $4 WHERE id = $1`,
+		sessionID, string(match.Status), match.Score, match.SeveralFacesInSelfie); err != nil {
+		return fmt.Errorf("record face comparison: %w", err)
+	}
+	return nil
+}
+
+func readFaceMatch(ctx context.Context, tx pgx.Tx, sessionID uuid.UUID) (*FaceMatch, error) {
+	var status *string
+	match := FaceMatch{SuggestedThreshold: SuggestedFaceThreshold}
+	err := tx.QueryRow(ctx,
+		`SELECT face_status, face_score::float8, COALESCE(face_several_in_selfie, false) FROM app.identity_sessions WHERE id = $1`,
+		sessionID).Scan(&status, &match.Score, &match.SeveralFacesInSelfie)
+	if err != nil {
+		return nil, fmt.Errorf("read face comparison: %w", err)
+	}
+	if status == nil {
+		return nil, nil
+	}
+	match.Status = FaceMatchStatus(*status)
+	return &match, nil
+}
+
 func (store *PostgresStore) Cancel(ctx context.Context, accountID, sessionID uuid.UUID) (Session, error) {
 	var updated Session
 	err := db.WithUserTx(ctx, store.DB, accountID.String(), func(tx pgx.Tx) error {
@@ -492,8 +521,6 @@ func (store *PostgresStore) ReviewQueue(ctx context.Context, reviewerID uuid.UUI
 	return queue, err
 }
 
-// ReviewItem opens one session for review and records that the reviewer
-// looked at it. The caller fetches the photos by key.
 func (store *PostgresStore) ReviewItem(ctx context.Context, reviewerID, sessionID uuid.UUID) (ReviewItem, error) {
 	var item ReviewItem
 	err := db.WithUserTx(ctx, store.DB, reviewerID.String(), func(tx pgx.Tx) error {
@@ -514,6 +541,12 @@ func (store *PostgresStore) ReviewItem(ctx context.Context, reviewerID, sessionI
 		item.Documents, err = listDocuments(ctx, tx, sessionID)
 		if err != nil {
 			return err
+		}
+		if item.Session.PolicyVersion == BiometricPolicyVersion {
+			item.FaceMatch, err = readFaceMatch(ctx, tx, sessionID)
+			if err != nil {
+				return err
+			}
 		}
 		return audit(ctx, tx, sessionID, item.Session.AccountID, reviewerID, "review_opened", "")
 	})
@@ -651,6 +684,12 @@ func (store *PostgresStore) DocumentsToDelete(ctx context.Context, batch int) ([
 func (store *PostgresStore) MarkDeleted(ctx context.Context, documentID uuid.UUID) error {
 	_, err := store.DB.Exec(ctx, `SELECT app.mark_identity_document_deleted($1)`, documentID)
 	return err
+}
+
+func (store *PostgresStore) EraseFaceScores(ctx context.Context) (int, error) {
+	var erased int
+	err := store.DB.QueryRow(ctx, `SELECT app.identity_erase_face_scores()`).Scan(&erased)
+	return erased, err
 }
 
 // SetLegalHold places or releases a hold that keeps a session's photos from

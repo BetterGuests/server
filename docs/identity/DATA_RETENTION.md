@@ -1,5 +1,9 @@
 # Native ID check: data retention
 
+> **Selfie comparison** (`IDENTITY_FACE_MATCH`, added 29 Nov 2026) is **off by default,
+> not deployed and not legally reviewed**. Unless a passage names it, statements here
+> describe the check with that flag off. See `BIPA_ASSESSMENT.md` § 6.
+
 > **Document status**
 >
 > | | |
@@ -23,12 +27,14 @@ strictly necessary"; that's the standard applied here.
 | Document photos (re-encoded JPEG, no EXIF) | private bucket `identity/<session>/<doc>.jpg` | a reviewer's decision | the account owner's session (metadata only); admins while in review (audited) | deleted by the worker within ~5 minutes of approval, rejection, cancel or expiry. Unreviewed: closed after `IDENTITY_REVIEW_LIMIT_DAYS` (default **7**; max 90), then deleted. Bucket lifecycle backstop: 30 days |
 | Photo metadata (side, size, dimensions, quality numbers) | `app.identity_documents` | show capture problems; prove deletion | owner, admins | kept with the session, `deleted_at` set when the photo is removed |
 | Session (state, document type, assurance, review reasons, yes/no signals, **passport only:** issuing country and expiry **month** (nothing from license barcodes, see REGULATORY_MATRIX), policy version, consent time, decision, reviewer) | `app.identity_sessions` | the outcome, appeals, audit | owner, admins | **proposed:** life of the account, deleted with it (FK cascade on account deletion) |
+| Selfie photo (flag on only; re-encoded JPEG, no EXIF) | private bucket, same key pattern, side `selfie` | a reviewer's decision and the comparison | admins while in review (audited) | the same rules as document photos above |
+| Face comparison status, score (3 decimals), several-faces flag (flag on only) | `app.identity_sessions` | a hint for the reviewer | admins through the API; the shared database role can read it | **proposed:** erased by the worker after account deletion, or 3 years after the session was created; kept under a legal hold. Counsel: whether to erase at the decision |
 | Handoff token **hash** | `app.identity_handoffs` | single-use QR | owner | **proposed:** with the session; useless after 10 minutes |
 | Audit events (who did what, no document data) | `app.identity_audit_events` | security and appeals | admins | **default:** 1 year (`IDENTITY_AUDIT_RETENTION_DAYS`, 365–3650), deleted by the worker; kept while the session is under a legal hold |
 | Verification outcome | `app.identity_verifications` (`native_<session>`) | existing "passed" checks across the product | owner, existing admin tools | follows the existing verification retention (redaction worker) |
 
 **Not stored anywhere:** name, document number, birth date, address, MRZ or
-barcode text, face crops. They exist only in memory while one submission is
+barcode text, face crops, face landmarks, face templates. They exist only in memory while one submission is
 assessed, plus a temporary file the barcode and MRZ readers write (mode 0600)
 and delete when they finish.
 
@@ -58,3 +64,10 @@ and delete when they finish.
   (`POST /api/v1/admin/identity/reviews/{id}/hold`). Held sessions' photos and
   audit events aren't deleted until the hold is released; placing and releasing
   are audited (`TestNativeIdentityLegalHoldsAndAuditRetention`).
+
+Selfies and scores follow these lines: cancel, expiry, review limit and account
+deletion delete the selfie with the other photos; a legal hold keeps both. The
+score of a deleted account is erased on the same worker run once its sessions
+are closed (`TestNativeIdentitySelfieFollowsHoldsAndAccountDeletion`,
+`TestNativeIdentityFaceScoresExpireAfterThreeYears`). Backups keep erased
+scores until they age out.

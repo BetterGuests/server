@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -48,47 +49,70 @@ type Service struct {
 	store   Store
 	objects Objects
 	reader  Reader
+	faces   FaceComparer
 	now     func() time.Time
+}
+
+func (service *Service) WithFaceComparer(faces FaceComparer) *Service {
+	service.faces = faces
+	return service
+}
+
+func (service *Service) Requirements() Requirements {
+	if service.faces == nil {
+		return Requirements{PolicyVersion: PolicyVersion}
+	}
+	return Requirements{PolicyVersion: BiometricPolicyVersion, SelfieRequired: true}
+}
+
+func (service *Service) comparesFaces(session Session) bool {
+	return service.faces != nil && session.PolicyVersion == BiometricPolicyVersion
+}
+
+func (service *Service) described(session Session, err error) (Session, error) {
+	if err == nil {
+		session.SelfieRequired = service.comparesFaces(session)
+	}
+	return session, err
 }
 
 func NewService(store Store, objects Objects, reader Reader) *Service {
 	return &Service{store: store, objects: objects, reader: reader, now: time.Now}
 }
 
-// Start begins a check after the person has agreed to the current terms.
-// General acceptance of the site's terms is not enough: the website sends
-// consent for this check specifically, with the version shown.
 func (service *Service) Start(ctx context.Context, accountID uuid.UUID, consented bool, policyVersion string) (Started, error) {
 	if !consented {
 		return Started{}, ErrConsentRequired
 	}
-	if policyVersion != PolicyVersion {
+	if policyVersion != service.Requirements().PolicyVersion {
 		return Started{}, ErrPolicyOutdated
 	}
-	return service.store.Start(ctx, accountID, policyVersion)
+	started, err := service.store.Start(ctx, accountID, policyVersion)
+	if err == nil {
+		started.Session, err = service.described(started.Session, nil)
+	}
+	return started, err
 }
 
 func (service *Service) Claim(ctx context.Context, accountID uuid.UUID, token string) (Session, error) {
 	if token == "" || len(token) > 128 {
 		return Session{}, ErrHandoffInvalid
 	}
-	return service.store.Claim(ctx, accountID, token)
+	return service.described(service.store.Claim(ctx, accountID, token))
 }
 
 func (service *Service) Status(ctx context.Context, accountID, sessionID uuid.UUID) (Session, error) {
-	return service.store.Session(ctx, accountID, sessionID)
+	return service.described(service.store.Session(ctx, accountID, sessionID))
 }
 
 func (service *Service) Latest(ctx context.Context, accountID uuid.UUID) (Session, error) {
-	return service.store.Latest(ctx, accountID)
+	return service.described(service.store.Latest(ctx, accountID))
 }
 
 func documentKey(sessionID, documentID uuid.UUID) string {
 	return "identity/" + sessionID.String() + "/" + documentID.String() + ".jpg"
 }
 
-// Upload validates and re-encodes one photo, stores it in the private
-// bucket, and records it. A retake replaces and deletes the earlier photo.
 func (service *Service) Upload(ctx context.Context, accountID, sessionID uuid.UUID, kind DocumentType, side Side, data []byte) (Session, Quality, error) {
 	if service.objects == nil {
 		return Session{}, Quality{}, ErrStorageNotSetUp
@@ -96,7 +120,11 @@ func (service *Service) Upload(ctx context.Context, accountID, sessionID uuid.UU
 	if !kind.Valid() {
 		return Session{}, Quality{}, ErrUnknownDocument
 	}
-	if !side.fits(kind) {
+	if side == SideSelfie {
+		if err := service.allowSelfie(ctx, accountID, sessionID); err != nil {
+			return Session{}, Quality{}, err
+		}
+	} else if !side.fits(kind) {
 		return Session{}, Quality{}, ErrWrongSide
 	}
 	accepted, err := Accept(data)
@@ -119,16 +147,46 @@ func (service *Service) Upload(ctx context.Context, accountID, sessionID uuid.UU
 	if replaced != "" {
 		service.remove(ctx, replaced)
 	}
-	session, err := service.store.Session(ctx, accountID, sessionID)
+	session, err := service.Status(ctx, accountID, sessionID)
 	return session, accepted.Quality, err
 }
 
-// Submit locks the session and runs the checks. Any failure while
-// processing still ends in manual review (fail closed), never in approval.
+func (service *Service) allowSelfie(ctx context.Context, accountID, sessionID uuid.UUID) error {
+	if service.faces == nil {
+		return ErrSideNotOffered
+	}
+	session, err := service.store.Session(ctx, accountID, sessionID)
+	if err != nil {
+		return err
+	}
+	if !service.comparesFaces(session) {
+		return ErrBiometricConsent
+	}
+	return nil
+}
+
+func (service *Service) requireSelfie(ctx context.Context, accountID, sessionID uuid.UUID) error {
+	if service.faces == nil {
+		return nil
+	}
+	session, err := service.store.Session(ctx, accountID, sessionID)
+	if err != nil {
+		return err
+	}
+	open := session.State == StateAwaitingDocument || session.State == StateDocumentReceived
+	if open && service.comparesFaces(session) && !slices.Contains(session.SidesUploaded, SideSelfie) {
+		return ErrSelfieMissing
+	}
+	return nil
+}
+
 func (service *Service) Submit(ctx context.Context, accountID, sessionID uuid.UUID) (Session, error) {
+	if err := service.requireSelfie(ctx, accountID, sessionID); err != nil {
+		return Session{}, err
+	}
 	session, documents, started, err := service.store.Submit(ctx, accountID, sessionID)
 	if err != nil || !started {
-		return session, err
+		return service.described(session, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, processingDeadline)
 	defer cancel()
@@ -139,11 +197,12 @@ func (service *Service) Submit(ctx context.Context, accountID, sessionID uuid.UU
 		action = ActionProcessError
 		outcome = Outcome{Assurance: AssuranceDocumentReceived, Reasons: []ReviewReason{ReasonProcessingError}, Signals: map[string]any{}}
 	}
-	// Use a fresh context: the result must be saved even if the request
-	// timed out, or the session would sit in processing.
+	if service.comparesFaces(session) {
+		outcome = withFaceComparison(outcome, service.compareFaces(ctx, session.DocumentType, documents))
+	}
 	saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancelSave()
-	return service.store.RecordOutcome(saveCtx, accountID, sessionID, action, outcome)
+	return service.described(service.store.RecordOutcome(saveCtx, accountID, sessionID, action, outcome))
 }
 
 func (service *Service) process(ctx context.Context, kind DocumentType, documents []Document) (Outcome, error) {
@@ -153,7 +212,7 @@ func (service *Service) process(ctx context.Context, kind DocumentType, document
 	qualities := make([]Quality, 0, len(documents))
 	photos := map[Side][]byte{}
 	for _, document := range documents {
-		if document.Deleted {
+		if document.Deleted || document.Side == SideSelfie {
 			continue
 		}
 		qualities = append(qualities, document.Quality)
@@ -172,8 +231,6 @@ func (service *Service) process(ctx context.Context, kind DocumentType, document
 	case Passport:
 		passport, err = service.reader.ReadPassport(ctx, photos[SidePassport])
 	}
-	// An unreadable document isn't an error: Assess sends it to a person
-	// with a reason. Only infrastructure failures are errors.
 	if err != nil && !errors.Is(err, ErrUnreadable) {
 		return Outcome{}, err
 	}
@@ -185,7 +242,7 @@ func (service *Service) process(ctx context.Context, kind DocumentType, document
 var ErrUnreadable = errors.New("no machine-readable data found")
 
 func (service *Service) Cancel(ctx context.Context, accountID, sessionID uuid.UUID) (Session, error) {
-	return service.store.Cancel(ctx, accountID, sessionID)
+	return service.described(service.store.Cancel(ctx, accountID, sessionID))
 }
 
 func (service *Service) ReviewQueue(ctx context.Context, reviewerID uuid.UUID, limit int) ([]Session, error) {
@@ -193,7 +250,11 @@ func (service *Service) ReviewQueue(ctx context.Context, reviewerID uuid.UUID, l
 }
 
 func (service *Service) ReviewItem(ctx context.Context, reviewerID, sessionID uuid.UUID) (ReviewItem, error) {
-	return service.store.ReviewItem(ctx, reviewerID, sessionID)
+	item, err := service.store.ReviewItem(ctx, reviewerID, sessionID)
+	if err == nil {
+		item.Session, err = service.described(item.Session, nil)
+	}
+	return item, err
 }
 
 // ReviewPhoto returns one document photo to a reviewer. Every view is audited.

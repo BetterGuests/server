@@ -1,5 +1,9 @@
 # Verification assurance model
 
+> **Selfie comparison** (`IDENTITY_FACE_MATCH`, added 29 Nov 2026) is **off by default,
+> not deployed and not legally reviewed**. Unless a passage names it, statements here
+> describe the check with that flag off. See `BIPA_ASSESSMENT.md` § 6.
+
 > **Document status**
 >
 > | | |
@@ -22,6 +26,7 @@ product may only claim what the stage it reached supports.
 | `document_received` | upload + submit | Photos of every side arrived, passed file checks, were re-encoded | That they show a real ID |
 | `document_readable` | automation | The PDF417 barcode (license/state ID) or passport MRZ was read | That the data is valid or genuine |
 | `format_validated` | automation | Barcode fields are consistent and the document is current, or every MRZ check digit matches and it's current | **That the document is genuine, or that the person presenting it owns it** |
+| `selfie_compared` | automation, only with `IDENTITY_FACE_MATCH` on and biometric consent | `format_validated`, and a similarity score between the selfie and the ID photo was computed for the reviewer | **That the faces match** (a very low score reaches this level too), that a live person took the selfie, or any of the above |
 | `verified` (state) | **an admin's approval only** | A trained reviewer looked at the document photos and found no reason to reject | That BetterGuest confirmed identity against any government database (it didn't), or that the person is the rightful holder (see below) |
 
 `Assess` (`internal/identity/assess.go`) never returns a verified result.
@@ -33,7 +38,8 @@ allows it only for an admin who isn't the subject
 
 Nothing in the native check establishes that the presenter is the document's
 rightful holder. The usual automated method, matching a selfie to the ID photo,
-is face geometry under Illinois BIPA (`BIPA_ASSESSMENT.md`) and is **not built**.
+is face geometry under Illinois BIPA (`BIPA_ASSESSMENT.md`). It is built behind
+`IDENTITY_FACE_MATCH`, **off by default**, and does not establish ownership either.
 
 So a native `verified` result means **"document reviewed by BetterGuest"**, not
 "identity proven". Product copy must say that. For example:
@@ -51,6 +57,22 @@ passive authentication, or a government data service) must:
    it touches biometrics;
 3. add a new assurance level here before any copy refers to it.
 
+## Selfie comparison
+
+With the flag on, the reviewer sees the selfie, the ID and a score. It is a
+hint. It never approves, rejects, orders the queue or changes review reasons.
+
+| Limit | Detail |
+|---|---|
+| No liveness | A photo of a photo, a screen or a generated face is not detected |
+| Accuracy unmeasured | No measurement exists for selfie against a small printed ID photo, or across ages and skin tones. 0.363 is OpenCV's value for ordinary photo pairs |
+| Training data | The SFace model's sources don't state the licence of its training data |
+| Reviewer reliance | Reviewers must judge the photos themselves; a high score is not proof and a low one is not fraud |
+
+Allowed copy stays "ID reviewed". Nothing may say "face verified", "selfie
+verified", "identity proven" or "liveness checked". The flag may be turned on
+only after the gates in `LEGAL_REVIEW_CHECKLIST.md`.
+
 ## Equivalence with vendor checks
 
 A native approval writes an `identity_verifications` row (`native_<session>`,
@@ -62,7 +84,8 @@ This is an open product decision (see `LEGAL_REVIEW_CHECKLIST.md`).
 
 ## Signals kept for reviewers
 
-`signals` stores only non-identifying results: `barcode_read`, `mrz_read`,
+The face columns hold only a status, a score and whether several faces were in
+the selfie. `signals` stores only non-identifying results: `barcode_read`, `mrz_read`,
 `mrz_checks_pass`, `mrz_failed_fields` (field names, not values),
 `fields_consistent`, `quality_problems`. For passports, the issuing country
 and expiry **month** are kept for the reviewer. Nothing read from a license

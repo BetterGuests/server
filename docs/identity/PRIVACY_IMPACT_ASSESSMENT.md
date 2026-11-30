@@ -1,5 +1,9 @@
 # Privacy impact assessment: native ID check
 
+> **Selfie comparison** (`IDENTITY_FACE_MATCH`, added 29 Nov 2026) is **off by default,
+> not deployed and not legally reviewed**. Unless a passage names it, statements here
+> describe the check with that flag off. See `BIPA_ASSESSMENT.md` § 6.
+
 > **Document status**
 >
 > | | |
@@ -48,6 +52,9 @@ a GDPR Article 35 DPIA if EU/UK users are verified.
 | Misleading assurance | medium | medium | copy rules in `VERIFICATION_ASSURANCE.md` | needs UI review |
 | Reviewer misuse | low | high | admin-only, own-check refusal, every view audited, no export | audit review must be routine |
 | Function creep (biometrics later) | low | high | release gate in `LEGAL_REVIEW_CHECKLIST.md` | governance |
+| Selfie comparison turned on early | low | high | off by default, separate consent version, open gates | the flag is one variable |
+| Score misleads a reviewer or differs by group | unmeasured | high | hint only, person decides | **not assessed** |
+| Spoofed selfie | unmeasured | medium | none: no liveness | **open** |
 | Discrimination | low | high | no protected characteristics used; sex and nationality from the MRZ aren't stored or used | reviewer guidance needed |
 
 ## 4. People's rights
@@ -68,3 +75,10 @@ a GDPR Article 35 DPIA if EU/UK users are verified.
 | Engineering | | | |
 | Privacy / legal counsel | | | |
 | Leadership | | | |
+
+## Selfie comparison
+
+With `IDENTITY_FACE_MATCH` on, the rows above that say biometrics, selfie and
+face matching are not done no longer hold: a selfie is collected, face templates
+are computed in memory, and a score is stored (`BIPA_ASSESSMENT.md` § 6,
+`DATA_RETENTION.md`). **This assessment has not been completed for that mode.**
