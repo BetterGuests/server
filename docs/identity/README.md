@@ -15,7 +15,7 @@
 | [API_REFERENCE](API_REFERENCE.md) | Engineering reference | none | routes tested | not checked against a deployment |
 | [VERIFICATION_ASSURANCE](VERIFICATION_ASSURANCE.md) | Product policy | none | enforced and tested | "ID reviewed" wording needs counsel |
 | [THREAT_MODEL](THREAT_MODEL.md) | Security analysis | none | controls tested locally | no independent security test |
-| [TESTING](TESTING.md) | Test plan and results | n/a | real local runs | real readers, browsers, staging |
+| [TESTING](TESTING.md) | Test plan and results | n/a | real local runs, real readers on synthetic docs, axe audit | real phones, screen readers, staging |
 | [RAILWAY_DEPLOYMENT](RAILWAY_DEPLOYMENT.md) | Ops runbook (draft) | none | settings match code | **never executed** |
 | [INCIDENT_RESPONSE](INCIDENT_RESPONSE.md) | Ops runbook (draft) | none | switches exist | **never drilled** |
 | [DATA_RETENTION](DATA_RETENTION.md) | Retention policy (draft) | none | deletion tested | periods not approved |

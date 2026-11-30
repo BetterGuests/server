@@ -49,6 +49,8 @@ are set (`cmd/dev test` sets them).
 | Replay refused across replicas | `TestReplayIsRefusedAcrossReplicas` |
 | Legal holds and audit retention | `TestNativeIdentityLegalHoldsAndAuditRetention` |
 | Stuck processing goes to a person | `TestNativeIdentityStuckProcessingGoesToAPerson` |
+| **Real readers** on synthetic documents (ZXing PDF417, Tesseract MRZ) | `TestRealReadersOnSyntheticDocuments` (needs `IDENTITY_REAL_TOOLS=1`) |
+| MRZ repair of real Tesseract misreads; repair can't fake a pass | `TestRepairRecoversRealTesseractMisreads`, `TestRepairCanNotManufactureAPass` |
 | Passport MRZ, check digits, expiry | `TestParsesTheICAOSpecimen`, `TestTamperedFieldsFailTheirChecks`, `TestPassportReaderUsesOnlyTheMRZBand` |
 | License barcode assessment | `TestAssessNeverApprovesAndExplainsWhatToCheck` (barcode parsing itself: Jason's tests in `internal/verification`) |
 | No document fields in signals | `TestAssessKeepsOnlyNonIdentifyingFacts` |
@@ -59,9 +61,38 @@ are set (`cmd/dev test` sets them).
 | Native rows never sent to Persona/Stripe | `TestANativeCheckNeverReachesAProvider` |
 | Schema: RLS on every table, FK indexes | `TestDatabaseSecurityBoundary`; `TestEveryForeignKeyHasAnIndex` (server PR #12) |
 
-**Not covered yet:** camera permissions, desktop and mobile UI, accessibility
-(web UI pending); real ZXingReader and tesseract runs (not installed on the
-test machine; readers are tested with a stand-in command); staging end-to-end.
+**Real readers (29 Nov 2026).** `TestRealReadersOnSyntheticDocuments` passed with
+real engines on synthetic photos (testdata/generate.py: fake data, no faces,
+slight tilt and blur, sent through the upload intake first):
+- PDF417: the zxing-cpp 3.2.0 library (via its official Python package and a
+  shim taking ZXingReader's arguments; the CLI isn't packaged for the test
+  machine). Railway uses the `zxing-cpp-tools` CLI, so run this test once on
+  the Railway image too.
+- MRZ: Tesseract 4.1.1 (Ubuntu 22.04 package, run in WSL). Raw Tesseract
+  output misread the '<' filler and O/0; the reader now upscales the band and
+  repairs characters by MRZ position, and check digits confirm the repair.
+  Before this fix, real passports would have come back unreadable.
+- Each read took 1–3 s.
+
+**Pages in a browser and automated accessibility (29 Nov 2026).** The real web
+components (web PR #7) were mounted through a temporary local preview, since
+signed-in pages need Clerk keys this machine doesn't have. They were
+screenshotted at 390 px and 1280 px in Edge (reduced motion on) and checked
+with axe-core against WCAG 2.0/2.1/2.2 A and AA rules:
+- `/verify/id` disclosure: **0 violations** (phone and desktop).
+- Capture flow and every result state (in review, verified, rejected,
+  expired): one finding each, a missing `<title>` that came from the preview
+  wrapper, not the product (the real pages set one).
+- Seen as intended: disclosure before anything else; Continue disabled until
+  consent; license, state ID and passport as equal choices; alignment frame;
+  "Choose a photo instead" alternative.
+
+Automated checks find only part of accessibility problems. A manual pass with
+VoiceOver (iOS) and TalkBack (Android) is still needed.
+
+**Not covered yet:** camera permissions on real phones, a manual
+screen-reader pass, staging end-to-end, real (non-synthetic) document variety:
+fonts, lighting, laminate glare, worn barcodes.
 
 ## Results (29 November 2026, Windows, Go 1.26.11, local PostgreSQL 17)
 
