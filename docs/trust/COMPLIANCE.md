@@ -10,7 +10,7 @@
 | --- | --- | --- | --- |
 | Biometrics (IL BIPA, TX CUBI, WA, CO, MD) | Consent, retention and limits for face scans | Progressive verification uses no face data at all | Compliant as designed |
 | License data (625 ILCS 5/6-117.1; Cal. Civ. 1798.90.1; Tex. Transp. 521.126; NE, OR, FL, HI, NJ) | Keep license data only as strictly necessary; no databases of scanned data | Nothing from the barcode is stored; no license-number hashes (Texas and Nebraska bar compiling them) | Compliant as designed |
-| License scanning in **New Hampshire and Rhode Island** | NH restricts scanning itself; RI allows barcode reading only for age checks | **Needs change** in the existing ID check: ask the issuing state first and skip the barcode for NH and RI (photo review only), or ask for a passport | **Open** |
+| License scanning in **New Hampshire and Rhode Island** | NH restricts scanning itself; RI allows barcode reading only for age checks | The ID check asks the issuing state first and never reads NH or RI barcodes (photo review only) | Fixed in server #36 + web #10 |
 | Phone hashes | A keyed hash linked to an account is still personal information (CCPA; FTC: hashes "aren't anonymous") | Disclosed in the privacy policy; deleted with the account unless banned; key kept outside the database | Needs privacy-policy text |
 | Guest agreement (clickwrap) | Clear notice, affirmative act, conspicuous terms (*Berkson v. Gogo*, *Sgouros v. TransUnion*, 7th Cir.) | Full text on the page, unticked checkbox, version and time recorded | Compliant as designed; **Lawyer**: wording |
 | Damage charges (Visa lodging rules, Mastercard Rule 3.12) | Itemized notice within 10 business days, paying by card optional, guest's own estimate, guest approves the amount; no silent off-session charge | The agreement promises exactly that; no charge flow is built | **Open**: build the claim flow before charging anyone |
@@ -29,5 +29,6 @@
 - [ ] Real Privacy Policy and Terms (the current pages are placeholders), listing phone and card hashes, the ID check, retention, and the appeal contact.
 - [ ] Lawyer review of the guest agreement and the trigger list.
 - [ ] Damage-claim flow that follows the card-network rules, before any damage is charged.
-- [ ] NH and RI handling in the ID check.
+- [x] NH and RI handling in the ID check (server #36, web #10).
+- [ ] An admin way to clear a false link (for example a spouse sharing a banned person's card); today only lifting the ban clears it.
 - [ ] Documented appeal path for refused bookings.
