@@ -68,6 +68,7 @@ type routeDeps struct {
 	feedback            *feedback.HTTPHandler
 	timeSkip            *testskip.HTTPHandler
 	idSkip              *testskip.IDSkipHTTPHandler
+	skipTesters         testskip.Testers
 	bans                *bans.HTTPHandler
 	pms                 *pms.HTTPHandler
 	calendars           *calendars.HTTPHandler
@@ -266,12 +267,12 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.HandleFunc("GET /api/v1/admin/feedback/{feedback_id}/screenshot", deps.feedback.Screenshot)
 	api.HandleFunc("POST /api/v1/admin/feedback/{feedback_id}/resolve", deps.feedback.Resolve)
 	if deps.timeSkip != nil {
-		api.HandleFunc("GET /api/v1/test/bookings/{booking_id}/time-skip", deps.timeSkip.Stages)
-		api.HandleFunc("POST /api/v1/test/bookings/{booking_id}/time-skip", deps.timeSkip.Skip)
+		api.Handle("GET /api/v1/test/bookings/{booking_id}/time-skip", testskip.OnlyTesters(deps.skipTesters, deps.timeSkip.Stages))
+		api.Handle("POST /api/v1/test/bookings/{booking_id}/time-skip", testskip.OnlyTesters(deps.skipTesters, deps.timeSkip.Skip))
 	}
 	if deps.idSkip != nil {
-		api.HandleFunc("GET /api/v1/test/verification/skip", deps.idSkip.Available)
-		api.HandleFunc("POST /api/v1/test/verification/skip", deps.idSkip.Skip)
+		api.Handle("GET /api/v1/test/verification/skip", testskip.OnlyTesters(deps.skipTesters, deps.idSkip.Available))
+		api.Handle("POST /api/v1/test/verification/skip", testskip.OnlyTesters(deps.skipTesters, deps.idSkip.Skip))
 	}
 	api.HandleFunc("GET /api/v1/email/preferences", deps.inbox.EmailPreferences)
 	api.HandleFunc("PUT /api/v1/email/preferences", deps.inbox.SaveEmailPreferences)
