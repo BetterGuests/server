@@ -341,7 +341,6 @@ func buildPropertyImport(listingStore *listings.PostgresListingStore, listingSer
 	}
 	sources := map[pms.ProviderName]pms.Source{
 		pms.Lodgify:  pms.NewLodgifySource(),
-		pms.Guesty:   pms.NewGuestySource(),
 		pms.Hostaway: pms.NewHostawaySource(),
 	}
 	for _, app := range apps {

@@ -3,6 +3,7 @@ package pms
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -77,6 +78,8 @@ type ownerRezProperty struct {
 	MaxGuests    flexibleNumber `json:"max_guests"`
 	Bedrooms     flexibleNumber `json:"bedrooms"`
 	Bathrooms    flexibleNumber `json:"bathrooms"`
+	FullBaths    flexibleNumber `json:"bathrooms_full"`
+	HalfBaths    flexibleNumber `json:"bathrooms_half"`
 	Thumbnail    string         `json:"thumbnail_url_large"`
 }
 
@@ -107,8 +110,11 @@ func (source *OwnerRezSource) Properties(ctx context.Context, credentials Creden
 	if err != nil {
 		return nil, err
 	}
-	listingPath := fmt.Sprintf("/v2/listings?includeRooms=true&includeImages=true&includeDescriptions=Text&limit=%d", ownerRezPageSize)
-	details, _ := ownerRezItems[ownerRezListing](ctx, source, headers, listingPath)
+	listingPath := fmt.Sprintf("/v2/listings?includeRooms=true&includeImages=true&includeDescriptions=text&limit=%d", ownerRezPageSize)
+	details, err := ownerRezItems[ownerRezListing](ctx, source, headers, listingPath)
+	if errors.Is(err, ErrProviderBusy) {
+		return nil, err
+	}
 	byProperty := make(map[flexibleID]ownerRezListing, len(details))
 	for _, listing := range details {
 		byProperty[listing.PropertyID] = listing
@@ -159,9 +165,16 @@ func (entry ownerRezProperty) property() Property {
 		PropertyType: propertyTypeNamed(entry.PropertyType),
 		MaxGuests:    int(entry.MaxGuests),
 		Bedrooms:     int(entry.Bedrooms),
-		Bathrooms:    float64(entry.Bathrooms),
+		Bathrooms:    entry.bathroomCount(),
 		PhotoURLs:    photos,
 	}
+}
+
+func (entry ownerRezProperty) bathroomCount() float64 {
+	if split := float64(entry.FullBaths) + float64(entry.HalfBaths)/2; split > 0 {
+		return split
+	}
+	return float64(entry.Bathrooms)
 }
 
 var ownerRezSpaceTypes = map[string]listings.ListingType{

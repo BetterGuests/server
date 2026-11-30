@@ -67,6 +67,7 @@ type hospitableProperty struct {
 	Summary     string     `json:"summary"`
 	Description string     `json:"description"`
 	Picture     string     `json:"picture"`
+	Currency    string     `json:"currency"`
 	Address     struct {
 		Number      flexibleID `json:"number"`
 		Street      string     `json:"street"`
@@ -97,7 +98,7 @@ func (source *HospitableSource) Properties(ctx context.Context, credentials Cred
 		var response struct {
 			Data []hospitableProperty `json:"data"`
 		}
-		address := fmt.Sprintf("%s/v2/properties?page=%d&per_page=%d&include=details", source.address, page, hospitablePageSize)
+		address := fmt.Sprintf("%s/v2/properties?page=%d&per_page=%d", source.address, page, hospitablePageSize)
 		if err := getJSON(ctx, source.client, address, headers, &response); err != nil {
 			return nil, err
 		}
@@ -108,7 +109,7 @@ func (source *HospitableSource) Properties(ctx context.Context, credentials Cred
 			break
 		}
 	}
-	completeEach(ctx, properties, func(ctx context.Context, property *Property) error {
+	_ = completeEach(ctx, properties, func(ctx context.Context, property *Property) error {
 		source.addPrice(ctx, headers, property)
 		source.addPhotos(ctx, headers, property)
 		return nil
@@ -130,7 +131,7 @@ func (source *HospitableSource) addPrice(ctx context.Context, headers map[string
 		return
 	}
 	property.NightlyCents = int(response.Data.Base.Amount)
-	property.Currency = response.Data.Currency
+	property.Currency = firstFilled(response.Data.Currency, property.Currency)
 }
 
 func (source *HospitableSource) addPhotos(ctx context.Context, headers map[string]string, property *Property) {
@@ -185,6 +186,7 @@ func (found hospitableProperty) property() Property {
 		Bedrooms:     int(found.Capacity.Bedrooms),
 		Beds:         int(found.Capacity.Beds),
 		Bathrooms:    float64(found.Capacity.Bathrooms),
+		Currency:     found.Currency,
 		PhotoURLs:    photos,
 	}
 }

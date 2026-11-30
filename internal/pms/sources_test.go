@@ -149,3 +149,133 @@ func TestCountryNamesBecomeTwoLetterCodes(t *testing.T) {
 		}
 	}
 }
+
+func TestArchivedHostawayListingsAreNotAskedFor(t *testing.T) {
+	status := ""
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/listings" {
+			status = r.URL.Query().Get("specialStatus[]")
+		}
+		_, _ = w.Write([]byte(`{"access_token":"t","result":[]}`))
+	}))
+	t.Cleanup(server.Close)
+	source := NewHostawaySource()
+	source.address, source.tokenSettleTime = server.URL, 0
+
+	if _, err := source.Properties(context.Background(), Credentials{Account: "1", Secret: "k"}); err != nil || status != "active" {
+		t.Fatalf("status %q, error %v", status, err)
+	}
+}
+
+func TestHostawayFillsBedsStreetAndDescriptionFromItsOtherFields(t *testing.T) {
+	got := hostawayListing{
+		Summary: "Cozy flat near the centre.", City: "Bremerhaven",
+		FullAddress: "Schulstrasse 7, Bremerhaven, Bremen 27570, Germany",
+		BedTypes: []struct {
+			Quantity flexibleNumber `json:"quantity"`
+		}{{Quantity: 1}, {Quantity: 2}},
+	}.property(nil)
+
+	if got.Beds != 3 || got.Address.Line1 != "Schulstrasse 7" || got.Description != "Cozy flat near the centre." {
+		t.Fatalf("property %+v", got)
+	}
+}
+
+func TestACityAloneIsNotTakenAsAStreet(t *testing.T) {
+	for _, address := range []string{"", "Bremerhaven", "Bremerhaven, Germany"} {
+		if got := streetFrom(address, "Bremerhaven"); got != "" {
+			t.Errorf("%q became %q", address, got)
+		}
+	}
+}
+
+func TestInactiveLodgifyPropertiesAreLeftOut(t *testing.T) {
+	server := apiAnswering(t, map[string]string{
+		"/v2/properties":         `{"items":[{"id":1,"name":"Closed","is_active":false},{"id":2,"name":"Open","is_active":true}]}`,
+		"/v2/properties/2/rooms": `[{"description":"A quiet room by the sea.","image_url":"//cdn/room.jpg"}]`,
+	}, nil)
+	source := NewLodgifySource()
+	source.address = server.URL
+
+	properties, err := source.Properties(context.Background(), Credentials{Secret: "k"})
+
+	if err != nil || len(properties) != 1 || properties[0].ID != "2" || properties[0].Description != "A quiet room by the sea." || len(properties[0].PhotoURLs) != 1 {
+		t.Fatalf("properties %+v, error %v", properties, err)
+	}
+}
+
+func TestAGuestyNumericZipCodeAndForeignPriceAreRead(t *testing.T) {
+	var page guestyPage
+	err := page.UnmarshalJSON([]byte(`[{"_id":"a","address":{"zipcode":11102},"prices":{"basePrice":90,"currency":"GBP","basePriceUSD":120}}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := page[0].property()
+	if got.Address.PostalCode != "11102" || got.NightlyCents != 12000 || got.Currency != "USD" {
+		t.Fatalf("property %+v", got)
+	}
+}
+
+func TestARefusedGuestyTokenIsNotKept(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/oauth2/token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"access_token":"t","expires_in":86400}`))
+	}))
+	t.Cleanup(server.Close)
+	source := NewGuestySource()
+	source.address = server.URL
+
+	_, err := source.Properties(context.Background(), Credentials{Account: "id", Secret: "secret"})
+
+	if !errors.Is(err, ErrCredentialsRefused) || len(source.tokens) != 0 {
+		t.Fatalf("kept %d tokens, error %v", len(source.tokens), err)
+	}
+}
+
+func TestAShortRateLimitIsWaitedOutOnce(t *testing.T) {
+	for given, want := range map[string]int{"0": 2, "600": 1, "": 1} {
+		calls := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls++
+			w.Header().Set("Retry-After", given)
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		err := getJSON(context.Background(), newAPIClient(), server.URL, nil, &struct{}{})
+		server.Close()
+		if !errors.Is(err, ErrProviderBusy) || calls != want {
+			t.Errorf("retry after %q: %d calls, error %v", given, calls, err)
+		}
+	}
+}
+
+func TestOwnerRezCountsAHalfBathAsHalf(t *testing.T) {
+	got := ownerRezProperty{Bathrooms: 3, FullBaths: 2, HalfBaths: 1}.property()
+	if got.Bathrooms != 2.5 {
+		t.Fatalf("bathrooms %v", got.Bathrooms)
+	}
+}
+
+func TestABusySystemIsReportedInsteadOfImportingHalfAPlace(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/properties":
+			_, _ = w.Write([]byte(`{"items":[{"id":1,"name":"Flat"}]}`))
+		default:
+			w.WriteHeader(http.StatusTooManyRequests)
+		}
+	}))
+	t.Cleanup(server.Close)
+	lodgify := NewLodgifySource()
+	lodgify.address = server.URL
+	ownerRez := NewOwnerRezSource("c_1", "s", "https://web/back")
+	ownerRez.address = server.URL
+
+	for name, source := range map[string]Source{"lodgify": lodgify, "ownerrez": ownerRez} {
+		if _, err := source.Properties(context.Background(), Credentials{Secret: "k"}); !errors.Is(err, ErrProviderBusy) {
+			t.Errorf("%s: error %v", name, err)
+		}
+	}
+}

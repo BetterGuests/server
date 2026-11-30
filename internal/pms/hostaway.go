@@ -33,6 +33,8 @@ type hostawayListing struct {
 	Name         string         `json:"name"`
 	PublicName   string         `json:"externalListingName"`
 	Description  string         `json:"description"`
+	Summary      string         `json:"airbnbSummary"`
+	FullAddress  string         `json:"address"`
 	Street       string         `json:"street"`
 	City         string         `json:"city"`
 	State        string         `json:"state"`
@@ -49,7 +51,10 @@ type hostawayListing struct {
 	Bathrooms    flexibleNumber `json:"bathroomsNumber"`
 	Price        flexibleNumber `json:"price"`
 	Currency     string         `json:"currencyCode"`
-	Images       []struct {
+	BedTypes     []struct {
+		Quantity flexibleNumber `json:"quantity"`
+	} `json:"listingBedTypes"`
+	Images []struct {
 		URL   string         `json:"url"`
 		Order flexibleNumber `json:"sortOrder"`
 	} `json:"listingImages"`
@@ -65,7 +70,7 @@ func (source *HostawaySource) Properties(ctx context.Context, credentials Creden
 		var page struct {
 			Result []hostawayListing `json:"result"`
 		}
-		address := fmt.Sprintf("%s/v1/listings?includeResources=1&limit=%d&offset=%d", source.address, hostawayPageSize, len(found))
+		address := fmt.Sprintf("%s/v1/listings?includeResources=1&specialStatus%%5B%%5D=active&limit=%d&offset=%d", source.address, hostawayPageSize, len(found))
 		if err := getJSON(ctx, source.client, address, headers, &page); err != nil {
 			return nil, err
 		}
@@ -146,9 +151,9 @@ func (listing hostawayListing) property(types map[flexibleID]string) Property {
 	return Property{
 		ID:          string(listing.ID),
 		Title:       firstFilled(listing.PublicName, listing.Name),
-		Description: listing.Description,
+		Description: firstFilled(listing.Description, listing.Summary),
 		Address: listings.Address{
-			Line1: listing.Street, City: listing.City, Region: listing.State, PostalCode: listing.Zipcode,
+			Line1: firstFilled(listing.Street, streetFrom(listing.FullAddress, listing.City)), City: listing.City, Region: listing.State, PostalCode: listing.Zipcode,
 			CountryCode: countryCode(firstFilled(listing.CountryCode, listing.Country)),
 			Latitude:    float64(listing.Latitude), Longitude: float64(listing.Longitude),
 		},
@@ -156,10 +161,30 @@ func (listing hostawayListing) property(types map[flexibleID]string) Property {
 		PropertyType: propertyTypeNamed(types[listing.PropertyType]),
 		MaxGuests:    int(listing.Capacity),
 		Bedrooms:     int(listing.Bedrooms),
-		Beds:         int(listing.Beds),
+		Beds:         listing.bedCount(),
 		Bathrooms:    float64(listing.Bathrooms),
 		NightlyCents: cents(listing.Price),
 		Currency:     listing.Currency,
 		PhotoURLs:    photos,
 	}
+}
+
+func (listing hostawayListing) bedCount() int {
+	if listing.Beds >= 1 {
+		return int(listing.Beds)
+	}
+	total := 0
+	for _, bed := range listing.BedTypes {
+		total += int(bed.Quantity)
+	}
+	return total
+}
+
+func streetFrom(fullAddress, city string) string {
+	street, _, more := strings.Cut(fullAddress, ",")
+	street = strings.TrimSpace(street)
+	if !more || strings.EqualFold(street, strings.TrimSpace(city)) {
+		return ""
+	}
+	return street
 }

@@ -17,6 +17,7 @@ const (
 	apiRequestDeadline    = 15 * time.Second
 	maxAPIResponseBytes   = 16 << 20
 	parallelDetailLookups = 5
+	longestRetryWait      = 3 * time.Second
 )
 
 func newAPIClient() *http.Client {
@@ -30,7 +31,7 @@ func newAPIClient() *http.Client {
 
 func fetchJSON(client *http.Client, request *http.Request, into any) error {
 	request.Header.Set("Accept", "application/json")
-	response, err := client.Do(request)
+	response, err := sendWaitingOutShortLimits(client, request)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrProviderFailed, err)
 	}
@@ -48,6 +49,32 @@ func fetchJSON(client *http.Client, request *http.Request, into any) error {
 		return fmt.Errorf("%w: decode: %w", ErrProviderFailed, err)
 	}
 	return nil
+}
+
+func sendWaitingOutShortLimits(client *http.Client, request *http.Request) (*http.Response, error) {
+	response, err := client.Do(request)
+	if err != nil || request.Method != http.MethodGet || response.StatusCode != http.StatusTooManyRequests {
+		return response, err
+	}
+	wait, asked := retryAfter(response.Header)
+	if !asked || wait > longestRetryWait {
+		return response, nil
+	}
+	_ = response.Body.Close()
+	select {
+	case <-time.After(wait):
+	case <-request.Context().Done():
+		return nil, request.Context().Err()
+	}
+	return client.Do(request)
+}
+
+func retryAfter(header http.Header) (time.Duration, bool) {
+	seconds, err := strconv.Atoi(header.Get("Retry-After"))
+	if err != nil || seconds < 0 {
+		return 0, false
+	}
+	return time.Duration(seconds) * time.Second, true
 }
 
 func getJSON(ctx context.Context, client *http.Client, address string, headers map[string]string, into any) error {
@@ -79,7 +106,7 @@ func withScheme(address string) string {
 	return address
 }
 
-func completeEach(ctx context.Context, properties []Property, complete func(context.Context, *Property) error) {
+func completeEach(ctx context.Context, properties []Property, complete func(context.Context, *Property) error) error {
 	var group errgroup.Group
 	group.SetLimit(parallelDetailLookups)
 	for index := range properties {
@@ -87,7 +114,7 @@ func completeEach(ctx context.Context, properties []Property, complete func(cont
 			return complete(ctx, &properties[index])
 		})
 	}
-	_ = group.Wait()
+	return group.Wait()
 }
 
 func (value *flexibleNumber) UnmarshalJSON(data []byte) error {

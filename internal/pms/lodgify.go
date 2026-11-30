@@ -2,6 +2,7 @@ package pms
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -37,13 +38,16 @@ type lodgifyProperty struct {
 	Latitude    flexibleNumber `json:"latitude"`
 	Longitude   flexibleNumber `json:"longitude"`
 	ImageURL    string         `json:"image_url"`
+	Active      *bool          `json:"is_active"`
 }
 
 type lodgifyRoom struct {
-	MaxPeople flexibleNumber `json:"max_people"`
-	Bedrooms  flexibleNumber `json:"bedrooms"`
-	Bathrooms flexibleNumber `json:"bathrooms"`
-	Images    []struct {
+	Description string         `json:"description"`
+	ImageURL    string         `json:"image_url"`
+	MaxPeople   flexibleNumber `json:"max_people"`
+	Bedrooms    flexibleNumber `json:"bedrooms"`
+	Bathrooms   flexibleNumber `json:"bathrooms"`
+	Images      []struct {
 		URL string `json:"url"`
 	} `json:"images"`
 }
@@ -60,21 +64,29 @@ func (source *LodgifySource) Properties(ctx context.Context, credentials Credent
 			return nil, err
 		}
 		for _, found := range response.Items {
-			properties = append(properties, found.property())
+			if found.Active == nil || *found.Active {
+				properties = append(properties, found.property())
+			}
 		}
 		if len(response.Items) < lodgifyPageSize {
 			break
 		}
 	}
-	completeEach(ctx, properties, func(ctx context.Context, property *Property) error {
+	err := completeEach(ctx, properties, func(ctx context.Context, property *Property) error {
 		var rooms []lodgifyRoom
 		address := source.address + "/v2/properties/" + url.PathEscape(property.ID) + "/rooms"
 		if err := getJSON(ctx, source.client, address, headers, &rooms); err != nil {
-			return err
+			if errors.Is(err, ErrProviderBusy) {
+				return err
+			}
+			return nil
 		}
 		addRooms(property, rooms)
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
 	return properties, nil
 }
 
@@ -101,13 +113,19 @@ func addRooms(property *Property, rooms []lodgifyRoom) {
 		property.MaxGuests = int(rooms[0].MaxPeople)
 		property.Bedrooms = int(rooms[0].Bedrooms)
 		property.Bathrooms = float64(rooms[0].Bathrooms)
+		property.Description = firstFilled(property.Description, rooms[0].Description)
 	}
 	for _, room := range rooms {
+		addPhoto(property, room.ImageURL)
 		for _, image := range room.Images {
-			address := withScheme(image.URL)
-			if address != "" && !slices.Contains(property.PhotoURLs, address) {
-				property.PhotoURLs = append(property.PhotoURLs, address)
-			}
+			addPhoto(property, image.URL)
 		}
+	}
+}
+
+func addPhoto(property *Property, address string) {
+	address = withScheme(address)
+	if address != "" && !slices.Contains(property.PhotoURLs, address) {
+		property.PhotoURLs = append(property.PhotoURLs, address)
 	}
 }
