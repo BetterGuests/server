@@ -170,7 +170,7 @@ func (store *PostgresNotificationStore) QueueTeamAlerts(ctx context.Context) ([]
 	if err != nil {
 		return nil, fmt.Errorf("queue team alerts: %w", err)
 	}
-	return alerts, nil
+	return store.withNativeIdentityAlerts(ctx, alerts)
 }
 
 func (store *PostgresNotificationStore) AwaitingEmail(ctx context.Context, limit int) ([]PendingEmail, error) {
@@ -349,4 +349,25 @@ func (store *PostgresNotificationStore) RecordEmailAttempt(ctx context.Context, 
 		return fmt.Errorf("record email attempt: %w", err)
 	}
 	return nil
+}
+
+// withNativeIdentityAlerts appends the native ID check's notices
+// (app.queue_native_identity_alerts, migration 00087). It's a separate query
+// so the team-alert query above stays untouched.
+func (store *PostgresNotificationStore) withNativeIdentityAlerts(ctx context.Context, alerts []TeamAlert) ([]TeamAlert, error) {
+	rows, err := store.DB.Query(ctx,
+		`SELECT account_id, COALESCE(booking_id, '00000000-0000-0000-0000-000000000000'::uuid), kind, title, body, for_team
+		 FROM app.queue_native_identity_alerts()`)
+	if err != nil {
+		return nil, fmt.Errorf("queue native identity alerts: %w", err)
+	}
+	native, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (TeamAlert, error) {
+		var alert TeamAlert
+		err := row.Scan(&alert.Recipient, &alert.BookingID, &alert.Kind, &alert.Title, &alert.Body, &alert.ForTeam)
+		return alert, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("queue native identity alerts: %w", err)
+	}
+	return append(alerts, native...), nil
 }

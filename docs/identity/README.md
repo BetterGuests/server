@@ -4,7 +4,7 @@
 > **None of them has been reviewed by a lawyer, and none of them is legal
 > advice.** Nothing in this folder states that BetterGuest complies with any
 > law. The feature they describe is **not merged, not deployed, and switched
-> off** (server PRs #17–#28, web PR #7). Each document starts with a status
+> off** (server PRs #17–#30, web PR #7). Each document starts with a status
 > block saying what has and hasn't been verified.
 
 ## Status at a glance
@@ -15,7 +15,7 @@
 | [API_REFERENCE](API_REFERENCE.md) | Engineering reference | none | routes tested | not checked against a deployment |
 | [VERIFICATION_ASSURANCE](VERIFICATION_ASSURANCE.md) | Product policy | none | enforced and tested | "ID reviewed" wording needs counsel |
 | [THREAT_MODEL](THREAT_MODEL.md) | Security analysis | none | controls tested locally | no independent security test |
-| [TESTING](TESTING.md) | Test plan and results | n/a | real local runs, real readers on synthetic docs, axe audit | real phones, screen readers, staging |
+| [TESTING](TESTING.md) | Test plan and results | n/a | local runs, CI with the real Railway readers, axe audit | real phones, screen readers, staging |
 | [RAILWAY_DEPLOYMENT](RAILWAY_DEPLOYMENT.md) | Ops runbook (draft) | none | settings match code | **never executed** |
 | [INCIDENT_RESPONSE](INCIDENT_RESPONSE.md) | Ops runbook (draft) | none | switches exist | **never drilled** |
 | [DATA_RETENTION](DATA_RETENTION.md) | Retention policy (draft) | none | deletion tested | periods not approved |

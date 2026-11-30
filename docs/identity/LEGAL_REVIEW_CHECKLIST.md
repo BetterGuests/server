@@ -6,7 +6,7 @@
 > |---|---|
 > | Type | Release gates |
 > | Legal review | **Not reviewed by a lawyer. Not legal advice.** Nothing here states that BetterGuest complies with any law. The legal gates in this file are open. |
-> | Code | Describes server PRs #17–#28 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
+> | Code | Describes server PRs #17–#30 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
 > | Verified | Engineering gate statuses reflect the PRs as of 29 Nov 2026. |
 > | Not verified | All legal gates; staging smoke test; accessibility audit. |
 > | Last updated | 29 November 2026 |

@@ -6,8 +6,9 @@ name: CI
 on:
   push:
     branches: [main]
+  # Every pull request, including ones stacked on another branch, so a
+  # stack is tested before it reaches main.
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read
@@ -49,3 +50,28 @@ jobs:
       # nothing bespoke.
       - name: Run full test suite (unit + integration)
         run: go run ./cmd/dev test
+
+  # The native ID check reads license barcodes with ZXingReader and passport
+  # MRZ lines with tesseract, the same packages the Railway image installs
+  # (railpack.json). This runs the production readers on the synthetic
+  # documents in internal/identity/testdata.
+  real-id-readers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install document readers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zxing-cpp-tools tesseract-ocr tesseract-ocr-eng
+          ZXingReader -version || true
+          tesseract --version
+
+      - name: Read synthetic documents with the real tools
+        env:
+          IDENTITY_REAL_TOOLS: "1"
+        run: go test -count=1 -v -run 'TestRealReadersOnSyntheticDocuments|TestRepair' ./internal/identity/

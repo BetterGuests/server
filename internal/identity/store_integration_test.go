@@ -612,3 +612,57 @@ func TestNativeIdentityLegalHoldsAndAuditRetention(t *testing.T) {
 		t.Fatalf("hold audit: placed %d released %d", placed, released)
 	}
 }
+
+func TestNativeIdentityNoticesReachThePersonAndTheTeam(t *testing.T) {
+	f := newFixture(t)
+	ids := f.accounts(t, 2)
+	guest, reviewer := ids[0], ids[1]
+	f.makeAdmin(t, reviewer)
+	t.Cleanup(func() {
+		_, _ = f.admin.Exec(context.Background(), `DELETE FROM app.notifications WHERE account_id = ANY($1)`, ids)
+	})
+	service := NewService(f.store, f.objects, scriptedReader{})
+	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := service.Upload(f.ctx, guest, started.Session.ID, Passport, SidePassport, syntheticPhoto(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Submit(f.ctx, guest, started.Session.ID); err != nil {
+		t.Fatal(err)
+	}
+	queued := func() map[string]string {
+		t.Helper()
+		rows, err := f.pool.Query(f.ctx, `SELECT account_id, kind FROM app.queue_native_identity_alerts()`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		found := map[string]string{}
+		for rows.Next() {
+			var account uuid.UUID
+			var kind string
+			if err := rows.Scan(&account, &kind); err != nil {
+				t.Fatal(err)
+			}
+			if account == guest || account == reviewer {
+				found[account.String()] = kind
+			}
+		}
+		return found
+	}
+	first := queued()
+	if first[guest.String()] != "identity_in_review" || first[reviewer.String()] != "native_id_review" {
+		t.Fatalf("in review: %v", first)
+	}
+	if again := queued(); len(again) != 0 {
+		t.Fatalf("notices were sent twice: %v", again)
+	}
+	if _, err := service.Decide(f.ctx, reviewer, started.Session.ID, ActionApprove, DecisionDocumentReviewed); err != nil {
+		t.Fatal(err)
+	}
+	if decided := queued(); decided[guest.String()] != "native_id_result" || len(decided) != 1 {
+		t.Fatalf("after approval: %v", decided)
+	}
+}

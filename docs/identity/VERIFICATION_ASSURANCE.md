@@ -6,7 +6,7 @@
 > |---|---|
 > | Type | Product and engineering policy |
 > | Legal review | **Not reviewed by a lawyer. Not legal advice.** Nothing here states that BetterGuest complies with any law. The user-facing wording it allows needs counsel's approval. |
-> | Code | Describes server PRs #17–#28 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
+> | Code | Describes server PRs #17–#30 and web PR #7. **Not merged, not deployed; the feature is off** (`IDENTITY_SERVICE_URL` unset, `NATIVE_ID_CHECK` off). |
 > | Verified | "Only an admin approval reaches verified" is enforced in code and tested. |
 > | Not verified | Whether "ID reviewed" is an acceptable claim (counsel, question 6). |
 > | Last updated | 29 November 2026 |
