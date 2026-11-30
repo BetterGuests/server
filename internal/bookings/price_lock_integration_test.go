@@ -2,6 +2,7 @@ package bookings
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -48,6 +49,19 @@ func TestAPriceChangeAfterTheRequestDoesNotChangeWhatTheGuestPays(t *testing.T) 
 	store := NewPostgresBookingStore(pool)
 	guestID := dbtest.SignedUpAccount(t, ctx, pool)
 	checkIn := time.Now().UTC().AddDate(0, 0, 40)
+	service := listings.NewListingService(listingStore).WithMedia(listingStore, nil)
+	if _, err := service.SetMinimumNights(ctx, guestID, listing.ID, 5); !errors.Is(err, listings.ErrNotListingOwner) {
+		t.Fatalf("a guest changed the minimum stay: %v", err)
+	}
+	if setup, err := service.SetMinimumNights(ctx, hostID, listing.ID, 3); err != nil || setup.MinimumNights != 3 {
+		t.Fatalf("minimum = %d, error %v", setup.MinimumNights, err)
+	}
+	if _, err := NewBookingService(store).CreateBooking(ctx, guestID, CreateBookingInput{ListingID: listing.ID, StartsOn: checkIn, EndsOn: checkIn.AddDate(0, 0, 2)}); !errors.Is(err, ErrStayTooShort) {
+		t.Fatalf("two nights against a three night minimum: %v", err)
+	}
+	if _, err := service.SetMinimumNights(ctx, hostID, listing.ID, 2); err != nil {
+		t.Fatal(err)
+	}
 	booking, err := NewBookingService(store).CreateBooking(ctx, guestID, CreateBookingInput{ListingID: listing.ID, StartsOn: checkIn, EndsOn: checkIn.AddDate(0, 0, 2)})
 	if err != nil {
 		t.Fatal(err)

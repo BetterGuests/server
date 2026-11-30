@@ -12,12 +12,13 @@ import (
 )
 
 type mediaStoreStub struct {
-	cleaningFee int
-	owner       uuid.UUID
-	setup       Setup
-	added       []ListingPhoto
-	price       int
-	removed     string
+	cleaningFee   int
+	minimumNights int
+	owner         uuid.UUID
+	setup         Setup
+	added         []ListingPhoto
+	price         int
+	removed       string
 
 	racingPhotos []ListingPhoto
 }
@@ -82,6 +83,11 @@ func (stub *mediaStoreStub) SetRules(_ context.Context, _ string, _ uuid.UUID, r
 
 func (stub *mediaStoreStub) SetPrice(_ context.Context, _ string, _ uuid.UUID, nightlyCents int) error {
 	stub.price = nightlyCents
+	return nil
+}
+
+func (stub *mediaStoreStub) SetMinimumNights(_ context.Context, _ string, _ uuid.UUID, nights int) error {
+	stub.minimumNights = nights
 	return nil
 }
 
@@ -259,6 +265,21 @@ func TestAPhotoOrderMustNameEachPhotoOnce(t *testing.T) {
 	} {
 		if _, err := service.ReorderPhotos(context.Background(), store.owner, listingID, order); !errors.Is(err, ErrPhotoOrderMismatch) {
 			t.Fatalf("%s: error = %v", name, err)
+		}
+	}
+}
+
+func TestAMinimumStayMustBeBookable(t *testing.T) {
+	host := uuid.New()
+	for nights, wantRefused := range map[int]bool{0: true, 1: false, 90: false, 91: true} {
+		store := &mediaStoreStub{owner: host, setup: Setup{Status: Draft}}
+		_, err := NewListingService(nil).WithMedia(store, nil).SetMinimumNights(context.Background(), host, uuid.New(), nights)
+		if wantRefused {
+			if !errors.Is(err, ErrInvalidMinimumNights) || store.minimumNights != 0 {
+				t.Errorf("%d nights: saved %d, error %v", nights, store.minimumNights, err)
+			}
+		} else if err != nil || store.minimumNights != nights {
+			t.Errorf("%d nights: saved %d, error %v", nights, store.minimumNights, err)
 		}
 	}
 }

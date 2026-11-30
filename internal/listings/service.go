@@ -261,6 +261,7 @@ var (
 	ErrPhotosRefused         = errors.New("some photos cannot be used, remove them to publish")
 	ErrInvalidPrice          = errors.New("nightly price must be between $1 and $100,000")
 	ErrInvalidCleaningFee    = errors.New("the cleaning fee must be $0, or from $5 to $1,000")
+	ErrInvalidMinimumNights  = errors.New("the minimum stay must be from 1 to 90 nights")
 	ErrCleaningFeeNeedsChore = errors.New("add at least one chore before charging a cleaning fee")
 )
 
@@ -831,6 +832,16 @@ func (service *ListingService) SetCleaningFee(ctx context.Context, hostID, listi
 		return Setup{}, ErrInvalidCleaningFee
 	}
 	if err := service.media.SetCleaningFee(ctx, hostID.String(), listingID, feeCents); err != nil {
+		return Setup{}, err
+	}
+	return service.Setup(ctx, hostID, listingID)
+}
+
+func (service *ListingService) SetMinimumNights(ctx context.Context, hostID, listingID uuid.UUID, nights int) (Setup, error) {
+	if nights < 1 || nights > stays.MaxNights {
+		return Setup{}, ErrInvalidMinimumNights
+	}
+	if err := service.media.SetMinimumNights(ctx, hostID.String(), listingID, nights); err != nil {
 		return Setup{}, err
 	}
 	return service.Setup(ctx, hostID, listingID)

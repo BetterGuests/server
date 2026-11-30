@@ -240,6 +240,7 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.Handle("PUT /api/v1/listings/{listing_id}/rules", deps.compliance.RequireAdult(http.HandlerFunc(deps.listings.SetRules)))
 	api.Handle("PUT /api/v1/listings/{listing_id}/price", deps.compliance.RequireAdult(http.HandlerFunc(deps.listings.SetPrice)))
 	api.Handle("PUT /api/v1/listings/{listing_id}/cleaning-fee", deps.compliance.RequireAdult(http.HandlerFunc(deps.listings.SetCleaningFee)))
+	api.Handle("PUT /api/v1/listings/{listing_id}/minimum-nights", deps.compliance.RequireAdult(http.HandlerFunc(deps.listings.SetMinimumNights)))
 	api.Handle("DELETE /api/v1/listings/{listing_id}", deps.compliance.RequireAdult(http.HandlerFunc(deps.listings.DeleteListing)))
 	api.HandleFunc("GET /api/v1/admin/me", deps.proofs.Me)
 	api.HandleFunc("GET /api/v1/admin/user-map", deps.userMap.Summary)

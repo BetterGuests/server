@@ -369,6 +369,7 @@ type Setup struct {
 	Status            ListingStatus     `json:"status"`
 	NightlyPriceCents int               `json:"nightly_price_cents"`
 	CleaningFeeCents  int               `json:"cleaning_fee_cents"`
+	MinimumNights     int               `json:"minimum_nights"`
 	Photos            []ListingPhoto    `json:"photos"`
 }
 
@@ -426,6 +427,7 @@ type MediaStore interface {
 	RecordScreening(ctx context.Context, userID string, listingID uuid.UUID, verdict ScreeningVerdict) (bool, error)
 	SetPrice(ctx context.Context, userID string, listingID uuid.UUID, nightlyCents int) error
 	SetCleaningFee(ctx context.Context, userID string, listingID uuid.UUID, feeCents int) error
+	SetMinimumNights(ctx context.Context, userID string, listingID uuid.UUID, nights int) error
 	SetRules(ctx context.Context, userID string, listingID uuid.UUID, rules []HouseRule) error
 }
 

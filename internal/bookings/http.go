@@ -118,7 +118,7 @@ func (handler *HTTPHandler) CreateBooking(w http.ResponseWriter, r *http.Request
 	case errors.Is(err, ErrReleaseFailed):
 		writeBookingError(w, http.StatusBadGateway, ErrReleaseFailed.Error())
 		return
-	case errors.Is(err, ErrBookingOverlaps), errors.Is(err, ErrListingPaused), errors.Is(err, ErrOwnListing):
+	case errors.Is(err, ErrBookingOverlaps), errors.Is(err, ErrListingPaused), errors.Is(err, ErrOwnListing), errors.Is(err, ErrStayTooShort):
 		writeBookingError(w, http.StatusConflict, err.Error())
 		return
 	case err != nil:

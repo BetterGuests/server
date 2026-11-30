@@ -31,6 +31,7 @@ var (
 	ErrReleaseFailed        = errors.New("we could not release the card, so the booking was not cancelled")
 	ErrListingPaused        = errors.New("this listing is not taking bookings right now")
 	ErrTripOverlaps         = errors.New("you already have a trip on these dates")
+	ErrStayTooShort         = errors.New("this place needs a longer stay")
 )
 
 type VerificationChecker interface {
@@ -38,7 +39,6 @@ type VerificationChecker interface {
 }
 
 const (
-	maxStayNights       = 90
 	minimumAnswerWindow = time.Hour
 )
 
@@ -97,7 +97,7 @@ func (service *BookingService) CreateBooking(
 	if err != nil {
 		return Booking{}, err
 	}
-	if err := service.refusePastStart(ctx, guestID, input); err != nil {
+	if err := service.refuseAgainstListingRules(ctx, guestID, input); err != nil {
 		return Booking{}, err
 	}
 
@@ -367,23 +367,26 @@ func validateCreateInput(input CreateBookingInput) (CreateBookingInput, error) {
 	if !input.EndsOn.After(input.StartsOn) {
 		return input, fmt.Errorf("%w: ends_on must be after starts_on", ErrInvalidBooking)
 	}
-	if input.EndsOn.Sub(input.StartsOn) > maxStayNights*24*time.Hour {
-		return input, fmt.Errorf("%w: a booking cannot exceed %d nights", ErrInvalidBooking, maxStayNights)
+	if input.EndsOn.Sub(input.StartsOn) > stays.MaxNights*24*time.Hour {
+		return input, fmt.Errorf("%w: a booking cannot exceed %d nights", ErrInvalidBooking, stays.MaxNights)
 	}
 	return input, nil
 }
 
-func (service *BookingService) refusePastStart(ctx context.Context, guestID uuid.UUID, input CreateBookingInput) error {
-	timeZone, err := service.store.ListingTimeZone(ctx, guestID.String(), input.ListingID)
+func (service *BookingService) refuseAgainstListingRules(ctx context.Context, guestID uuid.UUID, input CreateBookingInput) error {
+	rules, err := service.store.ListingRules(ctx, guestID.String(), input.ListingID)
 	if err != nil {
 		return err
 	}
-	today, err := stays.DateIn(service.now(), timeZone)
+	today, err := stays.DateIn(service.now(), rules.TimeZone)
 	if err != nil {
 		return err
 	}
 	if input.StartsOn.Before(today) {
 		return fmt.Errorf("%w: starts_on cannot be in the past", ErrInvalidBooking)
+	}
+	if nights := int(input.EndsOn.Sub(input.StartsOn) / (24 * time.Hour)); nights < rules.MinimumNights {
+		return fmt.Errorf("%w: at least %d nights", ErrStayTooShort, rules.MinimumNights)
 	}
 	return nil
 }

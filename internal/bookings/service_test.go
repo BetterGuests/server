@@ -6,18 +6,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/stays"
 	"github.com/google/uuid"
 )
 
 type storeStub struct {
-	created  Booking
-	err      error
-	timeZone string
-	zoneErr  error
+	created       Booking
+	err           error
+	timeZone      string
+	zoneErr       error
+	minimumNights int
 }
 
-func (stub *storeStub) ListingTimeZone(_ context.Context, _ string, _ uuid.UUID) (string, error) {
-	return stub.timeZone, stub.zoneErr
+func (stub *storeStub) ListingRules(_ context.Context, _ string, _ uuid.UUID) (ListingRules, error) {
+	return ListingRules{TimeZone: stub.timeZone, MinimumNights: stub.minimumNights}, stub.zoneErr
 }
 
 func (stub *storeStub) Create(_ context.Context, _ string, booking Booking) error {
@@ -72,7 +74,7 @@ func TestCreateBookingValidation(t *testing.T) {
 		{
 			name: "exceeds max stay", listingID: uuid.New(),
 			startsOn: time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC),
-			endsOn:   time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC).Add(maxStayNights * 25 * time.Hour),
+			endsOn:   time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC).Add(stays.MaxNights * 25 * time.Hour),
 			wantErr:  true,
 		},
 	}
@@ -253,5 +255,18 @@ func TestCreateBookingSurfacesVerificationLookupFailure(t *testing.T) {
 	_, err := service.CreateBooking(context.Background(), uuid.New(), futureStay())
 	if !errors.Is(err, lookupErr) || errors.Is(err, ErrVerificationRequired) {
 		t.Fatalf("expected the lookup error, got %v", err)
+	}
+}
+
+func TestAStayShorterThanTheHostAllowsIsRefused(t *testing.T) {
+	checkIn := time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC)
+	for nights, wantRefused := range map[int]bool{2: true, 3: false, 4: false} {
+		store := &storeStub{minimumNights: 3}
+		_, err := newTestService(store).CreateBooking(context.Background(), uuid.New(), CreateBookingInput{
+			ListingID: uuid.New(), StartsOn: checkIn, EndsOn: checkIn.AddDate(0, 0, nights),
+		})
+		if errors.Is(err, ErrStayTooShort) != wantRefused || (!wantRefused && err != nil) {
+			t.Errorf("%d nights: error %v", nights, err)
+		}
 	}
 }

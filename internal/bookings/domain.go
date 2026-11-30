@@ -74,7 +74,7 @@ type BookingEvent struct {
 }
 
 type BookingStore interface {
-	ListingTimeZone(ctx context.Context, actingUserID string, listingID uuid.UUID) (string, error)
+	ListingRules(ctx context.Context, actingUserID string, listingID uuid.UUID) (ListingRules, error)
 	Create(ctx context.Context, actingUserID string, booking Booking) error
 }
 
@@ -103,4 +103,9 @@ type BanChecker interface {
 type PaymentHold interface {
 	Capture(ctx context.Context, actorID, bookingID uuid.UUID) error
 	Release(ctx context.Context, actorID, bookingID uuid.UUID) error
+}
+
+type ListingRules struct {
+	TimeZone      string
+	MinimumNights int
 }

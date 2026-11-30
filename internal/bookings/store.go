@@ -41,18 +41,18 @@ func NewPostgresBookingStore(pool *pgxpool.Pool) *PostgresBookingStore {
 	return &PostgresBookingStore{DB: pool}
 }
 
-func (store *PostgresBookingStore) ListingTimeZone(ctx context.Context, actingUserID string, listingID uuid.UUID) (string, error) {
-	var timeZone string
+func (store *PostgresBookingStore) ListingRules(ctx context.Context, actingUserID string, listingID uuid.UUID) (ListingRules, error) {
+	var rules ListingRules
 	err := db.WithUserTx(ctx, store.DB, actingUserID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT time_zone FROM app.listings WHERE id = $1`, listingID).Scan(&timeZone)
+		return tx.QueryRow(ctx, `SELECT time_zone, minimum_nights FROM app.listings WHERE id = $1`, listingID).Scan(&rules.TimeZone, &rules.MinimumNights)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", ErrListingPaused
+		return ListingRules{}, ErrListingPaused
 	}
 	if err != nil {
-		return "", fmt.Errorf("select listing time zone: %w", err)
+		return ListingRules{}, fmt.Errorf("select listing rules: %w", err)
 	}
-	return timeZone, nil
+	return rules, nil
 }
 
 func (store *PostgresBookingStore) Create(ctx context.Context, actingUserID string, booking Booking) error {

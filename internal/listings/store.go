@@ -527,8 +527,8 @@ func requireOwnedListing(ctx context.Context, tx pgx.Tx, userID string, listingI
 	var hostID uuid.UUID
 	setup := Setup{Photos: []ListingPhoto{}}
 	err := tx.QueryRow(ctx,
-		`SELECT host_id, status, COALESCE(nightly_price_cents, 0), refundable_cleaning_fee_cents FROM app.listings WHERE id = $1`, listingID,
-	).Scan(&hostID, &setup.Status, &setup.NightlyPriceCents, &setup.CleaningFeeCents)
+		`SELECT host_id, status, COALESCE(nightly_price_cents, 0), refundable_cleaning_fee_cents, minimum_nights FROM app.listings WHERE id = $1`, listingID,
+	).Scan(&hostID, &setup.Status, &setup.NightlyPriceCents, &setup.CleaningFeeCents, &setup.MinimumNights)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Setup{}, ErrListingNotFound
 	}
@@ -800,6 +800,20 @@ func (s *PostgresListingStore) SetCleaningFee(ctx context.Context, userID string
 		}
 		if err != nil {
 			return fmt.Errorf("set cleaning fee: %w", err)
+		}
+		return nil
+	})
+}
+
+func (s *PostgresListingStore) SetMinimumNights(ctx context.Context, userID string, listingID uuid.UUID, nights int) error {
+	return db.WithUserTx(ctx, s.DB, userID, func(tx pgx.Tx) error {
+		if _, err := lockOwnedListing(ctx, tx, userID, listingID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE app.listings SET minimum_nights = $2, updated_at = now() WHERE id = $1`, listingID, nights,
+		); err != nil {
+			return fmt.Errorf("set minimum nights: %w", err)
 		}
 		return nil
 	})

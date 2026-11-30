@@ -7,6 +7,8 @@ import (
 	"github.com/google/uuid"
 )
 
+const MaxNights = 90
+
 type Role string
 
 const (

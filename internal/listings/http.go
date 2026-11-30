@@ -33,6 +33,7 @@ type MediaManager interface {
 	SetPrice(ctx context.Context, hostID, listingID uuid.UUID, nightlyCents int) (Setup, error)
 	SetRules(ctx context.Context, hostID, listingID uuid.UUID, rules []HouseRule) (Setup, error)
 	SetCleaningFee(ctx context.Context, hostID, listingID uuid.UUID, feeCents int) (Setup, error)
+	SetMinimumNights(ctx context.Context, hostID, listingID uuid.UUID, nights int) (Setup, error)
 }
 
 type HTTPHandler struct {
@@ -358,6 +359,21 @@ func (handler *HTTPHandler) SetCleaningFee(w http.ResponseWriter, r *http.Reques
 	writeMediaResult(w, http.StatusOK, setup, err)
 }
 
+func (handler *HTTPHandler) SetMinimumNights(w http.ResponseWriter, r *http.Request) {
+	hostID, listingID, ok := hostAndListing(w, r)
+	if !ok {
+		return
+	}
+	var request struct {
+		MinimumNights int `json:"minimum_nights"`
+	}
+	if !decodeMediaBody(w, r, &request) {
+		return
+	}
+	setup, err := handler.manager.SetMinimumNights(r.Context(), hostID, listingID, request.MinimumNights)
+	writeMediaResult(w, http.StatusOK, setup, err)
+}
+
 func (handler *HTTPHandler) SetRules(w http.ResponseWriter, r *http.Request) {
 	hostID, listingID, ok := hostAndListing(w, r)
 	if !ok {
@@ -412,7 +428,8 @@ func mediaErrorStatus(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, ErrPhotoRejected), errors.Is(err, ErrInvalidPhotoKey), errors.Is(err, ErrPhotoNotUploaded),
 		errors.Is(err, ErrInvalidPrice), errors.Is(err, ErrInvalidListing), errors.Is(err, ErrPhotoOrderMismatch),
-		errors.Is(err, ErrInvalidCleaningFee):
+		errors.Is(err, ErrInvalidCleaningFee),
+		errors.Is(err, ErrInvalidMinimumNights):
 		return http.StatusBadRequest
 	case errors.Is(err, ErrPhotoNotAllowed), errors.Is(err, ErrPhotoTooLargeToCheck), errors.Is(err, ErrDuplicatePhoto):
 		return http.StatusUnprocessableEntity
