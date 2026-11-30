@@ -12,7 +12,11 @@ import (
 	"github.com/google/uuid"
 )
 
-const nameLookupTimeout = 10 * time.Second
+const (
+	nameLookupTimeout   = 10 * time.Second
+	nameMissingRetry    = time.Minute
+	nameRefreshInterval = 10 * time.Minute
+)
 
 type nameFetcher interface {
 	PublicProfile(ctx context.Context, clerkUserID string) (auth.PublicProfile, error)
@@ -22,11 +26,12 @@ type namingProvisioner struct {
 	inner      auth.AccountProvisioner
 	fetcher    nameFetcher
 	names      accounts.NameStore
-	remembered sync.Map
+	now        func() time.Time
+	nextLookup sync.Map
 }
 
 func newNamingProvisioner(inner auth.AccountProvisioner, fetcher nameFetcher, names accounts.NameStore) *namingProvisioner {
-	return &namingProvisioner{inner: inner, fetcher: fetcher, names: names}
+	return &namingProvisioner{inner: inner, fetcher: fetcher, names: names, now: time.Now}
 }
 
 func (provisioner *namingProvisioner) EnsureAccount(ctx context.Context, identity accounts.Identity) (uuid.UUID, error) {
@@ -34,10 +39,23 @@ func (provisioner *namingProvisioner) EnsureAccount(ctx context.Context, identit
 	if err != nil {
 		return uuid.Nil, err
 	}
-	if _, already := provisioner.remembered.LoadOrStore(accountID, struct{}{}); !already {
+	if provisioner.claimLookup(accountID) {
 		go provisioner.remember(accountID, identity.ClerkUserID)
 	}
 	return accountID, nil
+}
+
+func (provisioner *namingProvisioner) claimLookup(accountID uuid.UUID) bool {
+	now := provisioner.now()
+	claimed := now.Add(nameRefreshInterval)
+	due, seen := provisioner.nextLookup.LoadOrStore(accountID, claimed)
+	if !seen {
+		return true
+	}
+	if at, ok := due.(time.Time); ok && now.Before(at) {
+		return false
+	}
+	return provisioner.nextLookup.CompareAndSwap(accountID, due, claimed)
 }
 
 func (provisioner *namingProvisioner) remember(accountID uuid.UUID, clerkUserID string) {
@@ -46,15 +64,16 @@ func (provisioner *namingProvisioner) remember(accountID uuid.UUID, clerkUserID 
 
 	profile, err := provisioner.fetcher.PublicProfile(ctx, clerkUserID)
 	if errors.Is(err, auth.ErrNoDisplayName) {
+		provisioner.nextLookup.Store(accountID, provisioner.now().Add(nameMissingRetry))
 		return
 	}
 	if err != nil {
 		slog.Warn("Look up account name", "error", err)
-		provisioner.remembered.Delete(accountID)
+		provisioner.nextLookup.Delete(accountID)
 		return
 	}
 	if err := provisioner.names.Remember(ctx, accountID, profile.DisplayName, profile.AvatarURL); err != nil {
 		slog.Warn("Store account name", "error", err)
-		provisioner.remembered.Delete(accountID)
+		provisioner.nextLookup.Delete(accountID)
 	}
 }

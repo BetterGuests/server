@@ -111,6 +111,53 @@ func TestAccountWithoutANameIsNotRetriedEveryRequest(t *testing.T) {
 	}
 }
 
+func provisionAt(t *testing.T, provisioner *namingProvisioner, clock *atomic.Int64, since time.Duration) {
+	t.Helper()
+	clock.Store(int64(since))
+	if _, err := provisioner.EnsureAccount(context.Background(), accounts.Identity{ClerkUserID: "user_1"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func clockedProvisioner(fetcher nameFetcher, names accounts.NameStore) (*namingProvisioner, *atomic.Int64) {
+	var clock atomic.Int64
+	provisioner := newNamingProvisioner(provisionerStub{id: uuid.New()}, fetcher, names)
+	provisioner.now = func() time.Time { return time.Unix(0, 0).Add(time.Duration(clock.Load())) }
+	return provisioner, &clock
+}
+
+func TestAccountWithoutANameIsAskedAgainAfterAShortWait(t *testing.T) {
+	fetcher := &fetcherStub{err: auth.ErrNoDisplayName}
+	provisioner, clock := clockedProvisioner(fetcher, &namesStub{stored: make(chan string, 1)})
+
+	provisionAt(t, provisioner, clock, 0)
+	waitFor(t, func() bool { return fetcher.calls.Load() == 1 })
+	time.Sleep(20 * time.Millisecond)
+	provisionAt(t, provisioner, clock, nameMissingRetry+time.Second)
+
+	waitFor(t, func() bool { return fetcher.calls.Load() == 2 })
+}
+
+func TestAChangedNameIsStoredAfterTheRefreshInterval(t *testing.T) {
+	names := &namesStub{stored: make(chan string, 4)}
+	fetcher := &fetcherStub{name: "Maria S."}
+	provisioner, clock := clockedProvisioner(fetcher, names)
+
+	provisionAt(t, provisioner, clock, 0)
+	<-names.stored
+	fetcher.name = "Maria T."
+	provisionAt(t, provisioner, clock, nameRefreshInterval+time.Second)
+
+	select {
+	case got := <-names.stored:
+		if got != "Maria T.|" {
+			t.Fatalf("stored profile %q", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("new name was never stored")
+	}
+}
+
 func TestTransientClerkFailureIsRetriedOnTheNextRequest(t *testing.T) {
 	fetcher := &fetcherStub{err: errors.New("clerk down")}
 	provisioner := newNamingProvisioner(provisionerStub{id: uuid.New()}, fetcher, &namesStub{stored: make(chan string, 1)})
