@@ -24,7 +24,9 @@ import (
 )
 
 const (
-	requestTimeout  = 110 * time.Second // submit runs the document checks
+	// Under the main API's 30-second WriteTimeout (server.go); the service caps
+	// document checks at 20 seconds.
+	requestTimeout  = 28 * time.Second
 	maxResponseSize = identity.MaxUploadBytes + 1<<20
 	maxJSONBody     = 16 << 10
 )

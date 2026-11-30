@@ -29,7 +29,7 @@ Method: STRIDE per boundary. "Test" names the automated check; "—" means none.
 | T11 | Malicious image (polyglot, decompression bomb, huge dimensions, EXIF payload) | Size cap before reading, signature check, header dimensions before decode, full re-encode to JPEG | `TestRefusesHostileUploads`, "uploads are validated before storage" |
 | T12 | Image or barcode decoder exploit | Decoders run only in the isolated service, with no listing or payment credentials | — |
 | T13 | Document data leaks through logs or Sentry | Errors are logged by type only; tool stderr isn't logged; no fields stored | code review |
-| T14 | Processing failure approves someone | Every failure ends in manual review (`ActionProcessError`) | `TestProcessingFailureNeverApproves`, fail-closed test |
+| T14 | Processing failure approves someone, or a crash strands a session | Every failure ends in manual review (`ActionProcessError`); checks are capped at 20 s, inside the API's 30 s response limit; the worker moves sessions stuck in processing for 15 min to manual review | `TestProcessingFailureNeverApproves`, `TestNativeIdentityStuckProcessingGoesToAPerson` |
 | T15 | Service down treated as success | Proxy answers 503 "nothing was approved" | `TestFailsClosedWhenTheServiceIsDownOrRedirects` |
 | T16 | Double submit or race creates two runs or two sessions | Row lock on submit; one open session per account (unique index) | "a double submit processes once" |
 | T17 | Photos kept longer than needed | Worker deletes on decision, expiry or cancel; reviews close after the limit; marked deleted only after the bucket confirms | `TestWorkerMarksPhotosDeletedOnlyAfterTheBucketConfirms`, "the worker deletes finished photos" |
@@ -40,6 +40,11 @@ Method: STRIDE per boundary. "Test" names the automated check; "—" means none.
 | T22 | Bucket credentials reused for listing photos | Service refuses to start if `IDENTITY_S3_BUCKET` equals `S3_BUCKET` | — |
 
 ## Known residual risks
+
+- **Self-written assessment fields.** Because the service and the main API
+  share the `betterguests_app` role, a main-API bug could overwrite a pending
+  session's `assurance` or `review_reasons`. It can't reach `verified` (a
+  reviewer still decides on the photos). A dedicated service role closes this.
 
 - **Ownership isn't established** (see `VERIFICATION_ASSURANCE.md`).
 - **Shared database role.** The service uses the same `betterguests_app` role

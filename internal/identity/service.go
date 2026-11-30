@@ -40,7 +40,9 @@ type Store interface {
 	Decide(ctx context.Context, reviewerID, sessionID uuid.UUID, action Action, reason DecisionReason) (Session, error)
 }
 
-const processingDeadline = 90 * time.Second
+// processingDeadline keeps submit inside the main API's 30-second response
+// limit. A slower check ends as a processing error, which goes to a person.
+const processingDeadline = 20 * time.Second
 
 type Service struct {
 	store   Store
