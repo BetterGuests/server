@@ -186,6 +186,13 @@ func TestAListingAHostAndAGuestCanEachBeReportedAndReviewed(t *testing.T) {
 	t.Fatal("the closed report is missing")
 }
 
+func TestAListingCanBeReportedAsNotARealPlace(t *testing.T) {
+	w := newWorld(t)
+	if err := w.file(w.guest, reports.Submission{Target: reports.TargetListing, Reason: reports.ReasonNotReal, ListingID: w.listing}); err != nil {
+		t.Fatalf("report the listing: %v", err)
+	}
+}
+
 func TestEveryWayOfPointingAtAHostOrGuestFindsThem(t *testing.T) {
 	cases := map[string]func(*world) (uuid.UUID, reports.Submission, uuid.UUID){
 		"host from the listing": func(w *world) (uuid.UUID, reports.Submission, uuid.UUID) {

@@ -30,9 +30,16 @@ func (money *fakeMoney) Money(_ context.Context, accountID string, since time.Ti
 }
 
 type fakeStays struct {
-	stays []UnsentStay
-	asked []uuid.UUID
-	host  *HostStay
+	stays  []UnsentStay
+	asked  []uuid.UUID
+	host   *HostStay
+	earned []HostStay
+	from   time.Time
+}
+
+func (stays *fakeStays) EarnedStays(_ context.Context, _ uuid.UUID, from, _ time.Time) ([]HostStay, error) {
+	stays.from = from
+	return stays.earned, nil
 }
 
 func (stays *fakeStays) HostStay(context.Context, uuid.UUID, uuid.UUID) (HostStay, bool, error) {

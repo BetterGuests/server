@@ -268,6 +268,7 @@ type PublicListing struct {
 	CheckOutTime  string         `json:"check_out_time"`
 	Price         *ListingPrice  `json:"price,omitempty"`
 	Rating        *ListingRating `json:"rating,omitempty"`
+	TopPercent    int            `json:"top_percent,omitempty"`
 	Amenities     []Amenity      `json:"amenities"`
 	Photos        []ListingPhoto `json:"photos"`
 	Rules         []HouseRule    `json:"rules"`

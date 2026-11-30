@@ -19,9 +19,9 @@ type Reason string
 
 const (
 	ReasonInaccurate         Reason = "inaccurate"
+	ReasonNotReal            Reason = "not_real"
 	ReasonScam               Reason = "scam"
 	ReasonUnsafe             Reason = "unsafe"
-	ReasonOffensive          Reason = "offensive"
 	ReasonOffPlatformPayment Reason = "off_platform_payment"
 	ReasonHarassment         Reason = "harassment"
 	ReasonDiscrimination     Reason = "discrimination"

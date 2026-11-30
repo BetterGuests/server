@@ -25,7 +25,7 @@ var (
 )
 
 var reasonsByTarget = map[Target][]Reason{
-	TargetListing: {ReasonInaccurate, ReasonScam, ReasonUnsafe, ReasonOffensive, ReasonOther},
+	TargetListing: {ReasonInaccurate, ReasonNotReal, ReasonScam, ReasonOther},
 	TargetHost: {
 		ReasonScam, ReasonOffPlatformPayment, ReasonHarassment, ReasonDiscrimination, ReasonUnsafe, ReasonOther,
 	},

@@ -205,6 +205,7 @@ type StayPayout struct {
 type StayReader interface {
 	UnsentStays(ctx context.Context, hostID uuid.UUID, earliestEndsOn, latestEndsOn time.Time) ([]UnsentStay, error)
 	HostStay(ctx context.Context, hostID, bookingID uuid.UUID) (HostStay, bool, error)
+	EarnedStays(ctx context.Context, hostID uuid.UUID, earliestEndsOn, latestEndsOn time.Time) ([]HostStay, error)
 }
 
 type StayPayoutReader interface {
@@ -214,6 +215,14 @@ type StayPayoutReader interface {
 type MonthSent struct {
 	Month     string `json:"month"`
 	SentCents int    `json:"sent_cents"`
+}
+
+type MonthEarned struct {
+	Month         string `json:"month"`
+	RevenueCents  int    `json:"revenue_cents"`
+	FeeCents      int    `json:"fee_cents"`
+	CashbackCents int    `json:"cashback_cents"`
+	EarnedCents   int    `json:"earned_cents"`
 }
 
 type PayoutActivity struct {
@@ -226,6 +235,7 @@ type PayoutActivity struct {
 	StaysCents     int            `json:"stays_cents"`
 	Stays          []PendingStay  `json:"stays"`
 	Months         []MonthSent    `json:"months"`
+	Earnings       []MonthEarned  `json:"earnings"`
 	Recent         []BankPayout   `json:"recent"`
 	Schedule       PayoutSchedule `json:"schedule"`
 	Bank           *Bank          `json:"bank"`

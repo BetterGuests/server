@@ -207,6 +207,16 @@ func TestSettlementAgainstPostgres(t *testing.T) {
 		if len(unsentFor(hostID)) != 0 {
 			t.Fatal("sent payout is still counted as unsent")
 		}
+		from, _ := time.Parse(time.DateOnly, "2025-01-01")
+		earned, err := store.EarnedStays(ctx, hostID, from, now)
+		if err != nil || len(earned) != 1 || !earned[0].Sent {
+			t.Fatalf("earned = %+v, err = %v", earned, err)
+		}
+		for _, other := range []uuid.UUID{guestID, strangerID} {
+			if seen, err := store.EarnedStays(ctx, other, from, now); err != nil || len(seen) != 0 {
+				t.Fatalf("someone other than the host saw earnings: %+v, err = %v", seen, err)
+			}
+		}
 		sent, found, err := store.HostStay(ctx, hostID, bookingID)
 		if err != nil || !found || !sent.Sent || sent.Due.Saved == nil || sent.Due.Saved.PayoutCents != 47800 {
 			t.Fatalf("sent stay = %+v, found = %v, err = %v", sent, found, err)

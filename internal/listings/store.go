@@ -349,6 +349,11 @@ func (s *PostgresListingStore) GetPublished(ctx context.Context, id uuid.UUID) (
 		if err := rows.Err(); err != nil {
 			return fmt.Errorf("read published listing: %w", err)
 		}
+		if len(found) > 0 {
+			if err := attachRanking(ctx, tx, &found[0], id); err != nil {
+				return err
+			}
+		}
 		return attachChildren(ctx, tx, found)
 	})
 	if err != nil {

@@ -47,20 +47,23 @@ func TestEachTargetAcceptsOnlyItsOwnReasonsAndContext(t *testing.T) {
 		submission Submission
 		want       error
 	}{
-		"listing":                 {Submission{Target: TargetListing, Reason: ReasonInaccurate, ListingID: listing}, nil},
-		"host from a listing":     {Submission{Target: TargetHost, Reason: ReasonHarassment, ListingID: listing}, nil},
-		"host from a trip":        {Submission{Target: TargetHost, Reason: ReasonScam, BookingID: booking}, nil},
-		"host from messages":      {Submission{Target: TargetHost, Reason: ReasonOther, ConversationID: conversation}, nil},
-		"guest from a booking":    {Submission{Target: TargetGuest, Reason: ReasonPropertyDamage, BookingID: booking}, nil},
-		"guest from messages":     {Submission{Target: TargetGuest, Reason: ReasonOffPlatformPayment, ConversationID: conversation}, nil},
-		"unknown target":          {Submission{Target: "city", Reason: ReasonOther, ListingID: listing}, ErrInvalidReport},
-		"host reason on listing":  {Submission{Target: TargetListing, Reason: ReasonHarassment, ListingID: listing}, ErrInvalidReport},
-		"damage is only a guest":  {Submission{Target: TargetHost, Reason: ReasonPropertyDamage, BookingID: booking}, ErrInvalidReport},
-		"listing without an id":   {Submission{Target: TargetListing, Reason: ReasonScam}, ErrInvalidReport},
-		"listing from a trip":     {Submission{Target: TargetListing, Reason: ReasonScam, BookingID: booking}, ErrInvalidReport},
-		"guest from a listing":    {Submission{Target: TargetGuest, Reason: ReasonScam, ListingID: listing}, ErrInvalidReport},
-		"host with two contexts":  {Submission{Target: TargetHost, Reason: ReasonScam, BookingID: booking, ConversationID: conversation}, ErrInvalidReport},
-		"guest with two contexts": {Submission{Target: TargetGuest, Reason: ReasonScam, BookingID: booking, ConversationID: conversation}, ErrInvalidReport},
+		"listing":                  {Submission{Target: TargetListing, Reason: ReasonInaccurate, ListingID: listing}, nil},
+		"listing that is not real": {Submission{Target: TargetListing, Reason: ReasonNotReal, ListingID: listing}, nil},
+		"offensive listing":        {Submission{Target: TargetListing, Reason: "offensive", ListingID: listing}, ErrInvalidReport},
+		"unsafe listing":           {Submission{Target: TargetListing, Reason: ReasonUnsafe, ListingID: listing}, ErrInvalidReport},
+		"host from a listing":      {Submission{Target: TargetHost, Reason: ReasonHarassment, ListingID: listing}, nil},
+		"host from a trip":         {Submission{Target: TargetHost, Reason: ReasonScam, BookingID: booking}, nil},
+		"host from messages":       {Submission{Target: TargetHost, Reason: ReasonOther, ConversationID: conversation}, nil},
+		"guest from a booking":     {Submission{Target: TargetGuest, Reason: ReasonPropertyDamage, BookingID: booking}, nil},
+		"guest from messages":      {Submission{Target: TargetGuest, Reason: ReasonOffPlatformPayment, ConversationID: conversation}, nil},
+		"unknown target":           {Submission{Target: "city", Reason: ReasonOther, ListingID: listing}, ErrInvalidReport},
+		"host reason on listing":   {Submission{Target: TargetListing, Reason: ReasonHarassment, ListingID: listing}, ErrInvalidReport},
+		"damage is only a guest":   {Submission{Target: TargetHost, Reason: ReasonPropertyDamage, BookingID: booking}, ErrInvalidReport},
+		"listing without an id":    {Submission{Target: TargetListing, Reason: ReasonScam}, ErrInvalidReport},
+		"listing from a trip":      {Submission{Target: TargetListing, Reason: ReasonScam, BookingID: booking}, ErrInvalidReport},
+		"guest from a listing":     {Submission{Target: TargetGuest, Reason: ReasonScam, ListingID: listing}, ErrInvalidReport},
+		"host with two contexts":   {Submission{Target: TargetHost, Reason: ReasonScam, BookingID: booking, ConversationID: conversation}, ErrInvalidReport},
+		"guest with two contexts":  {Submission{Target: TargetGuest, Reason: ReasonScam, BookingID: booking, ConversationID: conversation}, ErrInvalidReport},
 	}
 	for name, test := range cases {
 		t.Run(name, func(t *testing.T) {
