@@ -59,11 +59,15 @@ func Assess(kind DocumentType, qualities []Quality, license LicenseFacts, passpo
 			break
 		}
 		outcome.Assurance = AssuranceDocumentReadable
-		outcome.IssuingRegion = upperLetters(license.Jurisdiction, 2)
-		outcome.IssuingCountry = countryFromBarcode(license.Country)
-		outcome.DocumentExpires = monthOf(license.ExpiresOn)
+		// Nothing read from a license barcode is kept, not even the issuing
+		// state or expiry month: California Civil Code 1798.90.1(a)(3) bars
+		// retaining electronically read license data beyond the permitted
+		// purpose, Texas Transportation Code 521.126(b)(2) bars keeping a
+		// database of it, and 625 ILCS 5/6-117.1(a) limits storage to what's
+		// strictly necessary. Only yes/no results are stored.
 		consistent := !license.BirthDate.IsZero() && license.BirthDate.Before(today) &&
-			license.ExpiresOn.After(license.BirthDate) && outcome.IssuingRegion != ""
+			license.ExpiresOn.After(license.BirthDate) && upperLetters(license.Jurisdiction, 2) != "" &&
+			countryFromBarcode(license.Country) != ""
 		outcome.Signals["fields_consistent"] = consistent
 		if !consistent {
 			add(ReasonFieldsInconsistent)

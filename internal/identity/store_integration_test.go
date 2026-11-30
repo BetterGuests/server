@@ -284,7 +284,7 @@ func TestNativeIdentityCheckAgainstPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if processed != 1 || final.State != StateManualReview || final.Assurance != AssuranceFormatValidated || final.IssuingRegion != "IL" {
+		if processed != 1 || final.State != StateManualReview || final.Assurance != AssuranceFormatValidated || final.IssuingRegion != "" || final.DocumentExpires != nil {
 			t.Fatalf("processed %d times, final = %+v", processed, final)
 		}
 		if f.passedVerification(t, guest) {
