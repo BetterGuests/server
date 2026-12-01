@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/destinations"
 	"github.com/google/uuid"
 )
 
@@ -481,4 +482,85 @@ type PhotoFileWriter interface {
 type CardBackfillFiles interface {
 	PhotoFileReader
 	PhotoFileWriter
+}
+
+// SearchFilter is one listing search. Area and Region come from the resolved
+// destination (or a map box); a listing matches when it is inside Area or in
+// Region. Guests and dates narrow the matches but are counted separately, so a
+// client can say why nothing came back.
+type SearchFilter struct {
+	Area     *SearchBox
+	Region   string
+	Center   *SearchPoint
+	Guests   int
+	CheckIn  *time.Time
+	CheckOut *time.Time
+}
+
+type SearchBox struct {
+	West, South, East, North float64
+}
+
+type SearchPoint struct {
+	Latitude, Longitude float64
+}
+
+type SearchCounts struct {
+	InArea    int `json:"in_area"`
+	FitGuests int `json:"fit_guests"`
+	Matching  int `json:"matching"`
+}
+
+type SearchResult struct {
+	Listings []PublicListing `json:"listings"`
+	Counts   SearchCounts    `json:"counts"`
+}
+
+type searchHit struct {
+	id        uuid.UUID
+	fitGuests bool
+	free      bool
+}
+
+type PublishedListingSearcher interface {
+	SearchPublished(ctx context.Context, filter SearchFilter) (SearchResult, error)
+}
+
+type ListingSearcher interface {
+	Search(ctx context.Context, filter SearchFilter) (SearchResult, error)
+}
+
+type DestinationResolver interface {
+	Resolve(ctx context.Context, text string) (destinations.Destination, error)
+}
+
+type DestinationSuggester interface {
+	Suggest(ctx context.Context, text string) ([]destinations.Suggestion, error)
+}
+
+// SearchStatus tells clients why a search returned what it did, so they never
+// show one generic "no listings" message for every failure.
+type SearchStatus string
+
+const (
+	SearchOK                  SearchStatus = "ok"
+	SearchNoListingsInArea    SearchStatus = "no_listings_in_area"
+	SearchTooManyGuests       SearchStatus = "too_many_guests"
+	SearchUnavailableForDates SearchStatus = "unavailable_for_dates"
+	SearchUnknownDestination  SearchStatus = "unknown_destination"
+	SearchGeocoderUnavailable SearchStatus = "geocoder_unavailable"
+)
+
+const (
+	maxSearchTextLength = 120
+	maxSearchGuests     = 50
+	maxSearchNights     = 365
+)
+
+type searchResponse struct {
+	Status      SearchStatus              `json:"status"`
+	Destination *destinations.Destination `json:"destination"`
+	Suggestions []destinations.Suggestion `json:"suggestions,omitempty"`
+	Listings    []PublicListing           `json:"listings"`
+	Counts      SearchCounts              `json:"counts"`
 }
