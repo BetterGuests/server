@@ -927,3 +927,103 @@ func (s *PostgresListingStore) ReplacePhotoKey(ctx context.Context, photo PhotoT
 	})
 	return replaced, err
 }
+
+// maxSearchResults caps one search, like the plain list.
+const maxSearchResults = 200
+
+// SearchPublished finds published listings inside an area or a state. The first
+// query decides which listings match and why; the second loads them in one go.
+// Dates use app.listing_booked_dates, the same holds and calendar blocks the
+// booking calendar shows, so a listing is never shown free when it is not.
+func (s *PostgresListingStore) SearchPublished(ctx context.Context, filter SearchFilter) (SearchResult, error) {
+	result := SearchResult{Listings: []PublicListing{}}
+	hasArea := filter.Area != nil
+	area := SearchBox{}
+	if hasArea {
+		area = *filter.Area
+	}
+	hasCenter := filter.Center != nil
+	center := SearchPoint{}
+	if hasCenter {
+		center = *filter.Center
+	}
+	err := db.WithPublicTx(ctx, s.DB, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT l.id,
+			       l.max_guests >= $9,
+			       $10::date IS NULL OR (
+			           l.minimum_nights <= ($11::date - $10::date)
+			           AND NOT EXISTS (
+			               SELECT 1 FROM app.listing_booked_dates(l.id, $10::date, 500) held
+			               WHERE held.starts_on < $11::date AND held.ends_on > $10::date))
+			FROM app.listings l
+			WHERE l.status = 'published' AND NOT app.listing_taken_down(l.id)
+			  AND (($1 <> '' AND lower(coalesce(l.region, '')) = lower($1))
+			       OR ($2 AND l.latitude BETWEEN $4 AND $6 AND l.longitude BETWEEN $3 AND $5))
+			ORDER BY CASE WHEN $12 THEN power(l.latitude - $7, 2) + power((l.longitude - $8) * cos(radians($7)), 2) END NULLS LAST,
+			         l.created_at, l.id
+			LIMIT $13`,
+			filter.Region, hasArea, area.West, area.South, area.East, area.North,
+			center.Latitude, center.Longitude, max(filter.Guests, 1), filter.CheckIn, filter.CheckOut, hasCenter, maxSearchResults)
+		if err != nil {
+			return fmt.Errorf("query listing search: %w", err)
+		}
+		hits := []searchHit{}
+		for rows.Next() {
+			var hit searchHit
+			if err := rows.Scan(&hit.id, &hit.fitGuests, &hit.free); err != nil {
+				rows.Close()
+				return fmt.Errorf("scan listing search: %w", err)
+			}
+			hits = append(hits, hit)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("read listing search: %w", err)
+		}
+		matching := []uuid.UUID{}
+		for _, hit := range hits {
+			result.Counts.InArea++
+			if hit.fitGuests {
+				result.Counts.FitGuests++
+				if hit.free {
+					result.Counts.Matching++
+					matching = append(matching, hit.id)
+				}
+			}
+		}
+		if len(matching) == 0 {
+			return nil
+		}
+		found, err := tx.Query(ctx, `
+			SELECT `+publicListingColumns+`
+			FROM app.listings l
+			WHERE l.id = ANY($1) AND l.status = 'published' AND NOT app.listing_taken_down(l.id)`, matching)
+		if err != nil {
+			return fmt.Errorf("query searched listings: %w", err)
+		}
+		byID := map[uuid.UUID]PublicListing{}
+		for found.Next() {
+			listing, err := scanPublicListing(found)
+			if err != nil {
+				found.Close()
+				return err
+			}
+			byID[listing.ID] = listing
+		}
+		found.Close()
+		if err := found.Err(); err != nil {
+			return fmt.Errorf("read searched listings: %w", err)
+		}
+		for _, id := range matching {
+			if listing, ok := byID[id]; ok {
+				result.Listings = append(result.Listings, listing)
+			}
+		}
+		return attachChildren(ctx, tx, result.Listings)
+	})
+	if err != nil {
+		return SearchResult{}, err
+	}
+	return result, nil
+}
