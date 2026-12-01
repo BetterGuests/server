@@ -113,11 +113,12 @@ func (handler *HTTPHandler) start(w http.ResponseWriter, r *http.Request, accoun
 	var input struct {
 		Consent       bool   `json:"consent"`
 		PolicyVersion string `json:"policy_version"`
+		State         string `json:"state"`
 	}
 	if !decodeJSON(w, body, &input) {
 		return
 	}
-	started, err := handler.service.Start(r.Context(), account, input.Consent, input.PolicyVersion)
+	started, err := handler.service.Start(r.Context(), account, input.Consent, input.PolicyVersion, input.State)
 	respond(w, http.StatusCreated, started, err)
 }
 
@@ -150,8 +151,8 @@ func (handler *HTTPHandler) latest(w http.ResponseWriter, r *http.Request, accou
 	respond(w, http.StatusOK, session, err)
 }
 
-func (handler *HTTPHandler) requirements(w http.ResponseWriter, _ *http.Request, _ uuid.UUID, _ []byte) {
-	writeJSON(w, http.StatusOK, handler.service.Requirements())
+func (handler *HTTPHandler) requirements(w http.ResponseWriter, r *http.Request, _ uuid.UUID, _ []byte) {
+	writeJSON(w, http.StatusOK, handler.service.Requirements(r.URL.Query().Get("state")))
 }
 
 func (handler *HTTPHandler) upload(w http.ResponseWriter, r *http.Request, account uuid.UUID, body []byte) {

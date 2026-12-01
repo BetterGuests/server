@@ -162,15 +162,15 @@ func TestNativeIdentityCheckAgainstPostgres(t *testing.T) {
 	photo := syntheticPhoto(t)
 
 	t.Run("consent and the current policy version are required", func(t *testing.T) {
-		if _, err := service.Start(f.ctx, guest, false, PolicyVersion); !errors.Is(err, ErrConsentRequired) {
+		if _, err := service.Start(f.ctx, guest, false, PolicyVersion, ""); !errors.Is(err, ErrConsentRequired) {
 			t.Fatalf("err = %v", err)
 		}
-		if _, err := service.Start(f.ctx, guest, true, "old-terms"); !errors.Is(err, ErrPolicyOutdated) {
+		if _, err := service.Start(f.ctx, guest, true, "old-terms", ""); !errors.Is(err, ErrPolicyOutdated) {
 			t.Fatalf("err = %v", err)
 		}
 	})
 
-	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
+	started, err := service.Start(f.ctx, guest, true, PolicyVersion, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +378,7 @@ func TestNativeIdentitySelfReviewAndFailClosed(t *testing.T) {
 	service := NewService(f.store, f.objects, scriptedReader{err: errors.New("reader crashed")})
 	photo := syntheticPhoto(t)
 
-	started, err := service.Start(f.ctx, selfReviewer, true, PolicyVersion)
+	started, err := service.Start(f.ctx, selfReviewer, true, PolicyVersion, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +414,7 @@ func TestNativeIdentityExpiredHandoffAndStaleSessions(t *testing.T) {
 	f := newFixture(t)
 	guest := f.accounts(t, 1)[0]
 	service := NewService(f.store, f.objects, scriptedReader{})
-	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
+	started, err := service.Start(f.ctx, guest, true, PolicyVersion, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,7 +438,7 @@ func TestNativeIdentityExpiredHandoffAndStaleSessions(t *testing.T) {
 
 func (f fixture) sendPassport(t *testing.T, service *Service, account uuid.UUID) Session {
 	t.Helper()
-	started, err := service.Start(f.ctx, account, true, PolicyVersion)
+	started, err := service.Start(f.ctx, account, true, PolicyVersion, "")
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -492,7 +492,7 @@ func TestNativeIdentityStuckProcessingGoesToAPerson(t *testing.T) {
 	f := newFixture(t)
 	guest := f.accounts(t, 1)[0]
 	service := NewService(f.store, f.objects, scriptedReader{})
-	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
+	started, err := service.Start(f.ctx, guest, true, PolicyVersion, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -519,7 +519,7 @@ func TestNativeIdentityDeletedAccountsLoseTheirPhotos(t *testing.T) {
 	f := newFixture(t)
 	leaving := f.accounts(t, 1)[0]
 	service := NewService(f.store, f.objects, scriptedReader{})
-	started, err := service.Start(f.ctx, leaving, true, PolicyVersion)
+	started, err := service.Start(f.ctx, leaving, true, PolicyVersion, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -558,7 +558,7 @@ func TestNativeIdentityLegalHoldsAndAuditRetention(t *testing.T) {
 	guest, stranger, reviewer := ids[0], ids[1], ids[2]
 	f.makeAdmin(t, reviewer)
 	service := NewService(f.store, f.objects, scriptedReader{})
-	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
+	started, err := service.Start(f.ctx, guest, true, PolicyVersion, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -642,7 +642,7 @@ func TestNativeIdentityNoticesReachThePersonAndTheTeam(t *testing.T) {
 		_, _ = f.admin.Exec(context.Background(), `DELETE FROM app.notifications WHERE account_id = ANY($1)`, ids)
 	})
 	service := NewService(f.store, f.objects, scriptedReader{})
-	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
+	started, err := service.Start(f.ctx, guest, true, PolicyVersion, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -693,7 +693,7 @@ func TestNativeIdentityDeletedIDDataCanVerifyAgain(t *testing.T) {
 	guest, reviewer := ids[0], ids[1]
 	f.makeAdmin(t, reviewer)
 	service := NewService(f.store, f.objects, scriptedReader{})
-	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
+	started, err := service.Start(f.ctx, guest, true, PolicyVersion, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -709,7 +709,7 @@ func TestNativeIdentityDeletedIDDataCanVerifyAgain(t *testing.T) {
 	if _, err := verification.NewPostgresVerificationStore(f.store.DB).RequestDeletion(f.ctx, guest); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Start(f.ctx, guest, true, PolicyVersion); err != nil {
+	if _, err := service.Start(f.ctx, guest, true, PolicyVersion, ""); err != nil {
 		t.Fatalf("deleting ID data must allow verifying again: %v", err)
 	}
 }

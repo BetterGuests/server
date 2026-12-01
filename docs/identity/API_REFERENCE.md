@@ -138,13 +138,14 @@ each nonce once per process.
 
 | Method and path | Success | Errors |
 |---|---|---|
-| `GET /api/v1/identity/requirements` (service: `GET /internal/v1/requirements`) | 200 `{"policy_version": "native-id-2026-11-29", "selfie_required": false}` with the flag off; `{"policy_version": "native-id-face-2026-11-29", "selfie_required": true}` with it on | 401 signed out; 503 service unreachable |
+| `GET /api/v1/identity/requirements?state=CA` (service: `GET /internal/v1/requirements`) | 200 `{"policy_version": "native-id-2026-11-29"}` with the flag off. With it on, `"ask_state": true`, plus `"selfie_policy_version": "native-id-face-2026-11-29"` when `state` is listed in `IDENTITY_FACE_MATCH_STATES` | 401 signed out; 503 service unreachable |
 
 The route exists with the flag off. It isn't rate-limited per account.
 
 ### Changes to person routes
 
-- `POST /sessions` accepts only the version `requirements` returns. Any other
+- `POST /sessions` takes `state` with the consent and accepts either version
+  `requirements` offers for it, so the selfie is always optional. Any other
   gets 422 `the ID check terms changed; review them again`.
 - The session object gains `"selfie_required": true` when the flag is on and
   the session recorded the biometric version. The field is absent otherwise.

@@ -6,9 +6,49 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
+	"strings"
 )
 
 const faceScorePrecision = 1000
+
+var usStateCodes = strings.Fields("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY")
+
+func ParseFaceStates(raw string) ([]string, error) {
+	var states []string
+	for _, entry := range strings.Split(raw, ",") {
+		code := strings.ToUpper(strings.TrimSpace(entry))
+		if code == "" {
+			continue
+		}
+		if !slices.Contains(usStateCodes, code) {
+			return nil, ErrFaceStates
+		}
+		states = append(states, code)
+	}
+	if len(states) == 0 {
+		return nil, ErrFaceStates
+	}
+	return states, nil
+}
+
+func usState(license LicenseFacts) string {
+	if !license.Read || countryFromBarcode(license.Country) != "USA" {
+		return ""
+	}
+	return license.Jurisdiction
+}
+
+func (service *Service) mayMeasure(kind DocumentType, licenseState string) bool {
+	return kind == Passport || slices.Contains(service.faceStates, licenseState)
+}
+
+func (service *Service) faceOutcome(ctx context.Context, kind DocumentType, licenseState string, documents []Document) FaceMatch {
+	if !service.mayMeasure(kind, licenseState) {
+		return FaceMatch{Status: FaceMatchUnavailable}
+	}
+	return service.compareFaces(ctx, kind, documents)
+}
 
 func photographedSide(kind DocumentType) Side {
 	if kind == Passport {

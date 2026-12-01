@@ -41,8 +41,9 @@ type FaceMatch struct {
 }
 
 type Requirements struct {
-	PolicyVersion  string `json:"policy_version"`
-	SelfieRequired bool   `json:"selfie_required"`
+	PolicyVersion       string `json:"policy_version"`
+	SelfiePolicyVersion string `json:"selfie_policy_version,omitempty"`
+	AskState            bool   `json:"ask_state,omitempty"`
 }
 
 const (
@@ -212,4 +213,5 @@ var (
 	ErrSideNotOffered    = errors.New("choose a document type and side")
 	ErrBiometricConsent  = errors.New("agree to the selfie comparison terms before adding a selfie")
 	ErrSelfieMissing     = errors.New("add your selfie before sending")
+	ErrFaceStates        = errors.New("IDENTITY_FACE_MATCH_STATES must list two-letter US state codes")
 )
