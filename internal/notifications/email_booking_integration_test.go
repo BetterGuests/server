@@ -37,7 +37,7 @@ func TestOnlyThePeopleOnABookingReadItsEmailDetails(t *testing.T) {
 
 	hostID, guestID := dbtest.SignedUpAccount(t, ctx, pool), dbtest.SignedUpAccount(t, ctx, pool)
 	stranger := dbtest.SignedUpAccount(t, ctx, pool)
-	street := "9 Booking Way " + uuid.NewString()
+	street := "9 Booking Way " + dbtest.UniqueStreetCode()
 	listing, err := listings.NewListingService(listings.NewPostgresListingStore(pool)).CreateListing(ctx, hostID, listings.CreateListingInput{
 		Title: "Booking Mail House", Description: "A complete listing used by the booking email test.",
 		Address: listings.Address{Line1: street, City: "Phoenix", CountryCode: "US", Latitude: 33.4, Longitude: -112.1},
@@ -108,7 +108,7 @@ func TestPicksFollowOnlyOptedInSearches(t *testing.T) {
 	city := "Picktown " + uuid.NewString()
 	listing, err := listings.NewListingService(listings.NewPostgresListingStore(pool)).CreateListing(ctx, hostID, listings.CreateListingInput{
 		Title: "Picked House", Description: "A complete listing used by the picks email test.",
-		Address: listings.Address{Line1: "5 Pick Way " + uuid.NewString(), City: city, CountryCode: "US", Latitude: 33.4, Longitude: -112.1},
+		Address: listings.Address{Line1: "5 Pick Way " + dbtest.UniqueStreetCode(), City: city, CountryCode: "US", Latitude: 33.4, Longitude: -112.1},
 		Type:    listings.EntirePlace, PropertyType: listings.House, MaxGuests: 4,
 		MinimumAgeToBook: 21, Bedrooms: 2, Beds: 2, Bathrooms: 1.5,
 		Amenities: []listings.Amenity{listings.WiFi},

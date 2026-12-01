@@ -101,7 +101,7 @@ func draftAt(t *testing.T, ctx context.Context, service *ListingService, hostID 
 
 func TestPublishBlocksSecondHostAtSameAddressDespiteFormattingDifferences(t *testing.T) {
 	ctx, service := publishFixture(t)
-	street := "9" + uuid.NewString()[:6] + " Dedupe Way"
+	street := "9" + dbtest.UniqueStreetCode()[:6] + " Dedupe Way"
 	first := draftAt(t, ctx, service, uuid.New(), street, "", "85001")
 	second := draftAt(t, ctx, service, uuid.New(), "  "+street+".  ", "", "85 001")
 
@@ -115,7 +115,7 @@ func TestPublishBlocksSecondHostAtSameAddressDespiteFormattingDifferences(t *tes
 
 func TestPublishAllowsDifferentUnitsInTheSameBuilding(t *testing.T) {
 	ctx, service := publishFixture(t)
-	street := "7" + uuid.NewString()[:6] + " Tower Rd"
+	street := "7" + dbtest.UniqueStreetCode()[:6] + " Tower Rd"
 	first := draftAt(t, ctx, service, uuid.New(), street, "Unit 1", "85001")
 	second := draftAt(t, ctx, service, uuid.New(), street, "Unit 2", "85001")
 
@@ -129,14 +129,14 @@ func TestPublishAllowsDifferentUnitsInTheSameBuilding(t *testing.T) {
 
 func TestPublishAllowsOverlappingDrafts(t *testing.T) {
 	ctx, service := publishFixture(t)
-	street := "5" + uuid.NewString()[:6] + " Draft Ln"
+	street := "5" + dbtest.UniqueStreetCode()[:6] + " Draft Ln"
 	draftAt(t, ctx, service, uuid.New(), street, "", "85001")
 	draftAt(t, ctx, service, uuid.New(), street, "", "85001")
 }
 
 func TestPublishConcurrentRequestsPublishExactlyOne(t *testing.T) {
 	ctx, service := publishFixture(t)
-	street := "3" + uuid.NewString()[:6] + " Race St"
+	street := "3" + dbtest.UniqueStreetCode()[:6] + " Race St"
 	listings := []Listing{
 		draftAt(t, ctx, service, uuid.New(), street, "", "85001"),
 		draftAt(t, ctx, service, uuid.New(), street, "", "85001"),
@@ -187,7 +187,7 @@ func TestPublishMissingListingIsNotFound(t *testing.T) {
 
 func TestPublishNeedsNoProofOfProperty(t *testing.T) {
 	ctx, service := publishFixture(t)
-	listing := draftAt(t, ctx, service, uuid.New(), "2"+uuid.NewString()[:6]+" Proofless Rd", "", "85001")
+	listing := draftAt(t, ctx, service, uuid.New(), "2"+dbtest.UniqueStreetCode()[:6]+" Proofless Rd", "", "85001")
 
 	if err := service.PublishListing(ctx, listing.HostID, listing.ID); err != nil {
 		t.Fatalf("a verified host with price and photos must publish without a proof: %v", err)
@@ -232,7 +232,7 @@ func TestPublishRequiresAPriceThenFivePhotos(t *testing.T) {
 	ctx, service := publishFixture(t)
 	store := service.store.(*PostgresListingStore)
 	input := validCreateInput()
-	input.Address = Address{Line1: "6" + uuid.NewString()[:6] + " Bare Rd", City: "Phoenix", CountryCode: "US", Latitude: 33.4, Longitude: -112.1}
+	input.Address = Address{Line1: "6" + dbtest.UniqueStreetCode()[:6] + " Bare Rd", City: "Phoenix", CountryCode: "US", Latitude: 33.4, Longitude: -112.1}
 	listing, err := service.CreateListing(ctx, signedUpHost(t, ctx, service), input)
 	if err != nil {
 		t.Fatal(err)
@@ -301,7 +301,7 @@ func TestPublishRequiresAPriceThenFivePhotos(t *testing.T) {
 func TestPublishWaitsUntilEveryPhotoHasPassedItsCheck(t *testing.T) {
 	ctx, service := publishFixture(t)
 	store := service.store.(*PostgresListingStore)
-	listing := draftAt(t, ctx, service, uuid.New(), "7"+uuid.NewString()[:6]+" Checked Rd", "", "85001")
+	listing := draftAt(t, ctx, service, uuid.New(), "7"+dbtest.UniqueStreetCode()[:6]+" Checked Rd", "", "85001")
 	host := listing.HostID.String()
 	pending := ListingPhoto{ID: uuid.New(), ObjectKey: ownKey(listing.ID), Screening: ScreeningPending}
 	if err := store.AddPhoto(ctx, host, listing.ID, pending); err != nil {
@@ -339,7 +339,7 @@ func TestPublishWaitsUntilEveryPhotoHasPassedItsCheck(t *testing.T) {
 func TestACheckedPhotoMovesToItsCheckedKey(t *testing.T) {
 	ctx, service := publishFixture(t)
 	store := service.store.(*PostgresListingStore)
-	listing := draftAt(t, ctx, service, uuid.New(), "8"+uuid.NewString()[:6]+" Passed Rd", "", "85001")
+	listing := draftAt(t, ctx, service, uuid.New(), "8"+dbtest.UniqueStreetCode()[:6]+" Passed Rd", "", "85001")
 	host := listing.HostID.String()
 	pending := ListingPhoto{ID: uuid.New(), ObjectKey: ownKey(listing.ID), Screening: ScreeningPending}
 	if err := store.AddPhoto(ctx, host, listing.ID, pending); err != nil {
@@ -364,7 +364,7 @@ func TestReorderingPhotosRewritesEveryPositionAndRefusesAPartialOrder(t *testing
 	ctx, service := publishFixture(t)
 	store := service.store.(*PostgresListingStore)
 	input := validCreateInput()
-	input.Address = Address{Line1: "7" + uuid.NewString()[:6] + " Order Rd", City: "Phoenix", CountryCode: "US", Latitude: 33.4, Longitude: -112.1}
+	input.Address = Address{Line1: "7" + dbtest.UniqueStreetCode()[:6] + " Order Rd", City: "Phoenix", CountryCode: "US", Latitude: 33.4, Longitude: -112.1}
 	listing, err := service.CreateListing(ctx, signedUpHost(t, ctx, service), input)
 	if err != nil {
 		t.Fatal(err)

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/contactinfo"
 	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
 	"github.com/google/uuid"
 )
@@ -125,7 +126,9 @@ func (service *ImportService) create(ctx context.Context, hostID uuid.UUID, prop
 	})
 	if err != nil {
 		outcome.State = Failed
-		if errors.Is(err, listings.ErrInvalidListing) {
+		if errors.Is(err, listings.ErrListingContact) {
+			outcome.Message = contactinfo.Notice
+		} else if errors.Is(err, listings.ErrInvalidListing) {
 			outcome.Message = "Some details are not accepted, add this one by hand"
 		} else {
 			slog.Error("import listing draft", "error", err)

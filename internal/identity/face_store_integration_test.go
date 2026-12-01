@@ -23,18 +23,9 @@ func comparing(score float64) scriptedFaces {
 	return scriptedFaces{comparison: FaceComparison{Status: FaceCompared, Score: score}}
 }
 
-// adult records that the account confirmed a birth date over 18 years ago.
-func (f fixture) adult(t *testing.T, accountID uuid.UUID) {
-	t.Helper()
-	if _, err := f.admin.Exec(f.ctx, `INSERT INTO app.age_confirmations (account_id, date_of_birth) VALUES ($1, '1990-01-02') ON CONFLICT DO NOTHING`, accountID); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func (f fixture) submittedWithSelfie(t *testing.T, service *Service, accountID uuid.UUID) Session {
 	t.Helper()
-	f.adult(t, accountID)
-	started, err := service.StartWithFace(f.ctx, accountID, true, BiometricPolicyVersion, FaceRegions{"MO", "MO"})
+	started, err := service.Start(f.ctx, accountID, true, BiometricPolicyVersion, "CA")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +75,7 @@ func TestNativeIdentityFaceMatchOnlyHintsToTheReviewer(t *testing.T) {
 	matching, differing, reviewer := ids[0], ids[1], ids[2]
 	f.makeAdmin(t, reviewer)
 	for account, score := range map[uuid.UUID]float64{matching: 0.99, differing: -0.2} {
-		service := NewService(f.store, f.objects, validPassport()).WithFaceComparer(comparing(score))
+		service := NewService(f.store, f.objects, validPassport()).WithFaceComparer(comparing(score), allowed)
 		session := f.submittedWithSelfie(t, service, account)
 		if session.State != StateManualReview || session.Assurance != AssuranceSelfieCompared || f.passedVerification(t, account) {
 			t.Fatalf("score %v must wait for a person: %+v", score, session)
@@ -112,9 +103,6 @@ func TestNativeIdentityFaceMatchOnlyHintsToTheReviewer(t *testing.T) {
 		if err := f.admin.QueryRow(f.ctx, `SELECT count(*) FROM app.identity_audit_events WHERE session_id = $1 AND event = 'document_viewed' AND detail = 'selfie'`, session.ID).Scan(&audited); err != nil || audited != 1 {
 			t.Fatalf("selfie views audited: %d, %v", audited, err)
 		}
-		if _, stored := f.storedScore(t, session.ID); stored == nil || *stored != score {
-			t.Fatalf("the reviewer's score = %v", stored)
-		}
 		if _, err := service.Decide(f.ctx, reviewer, session.ID, ActionApprove, DecisionDocumentReviewed); err != nil {
 			t.Fatalf("the reviewer decides whatever the score: %v", err)
 		}
@@ -122,8 +110,8 @@ func TestNativeIdentityFaceMatchOnlyHintsToTheReviewer(t *testing.T) {
 		if left := f.photosLeft(t, session.ID); left != 0 {
 			t.Fatalf("%d photos kept after the decision", left)
 		}
-		if status, stored := f.storedScore(t, session.ID); status != nil || stored != nil {
-			t.Fatalf("face result kept after the decision: %v, %v", status, stored)
+		if _, stored := f.storedScore(t, session.ID); stored == nil || *stored != score {
+			t.Fatalf("stored score = %v", stored)
 		}
 	}
 }
@@ -131,7 +119,7 @@ func TestNativeIdentityFaceMatchOnlyHintsToTheReviewer(t *testing.T) {
 func TestNativeIdentityFaceFailureKeepsTheDocumentResult(t *testing.T) {
 	f := newFixture(t)
 	guest := f.accounts(t, 1)[0]
-	service := NewService(f.store, f.objects, validPassport()).WithFaceComparer(scriptedFaces{crash: true})
+	service := NewService(f.store, f.objects, validPassport()).WithFaceComparer(scriptedFaces{crash: true}, allowed)
 	session := f.submittedWithSelfie(t, service, guest)
 	if session.State != StateManualReview || session.Assurance != AssuranceFormatValidated || len(session.ReviewReasons) != 0 {
 		t.Fatalf("session = %+v", session)
@@ -145,9 +133,9 @@ func TestNativeIdentitySelfieNeedsTheBiometricConsent(t *testing.T) {
 	f := newFixture(t)
 	guest := f.accounts(t, 1)[0]
 	off := NewService(f.store, f.objects, validPassport())
-	on := NewService(f.store, f.objects, validPassport()).WithFaceComparer(comparing(0.8))
+	on := NewService(f.store, f.objects, validPassport()).WithFaceComparer(comparing(0.8), allowed)
 
-	older, err := off.Start(f.ctx, guest, true, PolicyVersion)
+	older, err := off.Start(f.ctx, guest, true, PolicyVersion, "")
 	if err != nil || older.Session.SelfieRequired {
 		t.Fatalf("flag off start: %+v, %v", older.Session, err)
 	}
@@ -192,15 +180,34 @@ func TestNativeIdentitySelfieNeedsTheBiometricConsent(t *testing.T) {
 	}
 }
 
+func TestNativeIdentityAllowedStateCanStillSkipTheSelfie(t *testing.T) {
+	f := newFixture(t)
+	guest := f.accounts(t, 1)[0]
+	var compared [2][]byte
+	faces := comparing(0.8)
+	faces.seen = &compared
+	on := NewService(f.store, f.objects, validPassport()).WithFaceComparer(faces, allowed)
+	started, err := on.Start(f.ctx, guest, true, PolicyVersion, "CA")
+	if err != nil || started.Session.SelfieRequired {
+		t.Fatalf("start: %+v, %v", started.Session, err)
+	}
+	if _, _, err := on.Upload(f.ctx, guest, started.Session.ID, Passport, SidePassport, syntheticPhoto(t)); err != nil {
+		t.Fatal(err)
+	}
+	submitted, err := on.Submit(f.ctx, guest, started.Session.ID)
+	if err != nil || submitted.State != StateManualReview || compared[0] != nil {
+		t.Fatalf("a person who skips the selfie goes to a reviewer unmeasured: %+v, %v", submitted, err)
+	}
+}
+
 func TestNativeIdentitySelfieIsRequiredAndTheFlagCanBeTurnedOffMidway(t *testing.T) {
 	f := newFixture(t)
 	guest := f.accounts(t, 1)[0]
 	var compared [2][]byte
 	faces := comparing(0.8)
 	faces.seen = &compared
-	on := NewService(f.store, f.objects, validPassport()).WithFaceComparer(faces)
-	f.adult(t, guest)
-	started, err := on.StartWithFace(f.ctx, guest, true, BiometricPolicyVersion, FaceRegions{"MO", "MO"})
+	on := NewService(f.store, f.objects, validPassport()).WithFaceComparer(faces, allowed)
+	started, err := on.Start(f.ctx, guest, true, BiometricPolicyVersion, "CA")
 	if err != nil || !started.Session.SelfieRequired {
 		t.Fatalf("start: %+v, %v", started.Session, err)
 	}
@@ -225,7 +232,7 @@ func TestNativeIdentitySelfieFollowsHoldsAndAccountDeletion(t *testing.T) {
 	ids := f.accounts(t, 2)
 	leaving, reviewer := ids[0], ids[1]
 	f.makeAdmin(t, reviewer)
-	service := NewService(f.store, f.objects, validPassport()).WithFaceComparer(comparing(0.7))
+	service := NewService(f.store, f.objects, validPassport()).WithFaceComparer(comparing(0.7), allowed)
 	session := f.submittedWithSelfie(t, service, leaving)
 	if err := service.SetLegalHold(f.ctx, reviewer, session.ID, true, "counsel request"); err != nil {
 		t.Fatal(err)
@@ -252,21 +259,26 @@ func TestNativeIdentitySelfieFollowsHoldsAndAccountDeletion(t *testing.T) {
 	}
 }
 
-// BIPA 740 ILCS 14/15(a): destroy once the purpose is satisfied. The score's
-// only purpose is the reviewer's decision.
-func TestNativeIdentityFaceScoresAreErasedOnceDecided(t *testing.T) {
+func TestNativeIdentityFaceScoresExpireAfterThreeYears(t *testing.T) {
 	f := newFixture(t)
 	ids := f.accounts(t, 2)
 	guest, reviewer := ids[0], ids[1]
 	f.makeAdmin(t, reviewer)
-	service := NewService(f.store, f.objects, validPassport()).WithFaceComparer(comparing(0.7))
+	service := NewService(f.store, f.objects, validPassport()).WithFaceComparer(comparing(0.7), allowed)
 	session := f.submittedWithSelfie(t, service, guest)
 	if _, err := service.Decide(f.ctx, reviewer, session.ID, ActionReject, DecisionMismatch); err != nil {
 		t.Fatal(err)
 	}
 	f.cleanUp(t)
+	if _, score := f.storedScore(t, session.ID); score == nil {
+		t.Fatal("a recent score was erased")
+	}
+	if _, err := f.admin.Exec(f.ctx, `UPDATE app.identity_sessions SET created_at = now() - interval '3 years 1 day' WHERE id = $1`, session.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.cleanUp(t)
 	if status, score := f.storedScore(t, session.ID); status != nil || score != nil {
-		t.Fatalf("score kept after the decision: %v, %v", status, score)
+		t.Fatalf("score kept past three years: %v, %v", status, score)
 	}
 }
 
@@ -287,101 +299,7 @@ func TestSelfieUploadWithTheFlagOffAnswersAsBefore(t *testing.T) {
 		t.Errorf("selfie: %d %s", upload.Code, upload.Body.String())
 	}
 	requirements := call(http.MethodGet, "/internal/v1/requirements", nil)
-	if requirements.Code != http.StatusOK || strings.TrimSpace(requirements.Body.String()) != `{"policy_version":"`+PolicyVersion+`","selfie_required":false}` {
+	if requirements.Code != http.StatusOK || strings.TrimSpace(requirements.Body.String()) != `{"policy_version":"`+PolicyVersion+`"}` {
 		t.Errorf("requirements: %d %s", requirements.Code, requirements.Body.String())
-	}
-}
-
-func TestAnExcludedStatesIDIsNeverComparedAndItsSelfieIsDeletedAtOnce(t *testing.T) {
-	f := newFixture(t)
-	guest := f.accounts(t, 1)[0]
-	var compared [2][]byte
-	faces := comparing(0.9)
-	faces.seen = &compared
-	illinois := scriptedReader{license: LicenseFacts{Read: true, Jurisdiction: "IL", Country: "USA",
-		ExpiresOn: time.Now().AddDate(2, 0, 0), BirthDate: time.Date(1990, 1, 2, 0, 0, 0, 0, time.UTC)}}
-	service := NewService(f.store, f.objects, illinois).WithFaceComparer(faces)
-	// The person said Missouri, but the license says Illinois: the ID wins.
-	f.adult(t, guest)
-	started, err := service.StartWithFace(f.ctx, guest, true, BiometricPolicyVersion, FaceRegions{"MO", "MO"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, side := range []Side{SideFront, SideBack, SideSelfie} {
-		if _, _, err := service.Upload(f.ctx, guest, started.Session.ID, DriversLicense, side, syntheticPhoto(t)); err != nil {
-			t.Fatalf("%s: %v", side, err)
-		}
-	}
-	done, err := service.Submit(f.ctx, guest, started.Session.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if compared[0] != nil || compared[1] != nil {
-		t.Fatal("a face was measured for an Illinois ID")
-	}
-	if status, score := f.storedScore(t, done.ID); status == nil || *status != string(FaceSkippedRegion) || score != nil {
-		t.Fatalf("face result = %v, %v", status, score)
-	}
-	var selfiesLeft int
-	if err := f.admin.QueryRow(f.ctx, `SELECT count(*) FROM app.identity_documents WHERE session_id = $1 AND side = 'selfie' AND deleted_at IS NULL`, done.ID).Scan(&selfiesLeft); err != nil || selfiesLeft != 0 {
-		t.Fatalf("%d selfies kept before review, %v", selfiesLeft, err)
-	}
-}
-
-func TestTheSelfieIsOnlyForConfirmedAdults(t *testing.T) {
-	f := newFixture(t)
-	ids := f.accounts(t, 2)
-	unconfirmed, grownUp := ids[0], ids[1]
-	// The database itself refuses a birth date under 18
-	// (age_confirmations_date_of_birth_check), so an account is either a
-	// confirmed adult or unconfirmed.
-	if _, err := f.admin.Exec(f.ctx, `INSERT INTO app.age_confirmations (account_id, date_of_birth) VALUES ($1, current_date - interval '17 years')`, unconfirmed); err == nil {
-		t.Fatal("a minor's birth date was accepted")
-	}
-	f.adult(t, grownUp)
-	service := NewService(f.store, f.objects, validPassport()).WithFaceComparer(comparing(0.8))
-	for _, account := range []uuid.UUID{unconfirmed} {
-		if _, err := service.StartWithFace(f.ctx, account, true, BiometricPolicyVersion, FaceRegions{"MO", "MO"}); !errors.Is(err, ErrFaceAdultsOnly) {
-			t.Fatalf("err = %v", err)
-		}
-		// The ID-only check stays open to them.
-		if _, err := service.Start(f.ctx, account, true, PolicyVersion); err != nil {
-			t.Fatalf("ID-only check refused: %v", err)
-		}
-	}
-	if _, err := service.StartWithFace(f.ctx, grownUp, true, BiometricPolicyVersion, FaceRegions{"MO", "MO"}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// The face models must never touch an image unless the person opted in to
-// the selfie: no auto-cropping, no "quality" face detection, nothing on an
-// ID-only check, even with the comparison switched on.
-func TestFaceModelsNeverRunOnAnIDOnlyCheck(t *testing.T) {
-	f := newFixture(t)
-	guest := f.accounts(t, 1)[0]
-	var compared [2][]byte
-	faces := comparing(0.9)
-	faces.seen = &compared
-	service := NewService(f.store, f.objects, validPassport()).WithFaceComparer(faces)
-	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := service.Upload(f.ctx, guest, started.Session.ID, Passport, SidePassport, syntheticPhoto(t)); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := service.Upload(f.ctx, guest, started.Session.ID, Passport, SideSelfie, syntheticPhoto(t)); err == nil {
-		t.Fatal("a selfie was accepted without the biometric release")
-	}
-	done, err := service.Submit(f.ctx, guest, started.Session.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if compared[0] != nil || compared[1] != nil {
-		t.Fatal("a face model ran on an ID-only check")
-	}
-	if status, score := f.storedScore(t, done.ID); status != nil || score != nil {
-		t.Fatalf("face result stored for an ID-only check: %v, %v", status, score)
 	}
 }

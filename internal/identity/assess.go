@@ -29,9 +29,6 @@ type Outcome struct {
 	IssuingRegion   string
 	DocumentExpires *time.Time
 	Face            *FaceMatch
-	// faceRegionAllowed: the ID's issuing state was read and isn't excluded
-	// (always true for a passport). Never stored.
-	faceRegionAllowed bool
 }
 
 // Assess grades a submission. It never approves anyone: every outcome goes

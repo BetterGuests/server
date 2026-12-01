@@ -111,22 +111,14 @@ func decodeJSON(w http.ResponseWriter, body []byte, target any) bool {
 
 func (handler *HTTPHandler) start(w http.ResponseWriter, r *http.Request, account uuid.UUID, body []byte) {
 	var input struct {
-		Consent         bool   `json:"consent"`
-		PolicyVersion   string `json:"policy_version"`
-		ResidenceRegion string `json:"residence_region"`
-		CurrentRegion   string `json:"current_region"`
+		Consent       bool   `json:"consent"`
+		PolicyVersion string `json:"policy_version"`
+		State         string `json:"state"`
 	}
 	if !decodeJSON(w, body, &input) {
 		return
 	}
-	var started Started
-	var err error
-	if input.PolicyVersion == BiometricPolicyVersion {
-		started, err = handler.service.StartWithFace(r.Context(), account, input.Consent, input.PolicyVersion,
-			FaceRegions{Residence: input.ResidenceRegion, Current: input.CurrentRegion})
-	} else {
-		started, err = handler.service.Start(r.Context(), account, input.Consent, input.PolicyVersion)
-	}
+	started, err := handler.service.Start(r.Context(), account, input.Consent, input.PolicyVersion, input.State)
 	respond(w, http.StatusCreated, started, err)
 }
 
@@ -159,8 +151,8 @@ func (handler *HTTPHandler) latest(w http.ResponseWriter, r *http.Request, accou
 	respond(w, http.StatusOK, session, err)
 }
 
-func (handler *HTTPHandler) requirements(w http.ResponseWriter, _ *http.Request, _ uuid.UUID, _ []byte) {
-	writeJSON(w, http.StatusOK, handler.service.Requirements())
+func (handler *HTTPHandler) requirements(w http.ResponseWriter, r *http.Request, _ uuid.UUID, _ []byte) {
+	writeJSON(w, http.StatusOK, handler.service.Requirements(r.URL.Query().Get("state")))
 }
 
 func (handler *HTTPHandler) upload(w http.ResponseWriter, r *http.Request, account uuid.UUID, body []byte) {
@@ -274,10 +266,6 @@ func respond(w http.ResponseWriter, status int, value any, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		writeError(w, http.StatusNotFound, ErrNotFound.Error())
-	case errors.Is(err, ErrFaceNotOffered), errors.Is(err, ErrFaceAdultsOnly):
-		writeError(w, http.StatusForbidden, err.Error())
-	case errors.Is(err, ErrFaceRegionRequired):
-		writeError(w, http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, ErrNotReviewer), errors.Is(err, ErrOwnReview):
 		writeError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, ErrHandoffInvalid), errors.Is(err, ErrHandoffAccount):
@@ -289,8 +277,7 @@ func respond(w http.ResponseWriter, status int, value any, err error) {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, ErrUploadTooLarge):
 		writeError(w, http.StatusRequestEntityTooLarge, err.Error())
-	case errors.Is(err, ErrInvalidTransition), errors.Is(err, ErrDocumentChanged), errors.Is(err, ErrAlreadyVerified),
-		errors.Is(err, ErrDocumentsUnloaded):
+	case errors.Is(err, ErrInvalidTransition), errors.Is(err, ErrDocumentChanged), errors.Is(err, ErrDocumentsUnloaded):
 		writeError(w, http.StatusConflict, rootMessage(err))
 	case IsRefused(err):
 		writeError(w, http.StatusConflict, "that step isn't allowed now")
@@ -302,7 +289,7 @@ func respond(w http.ResponseWriter, status int, value any, err error) {
 
 // rootMessage keeps user-facing text to the package's own sentences.
 func rootMessage(err error) string {
-	for _, known := range []error{ErrDocumentChanged, ErrAlreadyVerified, ErrDocumentsUnloaded} {
+	for _, known := range []error{ErrDocumentChanged, ErrDocumentsUnloaded} {
 		if errors.Is(err, known) {
 			return known.Error()
 		}

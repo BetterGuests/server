@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/contactinfo"
 	"github.com/google/uuid"
 )
 
@@ -20,6 +21,7 @@ var (
 	ErrMessageNotFound      = errors.New("message not found")
 	ErrInvalidReaction      = errors.New("invalid reaction")
 	ErrStayStillOpen        = errors.New("stay still open")
+	ErrContactDetails       = errors.New("contact details are not allowed")
 )
 
 var reactionEmoji = []string{"👍", "❤️", "😂", "😮", "😢", "🙏"}
@@ -164,6 +166,9 @@ func (service *MessageService) Send(ctx context.Context, actorID, conversationID
 		return Message{}, err
 	}
 	draft.Body = body
+	if err := service.keepOnPlatform(ctx, actorID, conversationID, body); err != nil {
+		return Message{}, err
+	}
 	if draft.ID == uuid.Nil {
 		draft.ID = service.newID()
 	}
@@ -176,6 +181,40 @@ func (service *MessageService) Send(ctx context.Context, actorID, conversationID
 		service.publishToBoth(participants, MessageEventKind, MessageEvent{ConversationID: message.ConversationID, Message: message})
 	}
 	return message, nil
+}
+
+func (service *MessageService) keepOnPlatform(ctx context.Context, actorID, conversationID uuid.UUID, body string) error {
+	participants, err := service.membership(ctx, actorID, conversationID)
+	if err != nil {
+		return err
+	}
+	if participants.HostID != actorID {
+		return nil
+	}
+	if contactinfo.Found(body) {
+		return ErrContactDetails
+	}
+	if !contactinfo.IsNumberPiece(body) {
+		return nil
+	}
+	recent, err := service.store.Messages(ctx, actorID, conversationID, nil, splitNumberLookback)
+	if err != nil {
+		return err
+	}
+	if contactinfo.FoundAcross(recentlyTyped(recent, actorID, service.now().Add(-splitNumberWindow)), body) {
+		return ErrContactDetails
+	}
+	return nil
+}
+
+func recentlyTyped(newestFirst []Message, senderID uuid.UUID, since time.Time) []string {
+	var bodies []string
+	for _, message := range newestFirst {
+		if message.SenderID == senderID && !message.Automatic && message.CreatedAt.After(since) {
+			bodies = append(bodies, message.Body)
+		}
+	}
+	return bodies
 }
 
 func (service *MessageService) Delete(ctx context.Context, actorID, conversationID, messageID uuid.UUID) error {
@@ -223,6 +262,9 @@ func (service *MessageService) Typing(ctx context.Context, actorID, conversation
 		return nil
 	}
 	role, counterparty, _ := sides(participants, actorID)
+	if role == RoleHost && contactinfo.LeaksWhileTyping(draft) {
+		draft = ""
+	}
 	service.focus.PublishFocused(counterparty, ConversationTopic(conversationID), TypingEventKind, TypingEvent{
 		ConversationID: conversationID, Role: role, Draft: draft, Idle: update.Idle,
 	})

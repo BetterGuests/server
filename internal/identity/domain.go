@@ -40,15 +40,10 @@ type FaceMatch struct {
 	SeveralFacesInSelfie bool            `json:"several_faces_in_selfie"`
 }
 
-// Requirements tell the website what to show. The default check never
-// needs a selfie. When the comparison is available, it's offered as an
-// option under its own consent version, except in FaceExcludedRegions.
 type Requirements struct {
-	PolicyVersion       string   `json:"policy_version"`
-	SelfieRequired      bool     `json:"selfie_required"`
-	FaceAvailable       bool     `json:"face_available,omitempty"`
-	FacePolicyVersion   string   `json:"face_policy_version,omitempty"`
-	FaceExcludedRegions []string `json:"face_excluded_regions,omitempty"`
+	PolicyVersion       string `json:"policy_version"`
+	SelfiePolicyVersion string `json:"selfie_policy_version,omitempty"`
+	AskState            bool   `json:"ask_state,omitempty"`
 }
 
 const (
@@ -212,11 +207,11 @@ var (
 	ErrOwnReview         = errors.New("you can't review your own ID check")
 	ErrDecisionReason    = errors.New("choose a reason for this decision")
 	ErrServiceDisabled   = errors.New("the ID check isn't available right now")
-	ErrAlreadyVerified   = errors.New("your ID is already verified")
 	ErrTooManyAttempts   = errors.New("too many tries; wait a few minutes and try again")
 	ErrStorageNotSetUp   = errors.New("ID document storage is not set up")
 	ErrDocumentsUnloaded = errors.New("the document photos are no longer stored")
 	ErrSideNotOffered    = errors.New("choose a document type and side")
 	ErrBiometricConsent  = errors.New("agree to the selfie comparison terms before adding a selfie")
 	ErrSelfieMissing     = errors.New("add your selfie before sending")
+	ErrFaceStates        = errors.New("IDENTITY_FACE_MATCH_STATES must list two-letter US state codes")
 )

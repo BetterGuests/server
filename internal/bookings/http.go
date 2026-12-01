@@ -248,7 +248,7 @@ func actorAndBookingID(w http.ResponseWriter, r *http.Request) (uuid.UUID, uuid.
 
 func writeServiceError(w http.ResponseWriter, operation string, err error) {
 	switch {
-	case errors.Is(err, ErrDeclineReasonTooLong):
+	case errors.Is(err, ErrDeclineReasonTooLong), errors.Is(err, ErrDeclineReasonContact):
 		writeBookingError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, ErrBookingNotFound):
 		writeBookingError(w, http.StatusNotFound, "booking not found")

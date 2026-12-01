@@ -60,6 +60,7 @@ Variables:
 | `IDENTITY_AUDIT_RETENTION_DAYS` | leave unset (default 365; allowed 365–3650) |
 | `PORT` | set by Railway |
 | `IDENTITY_FACE_MATCH` | leave unset (off). `true` turns on selfie comparison; **not before the legal gates** |
+| `IDENTITY_FACE_MATCH_STATES` | required when the flag is on: the two-letter US states counsel has cleared, e.g. `CA,NY`. Everyone else gets the document-only check |
 | `IDENTITY_FACE_MODEL_DIR` | leave unset; the models are built into the binary. For local runs only |
 
 Don't give this service `S3_*`, Stripe, Persona, Clerk, Resend or PMS keys.
@@ -76,8 +77,10 @@ The build command is
 - The binary grows by about 39 MB. No apt packages or cgo are needed.
 - Apply migration `00090_native_identity_face_match.sql` before this code runs.
 - Turning on: close the gates, ship the website's selfie step and disclosure,
-  then set `IDENTITY_FACE_MATCH=true`. The log shows `Face comparison is on`.
-  A bad value or unusable models stops the service.
+  then set `IDENTITY_FACE_MATCH=true` and `IDENTITY_FACE_MATCH_STATES`. The log
+  shows `Face comparison is on` with the states. A bad value, an empty state
+  list or unusable models stops the service.
+- Deploy the main API and this service before the website's state question.
 - Local run: `go run ./cmd/facemodels` (or `-from <folder>` with copies), then
   run the service with `IDENTITY_FACE_MATCH=true` and
   `IDENTITY_FACE_MODEL_DIR=internal/facematch/models`.

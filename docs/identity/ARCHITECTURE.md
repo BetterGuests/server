@@ -157,7 +157,7 @@ that would make an invalid transition is refused.
 
 | Step | What happens |
 |---|---|
-| Consent | `GET …/requirements` names the policy version. With the flag on it is `native-id-face-2026-11-29`, and a session can't start on any other |
+| Consent | `GET …/requirements` names the policy version. With the flag on and a listed state it also offers `native-id-face-2026-11-29`; the person chooses, and the document-only check stays available |
 | Upload | A fourth side, `selfie`, for every document type. Accepted only with the flag on and a session that recorded the biometric version (service, store and row-level security each check). Same intake, bucket, key pattern and deletion as document photos |
 | Submit | The selfie is required. After the document checks, the license front or passport page is compared with the selfie, inside the same 20-second deadline |
 | Result | `face_status`, `face_score` (3 decimals) and `face_several_in_selfie` on the session. Shown only in the admin review item |
