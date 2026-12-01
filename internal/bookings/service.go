@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/contactinfo"
 	"github.com/BetterGuests/BetterGuests-Server/internal/stays"
 	"github.com/google/uuid"
 )
@@ -21,6 +22,7 @@ var (
 	ErrBookingNotFound      = errors.New("booking not found")
 	ErrNotAwaitingApproval  = errors.New("booking is not awaiting approval")
 	ErrDeclineReasonTooLong = errors.New("a decline reason must be 500 characters or fewer")
+	ErrDeclineReasonContact = errors.New(contactinfo.Notice)
 	ErrNotCancellable       = errors.New("booking can no longer be cancelled")
 	ErrPaymentNotAuthorized = errors.New("the guest has not put a card on hold for this booking")
 	ErrCaptureFailed        = errors.New("the payment could not be completed")
@@ -360,6 +362,9 @@ func (service *BookingService) Decline(ctx context.Context, hostID, bookingID uu
 	reason = strings.TrimSpace(reason)
 	if utf8.RuneCountInString(reason) > MaxDeclineReasonLength {
 		return Detail{}, ErrDeclineReasonTooLong
+	}
+	if contactinfo.Found(reason) {
+		return Detail{}, ErrDeclineReasonContact
 	}
 	if err := service.details.Decide(ctx, hostID, bookingID, StatusDeclined, reason, service.now().UTC()); err != nil {
 		return Detail{}, err

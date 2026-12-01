@@ -162,15 +162,15 @@ func TestNativeIdentityCheckAgainstPostgres(t *testing.T) {
 	photo := syntheticPhoto(t)
 
 	t.Run("consent and the current policy version are required", func(t *testing.T) {
-		if _, err := service.Start(f.ctx, guest, false, PolicyVersion); !errors.Is(err, ErrConsentRequired) {
+		if _, err := service.Start(f.ctx, guest, false, PolicyVersion, ""); !errors.Is(err, ErrConsentRequired) {
 			t.Fatalf("err = %v", err)
 		}
-		if _, err := service.Start(f.ctx, guest, true, "old-terms"); !errors.Is(err, ErrPolicyOutdated) {
+		if _, err := service.Start(f.ctx, guest, true, "old-terms", ""); !errors.Is(err, ErrPolicyOutdated) {
 			t.Fatalf("err = %v", err)
 		}
 	})
 
-	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
+	started, err := service.Start(f.ctx, guest, true, PolicyVersion, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,9 +331,6 @@ func TestNativeIdentityCheckAgainstPostgres(t *testing.T) {
 		if views != 2 {
 			t.Fatalf("audited reviewer views = %d, want 2", views)
 		}
-		if _, err := service.Start(f.ctx, guest, true, PolicyVersion); !errors.Is(err, ErrAlreadyVerified) {
-			t.Fatalf("restart after verified err = %v", err)
-		}
 	})
 
 	t.Run("the worker deletes finished photos", func(t *testing.T) {
@@ -381,7 +378,7 @@ func TestNativeIdentitySelfReviewAndFailClosed(t *testing.T) {
 	service := NewService(f.store, f.objects, scriptedReader{err: errors.New("reader crashed")})
 	photo := syntheticPhoto(t)
 
-	started, err := service.Start(f.ctx, selfReviewer, true, PolicyVersion)
+	started, err := service.Start(f.ctx, selfReviewer, true, PolicyVersion, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -417,7 +414,7 @@ func TestNativeIdentityExpiredHandoffAndStaleSessions(t *testing.T) {
 	f := newFixture(t)
 	guest := f.accounts(t, 1)[0]
 	service := NewService(f.store, f.objects, scriptedReader{})
-	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
+	started, err := service.Start(f.ctx, guest, true, PolicyVersion, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,33 +436,55 @@ func TestNativeIdentityExpiredHandoffAndStaleSessions(t *testing.T) {
 	}
 }
 
-func TestNativeIdentityStaleApprovalCanVerifyAgain(t *testing.T) {
+func (f fixture) sendPassport(t *testing.T, service *Service, account uuid.UUID) Session {
+	t.Helper()
+	started, err := service.Start(f.ctx, account, true, PolicyVersion, "")
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if _, _, err := service.Upload(f.ctx, account, started.Session.ID, Passport, SidePassport, syntheticPhoto(t)); err != nil {
+		t.Fatalf("upload: %v", err)
+	}
+	sent, err := service.Submit(f.ctx, account, started.Session.ID)
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	return sent
+}
+
+func TestNativeIdentityVerifiedPersonCanUpdateTheirID(t *testing.T) {
 	f := newFixture(t)
 	ids := f.accounts(t, 2)
 	guest, reviewer := ids[0], ids[1]
 	f.makeAdmin(t, reviewer)
 	service := NewService(f.store, f.objects, scriptedReader{})
-	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
-	if err != nil {
-		t.Fatal(err)
+	decide := func(t *testing.T, session Session, action Action, reason DecisionReason) {
+		t.Helper()
+		if _, err := service.Decide(f.ctx, reviewer, session.ID, action, reason); err != nil {
+			t.Fatalf("%s: %v", action, err)
+		}
 	}
-	if _, _, err := service.Upload(f.ctx, guest, started.Session.ID, Passport, SidePassport, syntheticPhoto(t)); err != nil {
-		t.Fatal(err)
+	first := f.sendPassport(t, service, guest)
+	decide(t, first, ActionApprove, DecisionDocumentReviewed)
+
+	rejected := f.sendPassport(t, service, guest)
+	if !f.passedVerification(t, guest) {
+		t.Fatal("sending a new ID dropped the earlier verification")
 	}
-	if _, err := service.Submit(f.ctx, guest, started.Session.ID); err != nil {
-		t.Fatal(err)
+	decide(t, rejected, ActionReject, DecisionUnreadable)
+	if !f.passedVerification(t, guest) {
+		t.Fatal("a rejected update dropped the earlier verification")
 	}
-	if _, err := service.Decide(f.ctx, reviewer, started.Session.ID, ActionApprove, DecisionDocumentReviewed); err != nil {
-		t.Fatal(err)
+
+	updated := f.sendPassport(t, service, guest)
+	decide(t, updated, ActionApprove, DecisionDocumentReviewed)
+	if !f.passedVerification(t, guest) {
+		t.Fatal("an approved update left the guest unverified")
 	}
-	if _, err := service.Start(f.ctx, guest, true, PolicyVersion); !errors.Is(err, ErrAlreadyVerified) {
-		t.Fatalf("a current approval should block a new check: %v", err)
-	}
-	if _, err := f.admin.Exec(f.ctx, `UPDATE app.identity_sessions SET decided_at = now() - interval '400 days' WHERE id = $1`, started.Session.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := service.Start(f.ctx, guest, true, PolicyVersion); err != nil {
-		t.Fatalf("a stale approval must allow verifying again: %v", err)
+
+	decide(t, updated, ActionRevoke, DecisionRevokedByTeam)
+	if f.passedVerification(t, guest) {
+		t.Fatal("revoking the newest check left an earlier one passing")
 	}
 }
 
@@ -473,7 +492,7 @@ func TestNativeIdentityStuckProcessingGoesToAPerson(t *testing.T) {
 	f := newFixture(t)
 	guest := f.accounts(t, 1)[0]
 	service := NewService(f.store, f.objects, scriptedReader{})
-	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
+	started, err := service.Start(f.ctx, guest, true, PolicyVersion, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -500,7 +519,7 @@ func TestNativeIdentityDeletedAccountsLoseTheirPhotos(t *testing.T) {
 	f := newFixture(t)
 	leaving := f.accounts(t, 1)[0]
 	service := NewService(f.store, f.objects, scriptedReader{})
-	started, err := service.Start(f.ctx, leaving, true, PolicyVersion)
+	started, err := service.Start(f.ctx, leaving, true, PolicyVersion, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -539,7 +558,7 @@ func TestNativeIdentityLegalHoldsAndAuditRetention(t *testing.T) {
 	guest, stranger, reviewer := ids[0], ids[1], ids[2]
 	f.makeAdmin(t, reviewer)
 	service := NewService(f.store, f.objects, scriptedReader{})
-	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
+	started, err := service.Start(f.ctx, guest, true, PolicyVersion, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -623,7 +642,7 @@ func TestNativeIdentityNoticesReachThePersonAndTheTeam(t *testing.T) {
 		_, _ = f.admin.Exec(context.Background(), `DELETE FROM app.notifications WHERE account_id = ANY($1)`, ids)
 	})
 	service := NewService(f.store, f.objects, scriptedReader{})
-	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
+	started, err := service.Start(f.ctx, guest, true, PolicyVersion, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -674,7 +693,7 @@ func TestNativeIdentityDeletedIDDataCanVerifyAgain(t *testing.T) {
 	guest, reviewer := ids[0], ids[1]
 	f.makeAdmin(t, reviewer)
 	service := NewService(f.store, f.objects, scriptedReader{})
-	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
+	started, err := service.Start(f.ctx, guest, true, PolicyVersion, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -690,7 +709,7 @@ func TestNativeIdentityDeletedIDDataCanVerifyAgain(t *testing.T) {
 	if _, err := verification.NewPostgresVerificationStore(f.store.DB).RequestDeletion(f.ctx, guest); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Start(f.ctx, guest, true, PolicyVersion); err != nil {
+	if _, err := service.Start(f.ctx, guest, true, PolicyVersion, ""); err != nil {
 		t.Fatalf("deleting ID data must allow verifying again: %v", err)
 	}
 }

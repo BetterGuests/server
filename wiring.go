@@ -40,6 +40,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/reviewdigest"
 	"github.com/BetterGuests/BetterGuests-Server/internal/reviews"
 	"github.com/BetterGuests/BetterGuests-Server/internal/screening"
+	"github.com/BetterGuests/BetterGuests-Server/internal/searchassist"
 	"github.com/BetterGuests/BetterGuests-Server/internal/settlements"
 	"github.com/BetterGuests/BetterGuests-Server/internal/stays"
 	"github.com/BetterGuests/BetterGuests-Server/internal/teamevents"
@@ -99,6 +100,12 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		slog.Warn("review summaries are off: ANTHROPIC_API_KEY is not set")
 	}
 	journeyService.WithLifecycle(stayService, reviewService)
+	var searchAssistHandler *searchassist.HTTPHandler
+	if config, enabled := searchassist.ConfigFromLookup(os.Getenv); enabled {
+		searchAssistHandler = searchassist.NewHTTPHandler(searchassist.NewSearchAssistService(config))
+	} else {
+		slog.Warn("smart search is off: set SMART_SEARCH_ENABLED=true and ANTHROPIC_API_KEY to turn it on")
+	}
 
 	complianceService := compliance.NewComplianceService(compliance.NewPostgresComplianceStore(pool))
 
@@ -268,6 +275,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		return routeDeps{}, err
 	}
 	return routeDeps{
+		searchAssist:        searchAssistHandler,
 		identity:            identityHandler,
 		trust:               trustHandler,
 		accountDeletion:     accountdeletion.NewHTTPHandler(accountDeletionService),
