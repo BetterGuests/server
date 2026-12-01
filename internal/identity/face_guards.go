@@ -9,8 +9,9 @@ import (
 )
 
 // Guards around the optional selfie comparison, on top of the listed states
-// (IDENTITY_FACE_MATCH_STATES). Not reviewed by a lawyer; see
-// docs/identity/FACE_MATCH_REGIONS.md.
+// (IDENTITY_FACE_MATCH_STATES). The selfie is off in every state today:
+// cmd/identity never attaches a comparer while selfieCheckAllowed is false.
+// Not reviewed by a lawyer; see docs/identity/FACE_MATCH_REGIONS.md.
 
 // NeverFaceStates can never be listed, whatever the configuration says:
 //

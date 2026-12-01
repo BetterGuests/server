@@ -1,10 +1,12 @@
 # Data protection assessment: optional selfie comparison
 
 > **Draft by an engineer. Not reviewed by a lawyer. Not legal advice.**
-> Prepared 30 Nov 2026 for the `IDENTITY_FACE_MATCH` feature. In production it
-> is **on for Arizona only** (`IDENTITY_FACE_MATCH_STATES=AZ`); this assessment
-> recommends switching it off until server #35, website #9 and a lawyer's
-> review are done. State privacy laws that cover biometric data as "sensitive data"
+> Prepared 30 Nov 2026 for the `IDENTITY_FACE_MATCH` feature. **Decision (30 Nov
+> 2026): the selfie comparison is off in every state, Arizona included.** Server
+> #35 locks it off in code (`selfieCheckAllowed = false`), whatever
+> `IDENTITY_FACE_MATCH` says. Before #35 is deployed, production still has it on
+> for Arizona; set `IDENTITY_FACE_MATCH=false` now. This assessment applies only
+> if it is ever turned on again. State privacy laws that cover biometric data as "sensitive data"
 > require an assessment like this before processing it (for example Va. Code
 > 59.1-580, Conn. Gen. Stat. 42-522, Or. Rev. Stat. 646A.586, and the
 > equivalents in Delaware, Indiana, Kentucky, Minnesota, Montana, Nebraska,

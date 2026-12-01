@@ -3,15 +3,28 @@
 > **Not reviewed by a lawyer. Not legal advice.** Code:
 > `internal/identity/face.go` (`ParseFaceStates`), `face_guards.go`.
 
-The optional selfie comparison measures faces, which makes it biometric data
-under several state laws. It is offered only when **all** of these hold:
+> **Today: off in every state, Arizona included** (decision of 30 Nov 2026).
+> `selfieCheckAllowed = false` in `cmd/identity/main.go` makes the service
+> ignore `IDENTITY_FACE_MATCH=true`, log a warning and run the ID-only check;
+> a test keeps it false. The approved list below is empty in practice. The
+> rest of this page is what would apply if the selfie were ever turned on.
+>
+> **Why off:** a selfie would add biometric-law exposure (BIPA-style suits,
+> per-state notice, retention and consent rules) for little gain: the ID check
+> plus a team member's review already verifies the person, and payment and
+> booking checks cover the rest. Turning it on takes a code change, a lawyer's
+> written sign-off for each state, and an updated disclosure.
 
-1. The identity service runs with `IDENTITY_FACE_MATCH=true`.
+The optional selfie comparison measures faces, which makes it biometric data
+under several state laws. It would be offered only when **all** of these hold:
+
+1. `selfieCheckAllowed` is changed to `true` in code (after a lawyer's sign-off)
+   and the identity service runs with `IDENTITY_FACE_MATCH=true`.
 2. The person chooses "ID and selfie". ID only always works for booking and
    hosting (Colorado bars refusing service to people who decline).
 3. The account has a confirmed birth date at least 18 years ago.
 4. The state the person **lives in** and the state they **are in right now**
-   are both on the approved list, `IDENTITY_FACE_MATCH_STATES` (today: `AZ`).
+   are both on the approved list, `IDENTITY_FACE_MATCH_STATES` (today: none; `AZ` is ignored).
    BIPA and Washington's My Health My Data Act reach data captured in the
    state, whatever the person's home state, so both answers matter
    (*Svoboda v. Amazon*, 7th Cir.: BIPA turned on use "while in Illinois").
