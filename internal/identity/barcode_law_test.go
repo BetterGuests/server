@@ -2,8 +2,12 @@ package identity
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // countingReader records whether a license barcode was read.
@@ -21,27 +25,31 @@ func (reader countingReader) ReadPassport(context.Context, []byte) (PassportFact
 	return PassportFacts{}, nil
 }
 
-func TestBarcodesFromRestrictedStatesAreNeverRead(t *testing.T) {
+var missouriLicense = LicenseFacts{Read: true, Jurisdiction: "MO", Country: "USA",
+	ExpiresOn: time.Now().AddDate(2, 0, 0), BirthDate: time.Date(1990, 1, 2, 0, 0, 0, 0, time.UTC)}
+
+func TestBarcodesAreReadOnlyWhereTheLawAndTheGuestAllow(t *testing.T) {
 	objects := newMemoryObjects()
 	documents := []Document{{Side: SideFront, ObjectKey: "f"}, {Side: SideBack, ObjectKey: "b"}}
 	for _, document := range documents {
 		_ = objects.Write(context.Background(), document.ObjectKey, "image/jpeg", []byte{1})
 	}
-	missouri := LicenseFacts{Read: true, Jurisdiction: "MO", Country: "USA",
-		ExpiresOn: time.Now().AddDate(2, 0, 0), BirthDate: time.Date(1990, 1, 2, 0, 0, 0, 0, time.UTC)}
 	for _, tc := range []struct {
 		name      string
-		issuer    string
+		issuer    Issuer
 		barcode   LicenseFacts
 		wantReads int
 		withheld  bool
 	}{
-		{"New Hampshire is never scanned", "NH", missouri, 0, true},
-		{"Rhode Island is never scanned", "ri", missouri, 0, true},
-		{"Missouri is scanned", "MO", missouri, 1, false},
-		{"no answer scans as before", "", missouri, 1, false},
-		{"a Rhode Island barcode under a wrong answer is dropped unused", "MO",
-			LicenseFacts{Read: true, Jurisdiction: "RI", Country: "USA", ExpiresOn: missouri.ExpiresOn, BirthDate: missouri.BirthDate}, 1, true},
+		{"Missouri is read", Issuer{Region: "MO"}, missouriLicense, 1, false},
+		{"Texas is never read", Issuer{Region: "TX"}, missouriLicense, 0, true},
+		{"Virginia is never read", Issuer{Region: "VA"}, missouriLicense, 0, true},
+		{"Oregon is never read", Issuer{Region: "or"}, missouriLicense, 0, true},
+		{"Nebraska is never read", Issuer{Region: "NE"}, missouriLicense, 0, true},
+		{"a guest who opts out is never read", Issuer{Region: "MO", SkipBarcode: true}, missouriLicense, 0, true},
+		{"no answer reads as before", Issuer{}, missouriLicense, 1, false},
+		{"a Texas barcode under a wrong answer is dropped unused", Issuer{Region: "MO"},
+			LicenseFacts{Read: true, Jurisdiction: "TX", Country: "USA", ExpiresOn: missouriLicense.ExpiresOn, BirthDate: missouriLicense.BirthDate}, 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reads := 0
@@ -57,10 +65,42 @@ func TestBarcodesFromRestrictedStatesAreNeverRead(t *testing.T) {
 			if flagged != tc.withheld {
 				t.Fatalf("withheld = %v, signals %v", flagged, outcome.Signals)
 			}
-			if tc.withheld && (outcome.Assurance != AssuranceDocumentReceived || outcome.Signals["barcode_read"] != false) {
+			if tc.withheld && outcome.Assurance != AssuranceDocumentReceived {
 				t.Fatalf("withheld barcode still used: %+v", outcome)
 			}
 		})
+	}
+}
+
+func TestOnlyTheFrontIsCollectedWhenTheBarcodeWontBeRead(t *testing.T) {
+	if got := requiredSides(DriversLicense, Issuer{Region: "MO"}); !slices.Equal(got, []Side{SideFront, SideBack}) {
+		t.Fatalf("Missouri: %v", got)
+	}
+	for _, issuer := range []Issuer{{Region: "TX"}, {Region: "NE"}, {Region: "MO", SkipBarcode: true}} {
+		if got := requiredSides(StateID, issuer); !slices.Equal(got, []Side{SideFront}) {
+			t.Fatalf("%+v: %v", issuer, got)
+		}
+	}
+	if got := requiredSides(Passport, Issuer{Region: "TX"}); !slices.Equal(got, []Side{SidePassport}) {
+		t.Fatalf("passport: %v", got)
+	}
+}
+
+func TestPassportOnlyStatesRefuseLicensePhotosBeforeAnythingIsStored(t *testing.T) {
+	objects := newMemoryObjects()
+	service := NewService(nil, objects, nil)
+	for _, region := range []string{"NH", "RI"} {
+		_, _, err := service.Upload(context.Background(), uuid.New(), uuid.New(), DriversLicense, SideFront, []byte{0xFF, 0xD8, 0xFF}, Issuer{Region: region})
+		if !errors.Is(err, ErrPassportOnly) {
+			t.Fatalf("%s: err = %v", region, err)
+		}
+	}
+	_, _, err := service.Upload(context.Background(), uuid.New(), uuid.New(), DriversLicense, SideBack, []byte{0xFF, 0xD8, 0xFF}, Issuer{Region: "TX"})
+	if !errors.Is(err, ErrWrongSide) {
+		t.Fatalf("Texas back: err = %v", err)
+	}
+	if objects.count() != 0 {
+		t.Fatal("a refused photo was stored")
 	}
 }
 

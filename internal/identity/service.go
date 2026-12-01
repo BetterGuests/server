@@ -113,12 +113,24 @@ func documentKey(sessionID, documentID uuid.UUID) string {
 	return "identity/" + sessionID.String() + "/" + documentID.String() + ".jpg"
 }
 
-func (service *Service) Upload(ctx context.Context, accountID, sessionID uuid.UUID, kind DocumentType, side Side, data []byte) (Session, Quality, error) {
+// Upload stores one photo. issuer is the person's answer about a license or
+// state ID (barcode_law.go): passport-only states refuse license photos
+// before anything is stored, and the back of the card is refused when its
+// barcode won't be read.
+func (service *Service) Upload(ctx context.Context, accountID, sessionID uuid.UUID, kind DocumentType, side Side, data []byte, issuer ...Issuer) (Session, Quality, error) {
 	if service.objects == nil {
 		return Session{}, Quality{}, ErrStorageNotSetUp
 	}
 	if !kind.Valid() {
 		return Session{}, Quality{}, ErrUnknownDocument
+	}
+	if isLicense(kind) && len(issuer) > 0 {
+		if issuer[0].passportOnly() {
+			return Session{}, Quality{}, ErrPassportOnly
+		}
+		if side == SideBack && !issuer[0].barcodeAllowed() {
+			return Session{}, Quality{}, ErrWrongSide
+		}
 	}
 	if side == SideSelfie {
 		if err := service.allowSelfie(ctx, accountID, sessionID); err != nil {
@@ -180,14 +192,15 @@ func (service *Service) requireSelfie(ctx context.Context, accountID, sessionID 
 	return nil
 }
 
-// Submit sends the check for processing. issuer is the state the person
-// says issued a license or state ID (barcode_law.go); the HTTP route
-// requires it for those documents. Without it, the barcode is read as before.
-func (service *Service) Submit(ctx context.Context, accountID, sessionID uuid.UUID, issuer ...string) (Session, error) {
-	declared := ""
+// Submit sends the check for processing. issuer is the person's answer
+// about a license or state ID (barcode_law.go); the HTTP route requires it
+// for those documents. Without it, the barcode is read as before.
+func (service *Service) Submit(ctx context.Context, accountID, sessionID uuid.UUID, issuer ...Issuer) (Session, error) {
+	var declared Issuer
 	if len(issuer) > 0 {
 		declared = issuer[0]
 	}
+	ctx = withIssuer(ctx, declared)
 	if err := service.requireSelfie(ctx, accountID, sessionID); err != nil {
 		return Session{}, err
 	}
@@ -212,7 +225,7 @@ func (service *Service) Submit(ctx context.Context, accountID, sessionID uuid.UU
 	return service.described(service.store.RecordOutcome(saveCtx, accountID, sessionID, action, outcome))
 }
 
-func (service *Service) process(ctx context.Context, kind DocumentType, documents []Document, issuer string) (Outcome, error) {
+func (service *Service) process(ctx context.Context, kind DocumentType, documents []Document, issuer Issuer) (Outcome, error) {
 	if service.objects == nil || service.reader == nil {
 		return Outcome{}, ErrStorageNotSetUp
 	}
@@ -235,10 +248,10 @@ func (service *Service) process(ctx context.Context, kind DocumentType, document
 	barcodeWithheld := false
 	switch kind {
 	case DriversLicense, StateID:
-		if barcodeScanAllowed(issuer) {
+		if issuer.barcodeAllowed() && len(photos[SideBack]) > 0 {
 			license, err = service.reader.ReadLicense(ctx, photos[SideBack])
 		}
-		if !barcodeScanAllowed(issuer) || (license.Read && !barcodeScanAllowed(license.Jurisdiction)) {
+		if !issuer.barcodeAllowed() || (license.Read && !barcodeScanAllowed(license.Jurisdiction)) {
 			// A state that restricts scanning: nothing read is used.
 			license, err = LicenseFacts{}, nil
 			barcodeWithheld = true
