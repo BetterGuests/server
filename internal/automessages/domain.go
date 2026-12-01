@@ -58,8 +58,8 @@ type Input struct {
 }
 
 type AutoMessage struct {
-	ID        uuid.UUID `json:"id"`
-	ListingID uuid.UUID `json:"listing_id"`
+	ID        uuid.UUID  `json:"id"`
+	ListingID *uuid.UUID `json:"listing_id"`
 	Input
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -78,6 +78,7 @@ type Candidate struct {
 	Private         bool
 	QuotesSecret    bool
 	HasArrivalGuide bool
+	HasEntryCode    bool
 	ActiveSince     time.Time
 	UpdatedAt       time.Time
 	ConfirmedAt     time.Time
@@ -119,10 +120,10 @@ type Sealed struct {
 }
 
 type Store interface {
-	Overview(ctx context.Context, hostID, listingID uuid.UUID) (Overview, error)
+	Overview(ctx context.Context, hostID uuid.UUID, listingID *uuid.UUID) (Overview, error)
 	Create(ctx context.Context, hostID uuid.UUID, message AutoMessage, at time.Time) error
 	Update(ctx context.Context, hostID uuid.UUID, message AutoMessage, at time.Time) error
-	Delete(ctx context.Context, hostID, listingID, messageID uuid.UUID) error
+	Delete(ctx context.Context, hostID uuid.UUID, listingID *uuid.UUID, messageID uuid.UUID) error
 }
 
 type Outbox interface {
@@ -143,8 +144,8 @@ type Nudger interface {
 }
 
 type Manager interface {
-	Overview(ctx context.Context, hostID, listingID uuid.UUID) (Overview, error)
-	Create(ctx context.Context, hostID, listingID uuid.UUID, input Input) (AutoMessage, error)
-	Update(ctx context.Context, hostID, listingID, messageID uuid.UUID, input Input) (AutoMessage, error)
-	Delete(ctx context.Context, hostID, listingID, messageID uuid.UUID) error
+	Overview(ctx context.Context, hostID uuid.UUID, listingID *uuid.UUID) (Overview, error)
+	Create(ctx context.Context, hostID uuid.UUID, listingID *uuid.UUID, input Input) (AutoMessage, error)
+	Update(ctx context.Context, hostID uuid.UUID, listingID *uuid.UUID, messageID uuid.UUID, input Input) (AutoMessage, error)
+	Delete(ctx context.Context, hostID uuid.UUID, listingID *uuid.UUID, messageID uuid.UUID) error
 }

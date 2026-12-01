@@ -78,29 +78,33 @@ func (handler *HTTPHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func identify(w http.ResponseWriter, r *http.Request) (uuid.UUID, uuid.UUID, bool) {
+func identify(w http.ResponseWriter, r *http.Request) (uuid.UUID, *uuid.UUID, bool) {
 	hostID, ok := accounts.UserID(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "authentication required")
-		return uuid.Nil, uuid.Nil, false
+		return uuid.Nil, nil, false
 	}
-	listingID, err := uuid.Parse(r.PathValue("listing_id"))
+	value := r.PathValue("listing_id")
+	if value == "" {
+		return hostID, nil, true
+	}
+	listingID, err := uuid.Parse(value)
 	if err != nil {
 		writeError(w, http.StatusNotFound, ErrListingNotFound.Error())
-		return uuid.Nil, uuid.Nil, false
+		return uuid.Nil, nil, false
 	}
-	return hostID, listingID, true
+	return hostID, &listingID, true
 }
 
-func identifyMessage(w http.ResponseWriter, r *http.Request) (uuid.UUID, uuid.UUID, uuid.UUID, bool) {
+func identifyMessage(w http.ResponseWriter, r *http.Request) (uuid.UUID, *uuid.UUID, uuid.UUID, bool) {
 	hostID, listingID, ok := identify(w, r)
 	if !ok {
-		return uuid.Nil, uuid.Nil, uuid.Nil, false
+		return uuid.Nil, nil, uuid.Nil, false
 	}
 	messageID, err := uuid.Parse(r.PathValue("auto_message_id"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, ErrMessageNotFound.Error())
-		return uuid.Nil, uuid.Nil, uuid.Nil, false
+		return uuid.Nil, nil, uuid.Nil, false
 	}
 	return hostID, listingID, messageID, true
 }
