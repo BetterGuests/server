@@ -117,7 +117,7 @@ func TestTheSelfieIsAnOptionNeverARequirement(t *testing.T) {
 	on := NewService(nil, nil, nil).WithFaceComparer(scriptedFaces{})
 	got := on.Requirements()
 	if got.PolicyVersion != PolicyVersion || got.SelfieRequired || !got.FaceAvailable ||
-		got.FacePolicyVersion != BiometricPolicyVersion || len(got.FaceExcludedRegions) != 5 {
+		got.FacePolicyVersion != BiometricPolicyVersion || len(got.FaceExcludedRegions) != 6 {
 		t.Errorf("on: the document-only check must stay the default, with the selfie offered: %+v", got)
 	}
 	ctx := context.Background()
@@ -137,14 +137,14 @@ func TestTheFiveStatesAndNonUSAreNeverOffered(t *testing.T) {
 	ctx := context.Background()
 	for _, regions := range []FaceRegions{
 		{"IL", "MO"}, {"MO", "IL"}, // living in, or just visiting, Illinois
-		{"TX", "TX"}, {"WA", "OR"}, {"CO", "CO"}, {"MD", "VA"},
+		{"TX", "TX"}, {"WA", "ID"}, {"CO", "CO"}, {"MD", "VA"}, {"OR", "OR"}, {"MO", "OR"},
 		{"XX", "XX"}, {"ON", "ON"}, {"", "MO"}, {"MO", ""}, {"Missouri", "MO"},
 	} {
 		if _, err := on.StartWithFace(ctx, uuid.New(), true, BiometricPolicyVersion, regions); err == nil {
 			t.Errorf("%+v was offered the selfie", regions)
 		}
 	}
-	for _, region := range []string{"CO", "IL", "MD", "TX", "WA"} {
+	for _, region := range []string{"CO", "IL", "MD", "OR", "TX", "WA"} {
 		if FaceAllowedRegion(region) {
 			t.Errorf("%s must be excluded", region)
 		}

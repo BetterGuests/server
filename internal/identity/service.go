@@ -113,6 +113,17 @@ func (service *Service) StartWithFace(ctx context.Context, accountID uuid.UUID, 
 	if err := regions.check(); err != nil {
 		return Started{}, err
 	}
+	ages, ok := service.store.(adultChecker)
+	if !ok {
+		return Started{}, ErrFaceAdultsOnly
+	}
+	adult, err := ages.AdultConfirmed(ctx, accountID)
+	if err != nil {
+		return Started{}, err
+	}
+	if !adult {
+		return Started{}, ErrFaceAdultsOnly
+	}
 	return service.start(ctx, accountID, policyVersion)
 }
 

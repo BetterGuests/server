@@ -23,8 +23,17 @@ func comparing(score float64) scriptedFaces {
 	return scriptedFaces{comparison: FaceComparison{Status: FaceCompared, Score: score}}
 }
 
+// adult records that the account confirmed a birth date over 18 years ago.
+func (f fixture) adult(t *testing.T, accountID uuid.UUID) {
+	t.Helper()
+	if _, err := f.admin.Exec(f.ctx, `INSERT INTO app.age_confirmations (account_id, date_of_birth) VALUES ($1, '1990-01-02') ON CONFLICT DO NOTHING`, accountID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (f fixture) submittedWithSelfie(t *testing.T, service *Service, accountID uuid.UUID) Session {
 	t.Helper()
+	f.adult(t, accountID)
 	started, err := service.StartWithFace(f.ctx, accountID, true, BiometricPolicyVersion, FaceRegions{"MO", "MO"})
 	if err != nil {
 		t.Fatal(err)
@@ -190,6 +199,7 @@ func TestNativeIdentitySelfieIsRequiredAndTheFlagCanBeTurnedOffMidway(t *testing
 	faces := comparing(0.8)
 	faces.seen = &compared
 	on := NewService(f.store, f.objects, validPassport()).WithFaceComparer(faces)
+	f.adult(t, guest)
 	started, err := on.StartWithFace(f.ctx, guest, true, BiometricPolicyVersion, FaceRegions{"MO", "MO"})
 	if err != nil || !started.Session.SelfieRequired {
 		t.Fatalf("start: %+v, %v", started.Session, err)
@@ -292,6 +302,7 @@ func TestAnExcludedStatesIDIsNeverComparedAndItsSelfieIsDeletedAtOnce(t *testing
 		ExpiresOn: time.Now().AddDate(2, 0, 0), BirthDate: time.Date(1990, 1, 2, 0, 0, 0, 0, time.UTC)}}
 	service := NewService(f.store, f.objects, illinois).WithFaceComparer(faces)
 	// The person said Missouri, but the license says Illinois: the ID wins.
+	f.adult(t, guest)
 	started, err := service.StartWithFace(f.ctx, guest, true, BiometricPolicyVersion, FaceRegions{"MO", "MO"})
 	if err != nil {
 		t.Fatal(err)
@@ -314,5 +325,31 @@ func TestAnExcludedStatesIDIsNeverComparedAndItsSelfieIsDeletedAtOnce(t *testing
 	var selfiesLeft int
 	if err := f.admin.QueryRow(f.ctx, `SELECT count(*) FROM app.identity_documents WHERE session_id = $1 AND side = 'selfie' AND deleted_at IS NULL`, done.ID).Scan(&selfiesLeft); err != nil || selfiesLeft != 0 {
 		t.Fatalf("%d selfies kept before review, %v", selfiesLeft, err)
+	}
+}
+
+func TestTheSelfieIsOnlyForConfirmedAdults(t *testing.T) {
+	f := newFixture(t)
+	ids := f.accounts(t, 2)
+	unconfirmed, grownUp := ids[0], ids[1]
+	// The database itself refuses a birth date under 18
+	// (age_confirmations_date_of_birth_check), so an account is either a
+	// confirmed adult or unconfirmed.
+	if _, err := f.admin.Exec(f.ctx, `INSERT INTO app.age_confirmations (account_id, date_of_birth) VALUES ($1, current_date - interval '17 years')`, unconfirmed); err == nil {
+		t.Fatal("a minor's birth date was accepted")
+	}
+	f.adult(t, grownUp)
+	service := NewService(f.store, f.objects, validPassport()).WithFaceComparer(comparing(0.8))
+	for _, account := range []uuid.UUID{unconfirmed} {
+		if _, err := service.StartWithFace(f.ctx, account, true, BiometricPolicyVersion, FaceRegions{"MO", "MO"}); !errors.Is(err, ErrFaceAdultsOnly) {
+			t.Fatalf("err = %v", err)
+		}
+		// The ID-only check stays open to them.
+		if _, err := service.Start(f.ctx, account, true, PolicyVersion); err != nil {
+			t.Fatalf("ID-only check refused: %v", err)
+		}
+	}
+	if _, err := service.StartWithFace(f.ctx, grownUp, true, BiometricPolicyVersion, FaceRegions{"MO", "MO"}); err != nil {
+		t.Fatal(err)
 	}
 }

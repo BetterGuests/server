@@ -19,6 +19,7 @@ it biometric under several state laws, so it is:
 | Colorado | Colorado Privacy Act biometric amendments (HB24-1130, eff. 1 Jul 2025) | Written policy, retention schedule, consent rules, no refusing service |
 | Illinois | Biometric Information Privacy Act, 740 ILCS 14 | Private lawsuits, $1,000-$5,000 per person; ID-check vendors and rental platforms have been sued |
 | Maryland | Maryland Online Data Privacy Act (eff. 1 Oct 2025) | Biometric data only when "strictly necessary", even with consent; an optional selfie isn't |
+| Oregon | Portland City Code 34.10 bans private entities' face recognition in places of public accommodation | We can't tell Portland from the rest of Oregon |
 | Texas | Capture or Use of Biometric Identifier Act, Bus. & Com. Code 503.001 | Attorney-general enforcement, up to $25,000 per violation |
 | Washington | RCW 19.375 and the My Health My Data Act, RCW 19.373 | Face images themselves can be biometric data; private lawsuits |
 
@@ -37,6 +38,14 @@ it biometric under several state laws, so it is:
    Before migration 00097 they were kept up to 3 years. A legal hold still keeps them.
 5. **Only a hint.** A team member decides every check; a score never passes
    or fails anyone.
+6. **Adults only.** Only accounts that confirmed an adult birth date (the
+   database refuses birth dates under 18). COPPA, and state laws that
+   protect minors' data more.
+7. **Written release.** Separate consent before any collection, recorded
+   with its version and time; the consent text says it's an electronic
+   signature (BIPA allows one since the 2024 amendment).
+8. **Assessed.** `FACE_MATCH_DPA.md` is the data protection assessment that
+   most state privacy laws require before processing biometric data.
 
 Code: `internal/identity/face_regions.go`, `service.go` (`StartWithFace`,
 `Submit`), migration 00097. Tests: `face_test.go`
@@ -47,8 +56,8 @@ Code: `internal/identity/face_regions.go`, `service.go` (`StartWithFace`,
 
 ## Still needed before turning it on
 
-- A public biometric retention policy on the website (BIPA 15(a) requires
-  one to be publicly available; the other states expect one too).
+- Publish the Biometric Data Policy page (web #9; BIPA 15(a)-style public
+  retention and destruction schedule).
 - Lawyer review of the consent text, the excluded-state list, and whether a
   similarity score is itself biometric information.
 - An accuracy and bias check on real, consenting test users (FTC biometric

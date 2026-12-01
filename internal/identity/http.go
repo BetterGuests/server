@@ -274,6 +274,10 @@ func respond(w http.ResponseWriter, status int, value any, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		writeError(w, http.StatusNotFound, ErrNotFound.Error())
+	case errors.Is(err, ErrFaceNotOffered), errors.Is(err, ErrFaceAdultsOnly):
+		writeError(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, ErrFaceRegionRequired):
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, ErrNotReviewer), errors.Is(err, ErrOwnReview):
 		writeError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, ErrHandoffInvalid), errors.Is(err, ErrHandoffAccount):
