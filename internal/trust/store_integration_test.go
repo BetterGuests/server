@@ -132,7 +132,7 @@ func newWorld(t *testing.T) *world {
 	w.bans = bans.NewBanService(bans.NewPostgresBanStore(pool), proofs.NewProofService(proofs.NewPostgresProofStore(pool), nil), silent{})
 	listing, err := listings.NewListingService(listings.NewPostgresListingStore(pool)).CreateListing(ctx, w.host, listings.CreateListingInput{
 		Title: "Trust House", Description: "A complete listing used by the trust integration test.",
-		Address: listings.Address{Line1: "1 Trust Way " + uuid.NewString(), City: "Carbondale", CountryCode: "US", Latitude: 37.7, Longitude: -89.2},
+		Address: listings.Address{Line1: "1 Trust Way " + dbtest.UniqueStreetCode(), City: "Carbondale", CountryCode: "US", Latitude: 37.7, Longitude: -89.2},
 		Type:    listings.EntirePlace, PropertyType: listings.House, MaxGuests: 4,
 		MinimumAgeToBook: 21, Bedrooms: 2, Beds: 2, Bathrooms: 1.5,
 		Amenities: []listings.Amenity{listings.WiFi},
