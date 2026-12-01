@@ -41,7 +41,7 @@ func TestTheExpectedRefundNeverExceedsWhatIsLeftAfterOtherRefunds(t *testing.T) 
 			accepted = append(accepted, Submission{TaskKey: chore.Key, Status: TaskChecking})
 		}
 	}
-	money := moneyFor(plan, stayEndsOn, paidStay{cents: 46000, adjustmentCents: 43000, cleaningFeeCents: 6000}, accepted, SettlementState{})
+	money := moneyFor(plan, stayEndsOn, Checkout{}, paidStay{cents: 46000, adjustmentCents: 43000, cleaningFeeCents: 6000}, accepted, SettlementState{})
 	if money.ExpectedCents != 3000 {
 		t.Fatalf("expected = %d, want 3000", money.ExpectedCents)
 	}

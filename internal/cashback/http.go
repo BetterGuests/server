@@ -218,7 +218,7 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, ErrBookingNotFound), errors.Is(err, ErrSubmissionNotFound), errors.Is(err, ErrListingNotFound):
 		writeError(w, http.StatusNotFound, "not found")
-	case errors.Is(err, ErrBookingNotEarning), errors.Is(err, ErrSubmissionLocked), errors.Is(err, ErrNotAwaitingReview), errors.Is(err, ErrPhotoWindowClosed), errors.Is(err, ErrReviewClosed):
+	case errors.Is(err, ErrBookingNotEarning), errors.Is(err, ErrSubmissionLocked), errors.Is(err, ErrNotAwaitingReview), errors.Is(err, ErrPhotoWindowClosed), errors.Is(err, ErrPhotosBeforeCheckout), errors.Is(err, ErrReviewClosed):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, ErrInvalidPlan), errors.Is(err, ErrUnknownTask), errors.Is(err, ErrInvalidPhotoKey), errors.Is(err, ErrPhotoRejected), errors.Is(err, ErrPhotoNotUploaded), errors.Is(err, ErrInvalidDecision), errors.Is(err, ErrRejectNeedsNote), errors.Is(err, ErrNoteContact):
 		writeError(w, http.StatusBadRequest, err.Error())

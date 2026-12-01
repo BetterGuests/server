@@ -13,29 +13,31 @@ import (
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/chores"
 	"github.com/BetterGuests/BetterGuests-Server/internal/contactinfo"
+	"github.com/BetterGuests/BetterGuests-Server/internal/stays"
 	"github.com/google/uuid"
 )
 
 var (
-	ErrNotVerified        = errors.New("identity verification required")
-	ErrBookingNotEarning  = errors.New("booking is not paid and confirmed")
-	ErrBookingNotFound    = errors.New("booking not found")
-	ErrUnknownTask        = errors.New("unknown task")
-	ErrInvalidPhotoKey    = errors.New("photo key is not valid for this task")
-	ErrPhotoNotUploaded   = errors.New("photo was not uploaded")
-	ErrPhotoRejected      = errors.New("photo must be a JPEG, PNG, WebP or HEIC image up to 10 MB")
-	ErrUploadsDisabled    = errors.New("photo upload is not set up")
-	ErrSubmissionLocked   = errors.New("task photo is already waiting or approved")
-	ErrSubmissionNotFound = errors.New("submission not found")
-	ErrNotHost            = errors.New("only the listing host can review")
-	ErrNotAwaitingReview  = errors.New("submission is not awaiting review")
-	ErrInvalidDecision    = errors.New("decision must be approve or reject")
-	ErrRejectNeedsNote    = errors.New("a rejection needs a note")
-	ErrPhotoWindowClosed  = errors.New("photos are open from checkout day until 24 hours after checkout")
-	ErrReviewClosed       = errors.New("the review window for this stay has closed")
-	ErrListingNotFound    = errors.New("listing not found")
-	ErrInvalidPlan        = errors.New("check your chores")
-	ErrNoteContact        = errors.New(contactinfo.Notice)
+	ErrNotVerified          = errors.New("identity verification required")
+	ErrBookingNotEarning    = errors.New("booking is not paid and confirmed")
+	ErrBookingNotFound      = errors.New("booking not found")
+	ErrUnknownTask          = errors.New("unknown task")
+	ErrInvalidPhotoKey      = errors.New("photo key is not valid for this task")
+	ErrPhotoNotUploaded     = errors.New("photo was not uploaded")
+	ErrPhotoRejected        = errors.New("photo must be a JPEG, PNG, WebP or HEIC image up to 10 MB")
+	ErrUploadsDisabled      = errors.New("photo upload is not set up")
+	ErrSubmissionLocked     = errors.New("task photo is already waiting or approved")
+	ErrSubmissionNotFound   = errors.New("submission not found")
+	ErrNotHost              = errors.New("only the listing host can review")
+	ErrNotAwaitingReview    = errors.New("submission is not awaiting review")
+	ErrInvalidDecision      = errors.New("decision must be approve or reject")
+	ErrRejectNeedsNote      = errors.New("a rejection needs a note")
+	ErrPhotoWindowClosed    = errors.New("cash back photos can be sent until 24 hours after checkout")
+	ErrPhotosBeforeCheckout = errors.New("cash back photos open after you check out")
+	ErrReviewClosed         = errors.New("the review window for this stay has closed")
+	ErrListingNotFound      = errors.New("listing not found")
+	ErrInvalidPlan          = errors.New("check your chores")
+	ErrNoteContact          = errors.New(contactinfo.Notice)
 )
 
 const (
@@ -135,10 +137,60 @@ func acceptedShareCents(plan chores.Plan, acceptedTaskKeys []string) int {
 	return earned
 }
 
-func (service *CashbackService) photosOpen(endsOn time.Time) bool {
-	schedule := ScheduleFor(endsOn)
+// PhotoWindowFor returns when cash back photos open and close for a stay. Photos
+// open once the stay has ended: when the guest checked out, or at the listing's
+// checkout time in the listing's time zone if they never pressed check out. A
+// recorded check-out earlier than the stay service allows is ignored, so a bad
+// row cannot open photos days early. The close time never moves earlier than the
+// published "a day after checkout" deadline.
+func PhotoWindowFor(endsOn time.Time, checkout Checkout) (time.Time, time.Time) {
+	legacy := ScheduleFor(endsOn)
+	scheduled := checkout.ScheduledAt
+	if scheduled.IsZero() {
+		scheduled = legacy.SettlesAt.Add(-SettlementDelay)
+	}
+	opens := scheduled
+	if left := checkout.CheckedOutAt; left != nil && left.Before(opens) && !left.Before(scheduled.Add(-stays.CheckOutLeadTime)) {
+		opens = *left
+	}
+	closes := scheduled.Add(PhotoWindow)
+	if legacy.PhotosCloseAt.After(closes) {
+		closes = legacy.PhotosCloseAt
+	}
+	return opens.UTC(), closes.UTC()
+}
+
+func (service *CashbackService) photoState(state BookingState, verified bool, plan chores.Plan, submissions []Submission) PhotoAccess {
+	access := PhotoAccess{CheckedOut: state.Checkout.CheckedOutAt != nil, Submitted: len(submissions) > 0}
+	opens, closes := PhotoWindowFor(state.EndsOn, state.Checkout)
 	now := service.now()
-	return !now.Before(schedule.PhotosOpenAt) && now.Before(schedule.PhotosCloseAt)
+	switch {
+	case !isEarning(state):
+		access.State, access.Reason = PhotosNotEligible, PhotoReasonNotPaid
+	case len(plan.Offered()) == 0:
+		access.State, access.Reason = PhotosNotEligible, PhotoReasonNoChores
+	case now.Before(opens):
+		access.State = PhotosBeforeCheckout
+	case !now.Before(closes):
+		access.State = PhotosClosed
+	case !verified:
+		access.State, access.Reason = PhotosNotEligible, PhotoReasonVerification
+	default:
+		access.State = PhotosOpen
+	}
+	return access
+}
+
+func (service *CashbackService) photoWindowError(state BookingState) error {
+	opens, closes := PhotoWindowFor(state.EndsOn, state.Checkout)
+	now := service.now()
+	if now.Before(opens) {
+		return ErrPhotosBeforeCheckout
+	}
+	if !now.Before(closes) {
+		return ErrPhotoWindowClosed
+	}
+	return nil
 }
 
 func (service *CashbackService) RequestUpload(ctx context.Context, guestID, bookingID uuid.UUID, taskKey, contentType string, sizeBytes int64) (UploadTicket, error) {
@@ -184,10 +236,7 @@ func (service *CashbackService) requireEarning(ctx context.Context, guestID, boo
 	if !isEarning(state) {
 		return ErrBookingNotEarning
 	}
-	if !service.photosOpen(state.EndsOn) {
-		return ErrPhotoWindowClosed
-	}
-	return nil
+	return service.photoWindowError(state)
 }
 
 func (service *CashbackService) bookingPlan(ctx context.Context, actingID, bookingID uuid.UUID) (chores.Plan, error) {
@@ -332,14 +381,15 @@ func (service *CashbackService) Trip(ctx context.Context, guestID, bookingID uui
 		adjustmentCents:  state.AdjustmentCents,
 		cleaningFeeCents: state.CleaningFeeCents,
 	}
-	canEarn := verified && isEarning(state) && service.photosOpen(state.EndsOn)
-	view := buildTrip(bookingID, canEarn, verified, service.withExamples(ctx, plan), service.signedAll(ctx, submissions), refunds)
+	photos := service.photoState(state, verified, plan, submissions)
+	view := buildTrip(bookingID, photos.State == PhotosOpen, verified, service.withExamples(ctx, plan), service.signedAll(ctx, submissions), refunds)
+	view.Photos = photos
 	view.EarnedCents += settlement.RefundedCents
-	view.Money = moneyFor(plan, state.EndsOn, paid, submissions, settlement)
+	view.Money = moneyFor(plan, state.EndsOn, state.Checkout, paid, submissions, settlement)
 	return view, nil
 }
 
-func moneyFor(plan chores.Plan, endsOn time.Time, paid paidStay, submissions []Submission, settlement SettlementState) Money {
+func moneyFor(plan chores.Plan, endsOn time.Time, checkout Checkout, paid paidStay, submissions []Submission, settlement SettlementState) Money {
 	accepted := []string{}
 	for _, submission := range submissions {
 		if submission.Status == TaskChecking || submission.Status == TaskApproved {
@@ -352,8 +402,10 @@ func moneyFor(plan chores.Plan, endsOn time.Time, paid paidStay, submissions []S
 		kept = max(paid.cents-paid.adjustmentCents, 0)
 		limit = paid.cleaningFeeCents
 	}
+	schedule := ScheduleFor(endsOn)
+	schedule.PhotosOpenAt, schedule.PhotosCloseAt = PhotoWindowFor(endsOn, checkout)
 	return Money{
-		Schedule:         ScheduleFor(endsOn),
+		Schedule:         schedule,
 		CapCents:         limit,
 		CleaningFeeCents: paid.cleaningFeeCents,
 		ExpectedCents:    ReturnableCents(plan, accepted, kept, paid.cleaningFeeCents),
@@ -390,7 +442,7 @@ func (service *CashbackService) HostTrip(ctx context.Context, hostID, bookingID 
 		ListingTitle: booking.ListingTitle,
 		EarnedCents:  trip.EarnedCents + settlement.RefundedCents,
 		Bundles:      trip.Bundles,
-		Money: moneyFor(plan, booking.EndsOn, paidStay{
+		Money: moneyFor(plan, booking.EndsOn, booking.Checkout, paidStay{
 			cents:            booking.AmountCents,
 			adjustmentCents:  booking.AdjustmentCents,
 			cleaningFeeCents: booking.CleaningFeeCents,

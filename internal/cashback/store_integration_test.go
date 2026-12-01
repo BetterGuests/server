@@ -137,6 +137,13 @@ func TestMoneyBackWorkflowAgainstPostgres(t *testing.T) {
 	paymentService := payments.NewPaymentService(paymentStore, scriptedIntents{intentID: intentID}, nil, payments.Config{})
 	verificationStore := verification.NewPostgresVerificationStore(pool)
 	service := NewCashbackService(NewPostgresCashbackStore(pool), verificationStore, newFakeObjects())
+	// The stay ends today. Photos open only after its checkout, so the money-back
+	// steps below run an hour after the listing's checkout time.
+	ended, err := NewPostgresCashbackStore(pool).BookingState(ctx, guestID, bookingID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.now = func() time.Time { return ended.Checkout.ScheduledAt.Add(time.Hour) }
 	photo := func(task string) string { return photoKeyPrefix(bookingID, task) + uuid.NewString() + ".jpg" }
 
 	t.Run("checkout charges nights times nightly price", func(t *testing.T) {
