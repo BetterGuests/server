@@ -23,7 +23,7 @@ const maxListedBookings = 100
 
 const detailColumns = `b.id, b.listing_id, b.guest_id, l.host_id, b.status, b.starts_on, b.ends_on,
 	b.completed_at, b.decided_at, b.verification_id, b.created_at,
-	COALESCE(gn.display_name, ''), l.title, COALESCE(l.city, ''), COALESCE(l.region, ''),
+	COALESCE(gn.display_name, ''), COALESCE(gn.avatar_url, ''), l.title, COALESCE(l.city, ''), COALESCE(l.region, ''),
 	COALESCE(l.host_name, ''), COALESCE(l.host_avatar_url, ''),
 	(b.ends_on - b.starts_on), COALESCE(b.nightly_price_cents, l.nightly_price_cents, 0), l.currency, COALESCE(p.status, ''),
 	COALESCE(p.amount_cents, 0),
@@ -240,7 +240,7 @@ func scanDetail(row pgx.Row) (Detail, error) {
 	err := row.Scan(
 		&detail.ID, &detail.ListingID, &detail.GuestID, &detail.HostID, &detail.Status, &detail.StartsOn, &detail.EndsOn,
 		&detail.CompletedAt, &detail.DecidedAt, &detail.VerificationID, &detail.CreatedAt,
-		&detail.GuestName, &detail.ListingTitle, &detail.ListingCity, &detail.ListingRegion,
+		&detail.GuestName, &detail.GuestAvatarURL, &detail.ListingTitle, &detail.ListingCity, &detail.ListingRegion,
 		&detail.HostName, &detail.HostAvatarURL,
 		&detail.Nights, &detail.NightlyPriceCents, &detail.Currency, &detail.PaymentStatus, &chargedCents,
 		&detail.ListingPaused, &detail.ListingTimeZone, &detail.DeclineReason, &detail.CleaningFeeCents,

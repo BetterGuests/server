@@ -55,6 +55,7 @@ type Detail struct {
 	HostID            uuid.UUID `json:"host_id"`
 	Role              Role      `json:"role"`
 	GuestName         string    `json:"guest_name,omitempty"`
+	GuestAvatarURL    string    `json:"guest_avatar_url,omitempty"`
 	GuestVerified     bool      `json:"guest_verified"`
 	ListingTitle      string    `json:"listing_title"`
 	ListingCity       string    `json:"listing_city,omitempty"`
