@@ -64,6 +64,7 @@ type Quote struct {
 	CleaningFeeCents  int
 	StartsOn          time.Time
 	TimeZone          string
+	VerificationLevel string // "id_check" asks the bank for a 3-D Secure challenge
 }
 
 type Payment struct {
@@ -87,6 +88,9 @@ type IntentParams struct {
 	GuestID        uuid.UUID
 	IdempotencyKey string
 	ManualCapture  bool
+	// ChallengeCard asks the card's bank for a 3-D Secure challenge, for
+	// bookings that progressive verification marked as needing the ID check.
+	ChallengeCard bool
 }
 
 type Intent struct {
