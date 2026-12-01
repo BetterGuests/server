@@ -186,6 +186,32 @@ func (store *PostgresStore) SetTeamRequirement(ctx context.Context, adminID, acc
 	})
 }
 
+// SetLinkClearance lets an admin clear (or restore) an account's phone and
+// card links after a person reviewed a refusal.
+func (store *PostgresStore) SetLinkClearance(ctx context.Context, adminID, accountID uuid.UUID, cleared bool, reason string) error {
+	return db.WithUserTx(ctx, store.DB, adminID.String(), func(tx pgx.Tx) error {
+		var admin bool
+		if err := tx.QueryRow(ctx, `SELECT app.is_admin()`).Scan(&admin); err != nil {
+			return err
+		}
+		if !admin || adminID == accountID {
+			return ErrNotAdmin
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM app.account_link_clearances WHERE account_id = $1`, accountID); err != nil {
+			return fmt.Errorf("replace link clearance: %w", err)
+		}
+		if !cleared {
+			return nil
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO app.account_link_clearances (account_id, reason, cleared_by) VALUES ($1, $2, $3)`,
+			accountID, reason, adminID)
+		if err != nil {
+			return fmt.Errorf("clear links: %w", err)
+		}
+		return nil
+	})
+}
+
 // today returns the current date in a listing's time zone.
 func today(now time.Time, zone string) time.Time {
 	location, err := time.LoadLocation(zone)

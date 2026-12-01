@@ -30,5 +30,5 @@
 - [ ] Lawyer review of the guest agreement and the trigger list.
 - [ ] Damage-claim flow that follows the card-network rules, before any damage is charged.
 - [x] NH and RI handling in the ID check (server #36, web #10).
-- [ ] An admin way to clear a false link (for example a spouse sharing a banned person's card); today only lifting the ban clears it.
+- [x] An admin way to clear a false link after a person reviews it (PUT /api/v1/admin/accounts/{id}/link-clearance).
 - [ ] Documented appeal path for refused bookings.

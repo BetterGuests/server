@@ -22,6 +22,7 @@ type Store interface {
 	SetListingRequirement(ctx context.Context, hostID, listingID uuid.UUID, required bool) error
 	ListingRequirement(ctx context.Context, hostID, listingID uuid.UUID) (bool, error)
 	SetTeamRequirement(ctx context.Context, adminID, accountID uuid.UUID, required bool, reason string) error
+	SetLinkClearance(ctx context.Context, adminID, accountID uuid.UUID, cleared bool, reason string) error
 }
 
 // PhoneSource reads the account's verified mobile number from the sign-in
@@ -249,4 +250,14 @@ func (service *Service) SetTeamRequirement(ctx context.Context, adminID, account
 		return ErrReasonRequired
 	}
 	return service.store.SetTeamRequirement(ctx, adminID, accountID, required, reason)
+}
+
+// SetLinkClearance records a person's review of a refused account: a
+// cleared account's phone and card matches no longer refuse it or trigger
+// the ID check. A reason is required to clear.
+func (service *Service) SetLinkClearance(ctx context.Context, adminID, accountID uuid.UUID, cleared bool, reason string) error {
+	if cleared && (len(reason) == 0 || len(reason) > 300) {
+		return ErrReasonRequired
+	}
+	return service.store.SetLinkClearance(ctx, adminID, accountID, cleared, reason)
 }

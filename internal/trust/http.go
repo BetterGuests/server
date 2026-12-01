@@ -158,6 +158,29 @@ func (handler *HTTPHandler) TeamRequirement(w http.ResponseWriter, r *http.Reque
 	respond(w, map[string]bool{"required": input.Required}, err)
 }
 
+// LinkClearance: PUT /api/v1/admin/accounts/{account_id}/link-clearance
+// {"cleared": true, "reason": "..."}: a person reviewed a refusal.
+func (handler *HTTPHandler) LinkClearance(w http.ResponseWriter, r *http.Request) {
+	admin, ok := signedIn(w, r)
+	if !ok {
+		return
+	}
+	accountID, err := uuid.Parse(r.PathValue("account_id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "account not found")
+		return
+	}
+	var input struct {
+		Cleared bool   `json:"cleared"`
+		Reason  string `json:"reason"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	err = handler.service.SetLinkClearance(r.Context(), admin, accountID, input.Cleared, strings.TrimSpace(input.Reason))
+	respond(w, map[string]bool{"cleared": input.Cleared}, err)
+}
+
 func respond(w http.ResponseWriter, value any, err error) {
 	switch {
 	case err == nil:

@@ -34,7 +34,7 @@ var (
 	ErrStayTooShort         = errors.New("this place needs a longer stay")
 	// ErrBookingRefused is deliberately vague: it covers an account linked to
 	// a banned one, and says nothing about whose.
-	ErrBookingRefused = errors.New("we can't take this booking; contact support if you think this is a mistake")
+	ErrBookingRefused = errors.New("we couldn't approve this booking automatically; contact support and a person will review it")
 )
 
 // StepsRequiredError lists what a guest must still do before booking

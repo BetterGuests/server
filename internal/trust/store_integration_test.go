@@ -486,3 +486,37 @@ func TestTheTotalUsesTheNightByNightPrices(t *testing.T) {
 		t.Fatalf("$1,600 stay: decision = %+v, %v", decision, err)
 	}
 }
+
+func TestAPersonCanClearAnInnocentLink(t *testing.T) {
+	w := newWorld(t)
+	banned, spouse := w.account(), w.account()
+	card := "fp_" + uuid.NewString()
+	w.basics(banned, uniquePhone())
+	w.service.RecordCard(w.ctx, banned, card)
+	if _, err := w.bans.Ban(w.ctx, w.admin, bans.Request{AccountID: banned, Reason: "Party."}); err != nil {
+		t.Fatal(err)
+	}
+	w.basics(spouse, uniquePhone())
+	w.service.RecordCard(w.ctx, spouse, card) // the family card
+	if _, err := w.book(spouse, 70, 2); !errors.Is(err, bookings.ErrBookingRefused) {
+		t.Fatalf("before review: err = %v", err)
+	}
+	if err := w.service.SetLinkClearance(w.ctx, w.host, spouse, true, "Shared card"); !errors.Is(err, trust.ErrNotAdmin) {
+		t.Fatalf("non-admin err = %v", err)
+	}
+	if err := w.service.SetLinkClearance(w.ctx, w.admin, spouse, true, ""); !errors.Is(err, trust.ErrReasonRequired) {
+		t.Fatalf("no reason err = %v", err)
+	}
+	if err := w.service.SetLinkClearance(w.ctx, w.admin, spouse, true, "Spouse shares the card; reviewed by support"); err != nil {
+		t.Fatal(err)
+	}
+	if linked, err := w.service.LinkedToBan(w.ctx, spouse); err != nil || linked {
+		t.Fatalf("after review: linked = %v, %v", linked, err)
+	}
+	if _, err := w.book(spouse, 70, 2); err != nil {
+		t.Fatalf("after review: err = %v", err)
+	}
+	if linked, _ := w.service.LinkedToBan(w.ctx, banned); linked {
+		t.Fatal("the banned account itself changed")
+	}
+}

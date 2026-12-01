@@ -243,6 +243,7 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 		api.HandleFunc("GET /api/v1/listings/{listing_id}/guest-id-requirement", deps.trust.ListingRequirement)
 		api.Handle("PUT /api/v1/listings/{listing_id}/guest-id-requirement", perAccount(accountWritesBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.trust.ListingRequirement))))
 		api.Handle("PUT /api/v1/admin/accounts/{account_id}/id-requirement", perAccountFunc(idReviewBudget, deps.trust.TeamRequirement))
+		api.Handle("PUT /api/v1/admin/accounts/{account_id}/link-clearance", perAccountFunc(idReviewBudget, deps.trust.LinkClearance))
 	}
 	if deps.pms != nil {
 		api.HandleFunc("GET /api/v1/hosting/pms/providers", deps.pms.Providers)

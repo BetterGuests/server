@@ -35,6 +35,18 @@ CREATE TABLE app.account_id_requirements (
 );
 CREATE INDEX account_id_requirements_required_by_idx ON app.account_id_requirements (required_by);
 
+-- A person reviewed a refused account and found the phone or card match was
+-- innocent (a shared family card, a reassigned number): the account's links
+-- are ignored from then on. Human review on request is what California's
+-- and Colorado's automated-decision rules expect.
+CREATE TABLE app.account_link_clearances (
+    account_id  uuid PRIMARY KEY REFERENCES app.accounts(id) ON DELETE CASCADE,
+    reason      text NOT NULL CHECK (length(reason) BETWEEN 1 AND 300),
+    cleared_by  uuid NOT NULL REFERENCES app.accounts(id),
+    cleared_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX account_link_clearances_cleared_by_idx ON app.account_link_clearances (cleared_by);
+
 -- A host may require the ID check from every guest of a listing.
 ALTER TABLE app.listings ADD COLUMN require_guest_id boolean NOT NULL DEFAULT false;
 
@@ -49,6 +61,19 @@ ALTER TABLE app.account_identifiers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.account_identifiers FORCE ROW LEVEL SECURITY;
 ALTER TABLE app.account_id_requirements ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.account_id_requirements FORCE ROW LEVEL SECURITY;
+ALTER TABLE app.account_link_clearances ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app.account_link_clearances FORCE ROW LEVEL SECURITY;
+
+CREATE POLICY account_link_clearances_select ON app.account_link_clearances
+    FOR SELECT TO __APP_ROLE__ USING (account_id = app.current_user_id() OR app.is_admin());
+CREATE POLICY account_link_clearances_insert ON app.account_link_clearances
+    FOR INSERT TO __APP_ROLE__
+    WITH CHECK (app.is_admin() AND cleared_by = app.current_user_id() AND account_id <> app.current_user_id());
+CREATE POLICY account_link_clearances_delete ON app.account_link_clearances
+    FOR DELETE TO __APP_ROLE__ USING (app.is_admin() AND account_id <> app.current_user_id());
+CREATE POLICY account_link_clearances_migrator_select ON app.account_link_clearances
+    FOR SELECT TO __MIGRATOR_ROLE__ USING (true);
+GRANT SELECT, INSERT, DELETE ON app.account_link_clearances TO __APP_ROLE__;
 
 CREATE POLICY guest_agreements_select ON app.guest_agreements
     FOR SELECT TO __APP_ROLE__ USING (account_id = app.current_user_id() OR app.is_admin());
@@ -121,7 +146,8 @@ AS $$
                   ON other.kind = mine.kind AND other.value_hash = mine.value_hash
                  AND other.account_id <> mine.account_id
                 WHERE mine.account_id = target_account AND app.is_banned(other.account_id))
-    WHERE target_account = app.current_user_id() OR app.is_admin()
+    WHERE (target_account = app.current_user_id() OR app.is_admin())
+      AND NOT EXISTS (SELECT 1 FROM app.account_link_clearances c WHERE c.account_id = target_account)
 $$;
 -- +goose StatementEnd
 
@@ -133,6 +159,7 @@ DROP FUNCTION app.identifier_overlap(uuid);
 DROP POLICY bookings_insert_progressive ON app.bookings;
 ALTER TABLE app.bookings DROP COLUMN verification_level;
 ALTER TABLE app.listings DROP COLUMN require_guest_id;
+DROP TABLE app.account_link_clearances;
 DROP TABLE app.account_id_requirements;
 DROP TABLE app.account_identifiers;
 DROP TABLE app.guest_agreements;
