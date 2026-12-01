@@ -9,7 +9,10 @@ import (
 	"github.com/google/uuid"
 )
 
-var ErrInvalidClerkUserID = errors.New("clerk user ID is required")
+var (
+	ErrInvalidClerkUserID = errors.New("clerk user ID is required")
+	ErrSignUpTaken        = errors.New("sign-up belongs to another account")
+)
 
 var clerkNamespace = uuid.MustParse("4bf672a5-58a7-4f37-8903-731e3d495c74")
 
