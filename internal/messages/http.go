@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
+	"github.com/BetterGuests/BetterGuests-Server/internal/contactinfo"
 	"github.com/google/uuid"
 )
 
@@ -327,6 +328,8 @@ func writeServiceError(w http.ResponseWriter, operation string, err error) {
 		writeError(w, http.StatusNotFound, "conversation not found")
 	case errors.Is(err, ErrMessageNotFound):
 		writeError(w, http.StatusNotFound, "message not found")
+	case errors.Is(err, ErrContactDetails):
+		writeError(w, http.StatusUnprocessableEntity, contactinfo.Notice)
 	case errors.Is(err, ErrStayStillOpen):
 		writeError(w, http.StatusConflict, "You can delete this conversation once the stay is over.")
 	case errors.Is(err, ErrInvalidConversation), errors.Is(err, ErrInvalidMessage), errors.Is(err, ErrInvalidReaction):

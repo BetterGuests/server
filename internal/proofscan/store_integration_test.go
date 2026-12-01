@@ -95,7 +95,7 @@ func (f scanFixture) dueIDs(t *testing.T) map[uuid.UUID]Due {
 
 func TestAScannedProofIsNotDueAgain(t *testing.T) {
 	f := newScanFixture(t)
-	line1 := uuid.NewString()[:6] + " Scan Way"
+	line1 := dbtest.UniqueStreetCode()[:6] + " Scan Way"
 	proofID := f.submittedProof(t, line1)
 
 	due, ok := f.dueIDs(t)[proofID]
@@ -124,7 +124,7 @@ func TestAScannedProofIsNotDueAgain(t *testing.T) {
 
 func TestScanTextIsForgottenOnceTheDocumentIsDeleted(t *testing.T) {
 	f := newScanFixture(t)
-	proofID := f.submittedProof(t, uuid.NewString()[:6]+" Forget Way")
+	proofID := f.submittedProof(t, dbtest.UniqueStreetCode()[:6]+" Forget Way")
 	if _, err := f.store.Record(f.ctx, Result{ProofID: proofID, FoundName: "Jason Coawette", NameVerdict: NameMatch, Excerpt: "private text", ScannedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestScanTextIsForgottenOnceTheDocumentIsDeleted(t *testing.T) {
 
 func TestTheAppRoleCannotWriteScansDirectly(t *testing.T) {
 	f := newScanFixture(t)
-	proofID := f.submittedProof(t, uuid.NewString()[:6]+" Locked Way")
+	proofID := f.submittedProof(t, dbtest.UniqueStreetCode()[:6]+" Locked Way")
 	_, err := f.pool.Exec(f.ctx, `INSERT INTO app.property_proof_scans (proof_id, name_verdict, address_matched, scanned_at) VALUES ($1, 'match', true, now())`, proofID)
 	if err == nil {
 		t.Fatal("the app role wrote a scan without the scan function")
@@ -178,7 +178,7 @@ func reviewItem(t *testing.T, items []proofs.ReviewItem, proofID uuid.UUID) proo
 func TestTheReviewListCarriesTheScanOnlyOnceItExists(t *testing.T) {
 	f := newScanFixture(t)
 	adminID := f.admin(t)
-	proofID := f.submittedProof(t, uuid.NewString()[:6]+" Review Way")
+	proofID := f.submittedProof(t, dbtest.UniqueStreetCode()[:6]+" Review Way")
 	reviews := proofs.NewPostgresProofStore(f.pool)
 
 	before, err := reviews.ListSubmitted(f.ctx, adminID)

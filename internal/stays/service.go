@@ -10,6 +10,7 @@ import (
 	_ "time/tzdata"
 	"unicode/utf8"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/contactinfo"
 	"github.com/google/uuid"
 )
 
@@ -262,6 +263,10 @@ func cleanGuide(input GuideInput) (GuideInput, error) {
 	}
 	if input.EntryInstructions == "" {
 		return input, fmt.Errorf("%w: tell your guest how to get in", ErrInvalidGuide)
+	}
+	shown := []string{input.EntryInstructions, input.EntryCode, input.WifiName, input.CheckoutInstructions}
+	if slices.ContainsFunc(shown, contactinfo.Found) {
+		return input, fmt.Errorf("%w: %s", ErrInvalidGuide, contactinfo.Notice)
 	}
 	return input, nil
 }

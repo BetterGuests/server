@@ -68,7 +68,7 @@ func (f fixture) draft(t *testing.T, hostID uuid.UUID) listings.Listing {
 	dbtest.SignUp(t, f.ctx, f.pool, hostID)
 	listing, err := f.listings.CreateListing(f.ctx, hostID, listings.CreateListingInput{
 		Title: "Proof House", Description: "A complete listing used by the proof integration test.",
-		Address: listings.Address{Line1: uuid.NewString()[:6] + " Proof Way", City: "Phoenix", CountryCode: "US", Latitude: 33.4, Longitude: -112.1},
+		Address: listings.Address{Line1: dbtest.UniqueStreetCode()[:6] + " Proof Way", City: "Phoenix", CountryCode: "US", Latitude: 33.4, Longitude: -112.1},
 		Type:    listings.EntirePlace, PropertyType: listings.House, MaxGuests: 4,
 		MinimumAgeToBook: 21, Bedrooms: 2, Beds: 2, Bathrooms: 1.5,
 	})

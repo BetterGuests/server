@@ -56,7 +56,7 @@ approval (see `VERIFICATION_ASSURANCE.md`).
 
 | Method and path | Body | Success | Errors |
 |---|---|---|---|
-| `POST /api/v1/identity/sessions` | `{"consent": true, "policy_version": "native-id-2026-11-29"}` | 201 `{"session", "handoff_token", "handoff_expires_at"}` | 422 consent missing or outdated policy; 409 already verified or a check is in review |
+| `POST /api/v1/identity/sessions` | `{"consent": true, "policy_version": "native-id-2026-11-29"}` | 201 `{"session", "handoff_token", "handoff_expires_at"}` | 422 consent missing or outdated policy; 409 a check is in review. A verified account may start again to update its ID; the earlier approval keeps counting until the new check is decided, and revoking a check revokes every approval on the account |
 | `POST /api/v1/identity/sessions/claim` | `{"token": "<from the QR fragment>"}` | 200 session | 410 expired, used, or another account's token |
 | `GET /api/v1/identity/sessions/{id}/status` | | 200 session | 404 not yours or unknown |
 | `POST /api/v1/identity/sessions/{id}/upload?side=front\|back\|passport&document_type=…` | raw JPEG or PNG, ≤ 12 MB | 200 `{"session", "quality"}` | 422 wrong side, unsupported or unreadable image, wrong dimensions; 413 too large; 409 document type changed or session not open |
@@ -138,13 +138,14 @@ each nonce once per process.
 
 | Method and path | Success | Errors |
 |---|---|---|
-| `GET /api/v1/identity/requirements` (service: `GET /internal/v1/requirements`) | 200 `{"policy_version": "native-id-2026-11-29", "selfie_required": false}` with the flag off; `{"policy_version": "native-id-face-2026-11-29", "selfie_required": true}` with it on | 401 signed out; 503 service unreachable |
+| `GET /api/v1/identity/requirements?state=CA` (service: `GET /internal/v1/requirements`) | 200 `{"policy_version": "native-id-2026-11-29"}` with the flag off. With it on, `"ask_state": true`, plus `"selfie_policy_version": "native-id-face-2026-11-29"` when `state` is listed in `IDENTITY_FACE_MATCH_STATES` | 401 signed out; 503 service unreachable |
 
 The route exists with the flag off. It isn't rate-limited per account.
 
 ### Changes to person routes
 
-- `POST /sessions` accepts only the version `requirements` returns. Any other
+- `POST /sessions` takes `state` with the consent and accepts either version
+  `requirements` offers for it, so the selfie is always optional. Any other
   gets 422 `the ID check terms changed; review them again`.
 - The session object gains `"selfie_required": true` when the flag is on and
   the session recorded the biometric version. The field is absent otherwise.

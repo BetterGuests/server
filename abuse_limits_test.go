@@ -68,3 +68,16 @@ func TestAccountWriteLimitLeavesReadsAlone(t *testing.T) {
 		t.Fatalf("reads must not be blocked by the write budget, got %d", code)
 	}
 }
+
+func TestSmartSearchIsLimitedPerIPBecauseEveryCallCostsMoney(t *testing.T) {
+	handler := limitSearchAssist(okHandler().ServeHTTP)
+	for range searchAssistBudget.RequestsPerWindow {
+		send(handler, requestAs(http.MethodPost, uuid.Nil, "203.0.113.20"))
+	}
+	if code := send(handler, requestAs(http.MethodPost, uuid.Nil, "203.0.113.20")); code != http.StatusTooManyRequests {
+		t.Fatalf("expected the IP to run out of searches, got %d", code)
+	}
+	if code := send(handler, requestAs(http.MethodPost, uuid.Nil, "203.0.113.21")); code != http.StatusOK {
+		t.Fatalf("another IP keeps its own budget, got %d", code)
+	}
+}

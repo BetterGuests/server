@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BetterGuests/BetterGuests-Server/db/dbtest"
 	"github.com/BetterGuests/BetterGuests-Server/internal/proofs"
 	"github.com/google/uuid"
 )
@@ -62,7 +63,7 @@ func clearMatch(proofID uuid.UUID) Result {
 func TestAClearMatchIsApprovedAutomaticallyAndCanBeWithdrawn(t *testing.T) {
 	f := newScanFixture(t)
 	adminID := f.admin(t)
-	proofID := f.submittedProof(t, uuid.NewString()[:6]+" Clear Way")
+	proofID := f.submittedProof(t, dbtest.UniqueStreetCode()[:6]+" Clear Way")
 	f.verifyIdentity(t, f.hostOf(t, proofID), nil)
 
 	approved, err := f.store.Record(f.ctx, clearMatch(proofID))
@@ -125,7 +126,7 @@ func TestOnlyAClearMatchIsApprovedAutomatically(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			proofID := f.submittedProof(t, uuid.NewString()[:6]+" Wait Way")
+			proofID := f.submittedProof(t, dbtest.UniqueStreetCode()[:6]+" Wait Way")
 			if !c.skipIdentity {
 				f.verifyIdentity(t, f.hostOf(t, proofID), c.identityState)
 			}
@@ -151,7 +152,7 @@ func TestOnlyAClearMatchIsApprovedAutomatically(t *testing.T) {
 func TestAProofDecidedBeforeItsScanIsLeftAlone(t *testing.T) {
 	f := newScanFixture(t)
 	adminID := f.admin(t)
-	proofID := f.submittedProof(t, uuid.NewString()[:6]+" Early Way")
+	proofID := f.submittedProof(t, dbtest.UniqueStreetCode()[:6]+" Early Way")
 	f.verifyIdentity(t, f.hostOf(t, proofID), nil)
 	reviews := proofs.NewProofService(proofs.NewPostgresProofStore(f.pool), pdfObjects{})
 	if err := reviews.Decide(f.ctx, adminID, proofID, proofs.Reject, "The document is hard to read or cut off."); err != nil {
@@ -170,7 +171,7 @@ func TestAProofDecidedBeforeItsScanIsLeftAlone(t *testing.T) {
 func TestTheAppRoleCannotMarkAProofApprovedAutomatically(t *testing.T) {
 	f := newScanFixture(t)
 	adminID := f.admin(t)
-	proofID := f.submittedProof(t, uuid.NewString()[:6]+" Forge Way")
+	proofID := f.submittedProof(t, dbtest.UniqueStreetCode()[:6]+" Forge Way")
 	_, err := f.pool.Exec(f.ctx, `UPDATE app.property_proofs SET auto_approved_at = now() WHERE id = $1`, proofID)
 	if err == nil {
 		t.Fatalf("the app role set auto_approved_at directly (admin %s)", adminID)

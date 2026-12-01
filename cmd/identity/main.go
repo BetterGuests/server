@@ -95,6 +95,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	var faceStates []string
+	if compareFaces {
+		if faceStates, err = identity.ParseFaceStates(os.Getenv("IDENTITY_FACE_MATCH_STATES")); err != nil {
+			return err
+		}
+	}
 	storageConfig, enabled, err := cashback.StorageConfigFromLookup(prefixed)
 	if err != nil {
 		return fmt.Errorf("document bucket: %w", err)
@@ -130,8 +136,8 @@ func run() error {
 		if err != nil {
 			return fmt.Errorf("face comparison: %w", err)
 		}
-		service.WithFaceComparer(matcher)
-		slog.Info("Face comparison is on")
+		service.WithFaceComparer(matcher, faceStates)
+		slog.Info("Face comparison is on", "states", faceStates)
 	}
 	handler := identity.NewHTTPHandler(service, verifier, func(ctx context.Context) error { return pool.Ping(ctx) })
 

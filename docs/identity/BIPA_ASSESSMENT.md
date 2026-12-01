@@ -141,6 +141,13 @@ signs off on sections 2 and 4 of this document. See `LEGAL_REVIEW_CHECKLIST.md`.
 § 15 as applying. Nothing here claims it is satisfied. Do not enable it for real
 people.**
 
+Who is measured: only someone who chooses the selfie check, says they live in a state listed in
+`IDENTITY_FACE_MATCH_STATES`, and, for a license or state ID, whose barcode
+names a listed state. An unreadable barcode means no comparison. The declared
+state is not stored. A passport names no state, so the declaration is the only
+check there. No device location is collected. Someone who declares a listed
+state while living elsewhere is a residual risk for counsel.
+
 What is computed: face position and five landmarks in the ID photo and selfie,
 a 128-number template for each, and their cosine similarity. The detector also
 runs on every face in the picture, including bystanders and an ID's secondary

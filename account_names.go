@@ -9,6 +9,7 @@ import (
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
 	"github.com/BetterGuests/BetterGuests-Server/internal/auth"
+	"github.com/BetterGuests/BetterGuests-Server/internal/contactinfo"
 	"github.com/google/uuid"
 )
 
@@ -70,6 +71,10 @@ func (provisioner *namingProvisioner) remember(accountID uuid.UUID, clerkUserID 
 	if err != nil {
 		slog.Warn("Look up account name", "error", err)
 		provisioner.nextLookup.Delete(accountID)
+		return
+	}
+	if contactinfo.FoundInName(profile.DisplayName) {
+		slog.Warn("Account name holds contact details", "account_id", accountID)
 		return
 	}
 	if err := provisioner.names.Remember(ctx, accountID, profile.DisplayName, profile.AvatarURL); err != nil {

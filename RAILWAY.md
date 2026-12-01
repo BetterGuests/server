@@ -166,6 +166,11 @@ The dashboard cannot override a value the config file sets.
     refuses explicit, violent, hateful and unrelated images, personal documents
     and advertised contact details. Without the key photos are accepted
     unscreened and the server logs a warning at startup
+  - Optional `SMART_SEARCH_ENABLED=true`: turns on smart search. Guests can
+    describe a trip in search and `POST /api/v1/search/interpret` sends that
+    text to Claude with `ANTHROPIC_API_KEY` (30 searches an hour per IP, 2000
+    a day in all, counted per server instance). `GET /api/v1/features` tells
+    the web whether it is on. Unset it to switch the feature off
   - `PROOF_SCAN_ENABLED=true`: every proof of property is read for the
     host's name and the listing's address, and the review screen shows what
     was found. It is a hint for the admin, never an automatic decision. It

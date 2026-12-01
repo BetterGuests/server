@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -41,7 +42,7 @@ func TestTheSelfieIsComparedWithThePrintedPhotoOnly(t *testing.T) {
 	for kind, printed := range map[DocumentType]Side{DriversLicense: SideFront, StateID: SideFront, Passport: SidePassport} {
 		objects := newMemoryObjects()
 		var seen [2][]byte
-		service := NewService(nil, objects, nil).WithFaceComparer(scriptedFaces{comparison: FaceComparison{Status: FaceCompared, Score: 0.5}, seen: &seen})
+		service := NewService(nil, objects, nil).WithFaceComparer(scriptedFaces{comparison: FaceComparison{Status: FaceCompared, Score: 0.5}, seen: &seen}, allowed)
 		sides := map[Side]string{printed: "printed photo", SideSelfie: "selfie"}
 		if kind != Passport {
 			sides[SideBack] = "barcode"
@@ -67,7 +68,7 @@ func TestAComparisonThatFailsLeavesNoScore(t *testing.T) {
 		"no selfie":        {scriptedFaces{comparison: FaceComparison{Status: FaceCompared, Score: 0.9}}, map[Side]string{SidePassport: "page"}},
 	} {
 		objects := newMemoryObjects()
-		service := NewService(nil, objects, nil).WithFaceComparer(tc.faces)
+		service := NewService(nil, objects, nil).WithFaceComparer(tc.faces, allowed)
 		match := service.compareFaces(context.Background(), Passport, photosFor(objects, tc.photos))
 		if match.Status != FaceMatchUnavailable || match.Score != nil {
 			t.Errorf("%s: %+v", name, match)
@@ -78,12 +79,12 @@ func TestAComparisonThatFailsLeavesNoScore(t *testing.T) {
 func TestAScoreIsRoundedAndNoFaceCarriesNone(t *testing.T) {
 	both := map[Side]string{SidePassport: "page", SideSelfie: "selfie"}
 	objects := newMemoryObjects()
-	service := NewService(nil, objects, nil).WithFaceComparer(scriptedFaces{comparison: FaceComparison{Status: FaceCompared, Score: 0.5144999, SeveralFacesInSelfie: true}})
+	service := NewService(nil, objects, nil).WithFaceComparer(scriptedFaces{comparison: FaceComparison{Status: FaceCompared, Score: 0.5144999, SeveralFacesInSelfie: true}}, allowed)
 	match := service.compareFaces(context.Background(), Passport, photosFor(objects, both))
 	if match.Score == nil || *match.Score != 0.514 || !match.SeveralFacesInSelfie {
 		t.Errorf("%+v", match)
 	}
-	service.WithFaceComparer(scriptedFaces{comparison: FaceComparison{Status: FaceNotFoundInSelfie, Score: 0.7}})
+	service.WithFaceComparer(scriptedFaces{comparison: FaceComparison{Status: FaceNotFoundInSelfie, Score: 0.7}}, allowed)
 	match = service.compareFaces(context.Background(), Passport, photosFor(objects, both))
 	if match.Status != FaceNotFoundInSelfie || match.Score != nil {
 		t.Errorf("%+v", match)
@@ -109,22 +110,70 @@ func TestOnlyAFullyValidatedDocumentReachesSelfieCompared(t *testing.T) {
 	}
 }
 
-func TestTheConsentVersionFollowsTheFaceFlag(t *testing.T) {
+var allowed = []string{"CA"}
+
+func TestTheConsentVersionFollowsTheFaceFlagAndTheState(t *testing.T) {
 	off := NewService(nil, nil, nil)
-	if got := off.Requirements(); got != (Requirements{PolicyVersion: PolicyVersion}) {
+	if got := off.Requirements("CA"); got != (Requirements{PolicyVersion: PolicyVersion}) {
 		t.Errorf("off: %+v", got)
 	}
-	on := NewService(nil, nil, nil).WithFaceComparer(scriptedFaces{})
-	if got := on.Requirements(); got != (Requirements{PolicyVersion: BiometricPolicyVersion, SelfieRequired: true}) {
-		t.Errorf("on: %+v", got)
+	on := NewService(nil, nil, nil).WithFaceComparer(scriptedFaces{}, allowed)
+	if got := on.Requirements("CA"); got != (Requirements{PolicyVersion: PolicyVersion, SelfiePolicyVersion: BiometricPolicyVersion, AskState: true}) {
+		t.Errorf("allowed state: %+v", got)
 	}
-	if _, err := off.Start(context.Background(), uuid.New(), true, BiometricPolicyVersion); !errors.Is(err, ErrPolicyOutdated) {
+	for _, state := range []string{"", "IL", "ca", "ZZ"} {
+		if got := on.Requirements(state); got != (Requirements{PolicyVersion: PolicyVersion, AskState: true}) {
+			t.Errorf("state %q: %+v", state, got)
+		}
+		if _, err := on.Start(context.Background(), uuid.New(), true, BiometricPolicyVersion, state); !errors.Is(err, ErrPolicyOutdated) {
+			t.Errorf("state %q must not record a biometric consent: %v", state, err)
+		}
+	}
+	if _, err := off.Start(context.Background(), uuid.New(), true, BiometricPolicyVersion, "CA"); !errors.Is(err, ErrPolicyOutdated) {
 		t.Errorf("off must not record a biometric consent: %v", err)
 	}
-	if _, err := on.Start(context.Background(), uuid.New(), true, PolicyVersion); !errors.Is(err, ErrPolicyOutdated) {
-		t.Errorf("on must refuse the document-only consent: %v", err)
+	for _, state := range []string{"CA", "IL", ""} {
+		if !on.offers(PolicyVersion, state) {
+			t.Errorf("state %q must be able to choose the check without a selfie", state)
+		}
 	}
-	if _, err := on.Start(context.Background(), uuid.New(), false, BiometricPolicyVersion); !errors.Is(err, ErrConsentRequired) {
+	if !on.offers(BiometricPolicyVersion, "CA") || on.offers("", "CA") {
+		t.Error("an allowed state may choose the selfie, and an empty version is never offered")
+	}
+	if _, err := on.Start(context.Background(), uuid.New(), false, BiometricPolicyVersion, "CA"); !errors.Is(err, ErrConsentRequired) {
 		t.Errorf("on must require agreement: %v", err)
+	}
+}
+
+func TestOnlyALicenseFromAnAllowedStateIsMeasured(t *testing.T) {
+	both := map[Side]string{SideFront: "front", SideSelfie: "selfie"}
+	for name, tc := range map[string]struct {
+		license LicenseFacts
+		want    FaceMatchStatus
+	}{
+		"allowed state":        {LicenseFacts{Read: true, Jurisdiction: "CA", Country: "USA"}, FaceCompared},
+		"country omitted":      {LicenseFacts{Read: true, Jurisdiction: "CA"}, FaceCompared},
+		"other state":          {LicenseFacts{Read: true, Jurisdiction: "IL", Country: "USA"}, FaceMatchUnavailable},
+		"other country":        {LicenseFacts{Read: true, Jurisdiction: "CA", Country: "CAN"}, FaceMatchUnavailable},
+		"barcode not readable": {LicenseFacts{Jurisdiction: "CA"}, FaceMatchUnavailable},
+	} {
+		objects := newMemoryObjects()
+		service := NewService(nil, objects, nil).WithFaceComparer(scriptedFaces{comparison: FaceComparison{Status: FaceCompared, Score: 0.5}}, allowed)
+		match := service.faceOutcome(context.Background(), DriversLicense, usState(tc.license), photosFor(objects, both))
+		if match.Status != tc.want {
+			t.Errorf("%s: %s", name, match.Status)
+		}
+	}
+}
+
+func TestTheStateListMustNameRealStates(t *testing.T) {
+	states, err := ParseFaceStates(" ca, ny,")
+	if err != nil || !slices.Equal(states, []string{"CA", "NY"}) {
+		t.Errorf("%v, %v", states, err)
+	}
+	for _, raw := range []string{"", " , ", "CA,XX", "California"} {
+		if _, err := ParseFaceStates(raw); !errors.Is(err, ErrFaceStates) {
+			t.Errorf("%q: %v", raw, err)
+		}
 	}
 }

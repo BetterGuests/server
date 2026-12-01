@@ -94,7 +94,7 @@ func newWorld(t *testing.T) *world {
 	w.sql(`INSERT INTO app.account_names (account_id, display_name) VALUES ($1, 'Hana Host')`, w.host)
 	listing, err := listings.NewListingService(listings.NewPostgresListingStore(pool)).CreateListing(ctx, w.host, listings.CreateListingInput{
 		Title: "Leaving House", Description: "A complete listing used by the deletion integration test.",
-		Address: listings.Address{Line1: "1 Gone Way " + uuid.NewString(), City: "Goneville", CountryCode: "US", Latitude: 33.4512, Longitude: -112.1234},
+		Address: listings.Address{Line1: "1 Gone Way " + dbtest.UniqueStreetCode(), City: "Goneville", CountryCode: "US", Latitude: 33.4512, Longitude: -112.1234},
 		Type:    listings.EntirePlace, PropertyType: listings.House, MaxGuests: 4,
 		MinimumAgeToBook: 21, Bedrooms: 2, Beds: 2, Bathrooms: 1.5,
 		Amenities: []listings.Amenity{listings.WiFi},

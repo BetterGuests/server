@@ -33,6 +33,11 @@ const (
 const maxTrackedTypists = 10_000
 
 const (
+	splitNumberLookback = 10
+	splitNumberWindow   = 15 * time.Minute
+)
+
+const (
 	MaxBodyRunes         = 4000
 	defaultPageSize      = 50
 	maxPageSize          = 100

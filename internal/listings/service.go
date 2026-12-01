@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/chores"
+	"github.com/BetterGuests/BetterGuests-Server/internal/contactinfo"
 	"github.com/BetterGuests/BetterGuests-Server/internal/stays"
 	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
@@ -120,6 +121,15 @@ func (service *ListingService) timeZoneFor(address Address) string {
 
 var ErrInvalidListing = errors.New("invalid listing")
 
+var ErrListingContact = fmt.Errorf("%w: %s", ErrInvalidListing, contactinfo.Notice)
+
+func keepOnPlatform(shown ...string) error {
+	if slices.ContainsFunc(shown, contactinfo.Found) {
+		return ErrListingContact
+	}
+	return nil
+}
+
 func validateCreateInput(input CreateListingInput) (CreateListingInput, error) {
 	input = trimCreateInput(input)
 
@@ -127,6 +137,9 @@ func validateCreateInput(input CreateListingInput) (CreateListingInput, error) {
 		return input, err
 	}
 	if err := validateAddress(input.Address); err != nil {
+		return input, err
+	}
+	if err := keepOnPlatform(input.Title, input.Description, input.Address.Line1, input.Address.Line2, input.Address.City, input.Address.Region); err != nil {
 		return input, err
 	}
 	if err := validateCapacity(input); err != nil {
@@ -562,6 +575,9 @@ func (service *ListingService) AddPhoto(ctx context.Context, hostID, listingID u
 	altText = strings.TrimSpace(altText)
 	if len(altText) > maxAltTextLength {
 		return Setup{}, invalidListing("photo description must be %d characters or fewer", maxAltTextLength)
+	}
+	if err := keepOnPlatform(altText); err != nil {
+		return Setup{}, err
 	}
 	current, err := service.media.Setup(ctx, hostID.String(), listingID)
 	if err != nil {
