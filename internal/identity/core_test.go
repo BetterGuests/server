@@ -112,6 +112,16 @@ func TestServiceSignatures(t *testing.T) {
 	if _, err := verifier.Verify(swapped.Request, body); !errors.Is(err, ErrBadSignature) {
 		t.Error("a changed account must be refused")
 	}
+	// The query decides whether a barcode is read, so changing it breaks
+	// the signature.
+	upload := httptest.NewRequest("PUT", "/internal/v1/sessions/x/documents/back?document_type=drivers_license&issuing_region=TX", bytes.NewReader(nil))
+	if err := Sign(upload, secret, account, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	upload.URL.RawQuery = "document_type=drivers_license&issuing_region=CA"
+	if _, err := verifier.Verify(upload, nil); !errors.Is(err, ErrBadSignature) {
+		t.Error("a changed query must be refused")
+	}
 	stale := signed()
 	verifier.now = func() time.Time { return now.Add(3 * time.Minute) }
 	if _, err := verifier.Verify(stale.Request, body); !errors.Is(err, ErrBadSignature) {
