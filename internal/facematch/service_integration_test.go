@@ -85,8 +85,8 @@ func TestARealComparisonReachesTheReviewerThroughTheService(t *testing.T) {
 		_, _ = admin.Exec(context.Background(), `DELETE FROM app.admin_accounts WHERE account_id = $1`, reviewer)
 	}()
 
-	service := identity.NewService(identity.NewPostgresStore(pool), &bucket{}, unreadable{}).WithFaceComparer(matcher)
-	started, err := service.Start(ctx, guest, true, identity.BiometricPolicyVersion)
+	service := identity.NewService(identity.NewPostgresStore(pool), &bucket{}, unreadable{}).WithFaceComparer(matcher, []string{"CA"})
+	started, err := service.Start(ctx, guest, true, identity.BiometricPolicyVersion, "CA")
 	if err != nil {
 		t.Fatal(err)
 	}

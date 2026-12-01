@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/contactinfo"
 	"github.com/BetterGuests/BetterGuests-Server/internal/messages"
 	"github.com/BetterGuests/BetterGuests-Server/internal/stays"
 	"github.com/google/uuid"
@@ -389,6 +390,9 @@ func cleanInput(input Input) (Input, error) {
 	}
 	if err := checkText(input.Body, "message", maxBodyRunes); err != nil {
 		return input, err
+	}
+	if contactinfo.Found(input.Body) {
+		return input, fmt.Errorf("%w: %s", ErrInvalidMessage, contactinfo.Notice)
 	}
 	input.Private = input.Private || usesArrivalDetails(input.Body)
 	return input, nil

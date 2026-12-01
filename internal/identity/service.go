@@ -46,23 +46,34 @@ type Store interface {
 const processingDeadline = 20 * time.Second
 
 type Service struct {
-	store   Store
-	objects Objects
-	reader  Reader
-	faces   FaceComparer
-	now     func() time.Time
+	store      Store
+	objects    Objects
+	reader     Reader
+	faces      FaceComparer
+	faceStates []string
+	now        func() time.Time
 }
 
-func (service *Service) WithFaceComparer(faces FaceComparer) *Service {
+func (service *Service) WithFaceComparer(faces FaceComparer, states []string) *Service {
 	service.faces = faces
+	service.faceStates = states
 	return service
 }
 
-func (service *Service) Requirements() Requirements {
+func (service *Service) Requirements(state string) Requirements {
 	if service.faces == nil {
 		return Requirements{PolicyVersion: PolicyVersion}
 	}
-	return Requirements{PolicyVersion: BiometricPolicyVersion, SelfieRequired: true}
+	requirements := Requirements{PolicyVersion: PolicyVersion, AskState: true}
+	if slices.Contains(service.faceStates, state) {
+		requirements.SelfiePolicyVersion = BiometricPolicyVersion
+	}
+	return requirements
+}
+
+func (service *Service) offers(policyVersion, state string) bool {
+	offered := service.Requirements(state)
+	return policyVersion != "" && (policyVersion == offered.PolicyVersion || policyVersion == offered.SelfiePolicyVersion)
 }
 
 func (service *Service) comparesFaces(session Session) bool {
@@ -80,11 +91,11 @@ func NewService(store Store, objects Objects, reader Reader) *Service {
 	return &Service{store: store, objects: objects, reader: reader, now: time.Now}
 }
 
-func (service *Service) Start(ctx context.Context, accountID uuid.UUID, consented bool, policyVersion string) (Started, error) {
+func (service *Service) Start(ctx context.Context, accountID uuid.UUID, consented bool, policyVersion, state string) (Started, error) {
 	if !consented {
 		return Started{}, ErrConsentRequired
 	}
-	if policyVersion != service.Requirements().PolicyVersion {
+	if !service.offers(policyVersion, state) {
 		return Started{}, ErrPolicyOutdated
 	}
 	started, err := service.store.Start(ctx, accountID, policyVersion)
@@ -210,7 +221,7 @@ func (service *Service) Submit(ctx context.Context, accountID, sessionID uuid.UU
 	}
 	ctx, cancel := context.WithTimeout(ctx, processingDeadline)
 	defer cancel()
-	outcome, err := service.process(ctx, session.DocumentType, documents, declared)
+	outcome, licenseState, err := service.process(ctx, session.DocumentType, documents, declared)
 	action := ActionProcessed
 	if err != nil {
 		slog.Warn("ID check processing failed; sending to manual review", "session_id", sessionID, "error_kind", errorKind(err))
@@ -218,16 +229,16 @@ func (service *Service) Submit(ctx context.Context, accountID, sessionID uuid.UU
 		outcome = Outcome{Assurance: AssuranceDocumentReceived, Reasons: []ReviewReason{ReasonProcessingError}, Signals: map[string]any{}}
 	}
 	if service.comparesFaces(session) {
-		outcome = withFaceComparison(outcome, service.compareFaces(ctx, session.DocumentType, documents))
+		outcome = withFaceComparison(outcome, service.faceOutcome(ctx, session.DocumentType, licenseState, documents))
 	}
 	saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancelSave()
 	return service.described(service.store.RecordOutcome(saveCtx, accountID, sessionID, action, outcome))
 }
 
-func (service *Service) process(ctx context.Context, kind DocumentType, documents []Document, issuer Issuer) (Outcome, error) {
+func (service *Service) process(ctx context.Context, kind DocumentType, documents []Document, issuer Issuer) (Outcome, string, error) {
 	if service.objects == nil || service.reader == nil {
-		return Outcome{}, ErrStorageNotSetUp
+		return Outcome{}, "", ErrStorageNotSetUp
 	}
 	qualities := make([]Quality, 0, len(documents))
 	photos := map[Side][]byte{}
@@ -238,7 +249,7 @@ func (service *Service) process(ctx context.Context, kind DocumentType, document
 		qualities = append(qualities, document.Quality)
 		data, err := service.objects.Read(ctx, document.ObjectKey, MaxUploadBytes)
 		if err != nil {
-			return Outcome{}, fmt.Errorf("read document: %w", err)
+			return Outcome{}, "", fmt.Errorf("read document: %w", err)
 		}
 		photos[document.Side] = data
 	}
@@ -260,13 +271,14 @@ func (service *Service) process(ctx context.Context, kind DocumentType, document
 		passport, err = service.reader.ReadPassport(ctx, photos[SidePassport])
 	}
 	if err != nil && !errors.Is(err, ErrUnreadable) {
-		return Outcome{}, err
+		return Outcome{}, "", err
 	}
 	outcome := Assess(kind, qualities, license, passport, service.now())
 	if barcodeWithheld {
 		outcome.Signals["barcode_not_scanned"] = "issuing_state_law"
 	}
-	return outcome, nil
+	// A withheld barcode names no state, so no face is measured on it.
+	return outcome, usState(license), nil
 }
 
 // ErrUnreadable is what a Reader returns when the photo has no readable

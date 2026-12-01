@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/chores"
+	"github.com/BetterGuests/BetterGuests-Server/internal/contactinfo"
 	"github.com/google/uuid"
 )
 
@@ -34,6 +35,7 @@ var (
 	ErrReviewClosed       = errors.New("the review window for this stay has closed")
 	ErrListingNotFound    = errors.New("listing not found")
 	ErrInvalidPlan        = errors.New("check your chores")
+	ErrNoteContact        = errors.New(contactinfo.Notice)
 )
 
 const (
@@ -287,6 +289,9 @@ func (service *CashbackService) Review(ctx context.Context, hostID, submissionID
 		return Submission{}, ErrReviewClosed
 	}
 	trimmed := strings.TrimSpace(note)
+	if contactinfo.Found(trimmed) {
+		return Submission{}, ErrNoteContact
+	}
 	if err := service.store.ApplyReview(ctx, hostID, submissionID, status, trimmed, reviewedAt); err != nil {
 		return Submission{}, err
 	}
@@ -651,6 +656,9 @@ func (service *CashbackService) cleanChore(listingID uuid.UUID, chore chores.Cho
 	}
 	if utf8.RuneCountInString(clean.Note) > maxNoteLength {
 		return chores.Chore{}, invalidPlan("keep each note to %d characters or fewer", maxNoteLength)
+	}
+	if contactinfo.Found(clean.Label) || contactinfo.Found(clean.Note) {
+		return chores.Chore{}, invalidPlan(contactinfo.Notice)
 	}
 	if clean.Key == "" {
 		clean.Key = customChoreKey(service.newID())

@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/contactinfo"
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
 )
@@ -86,6 +87,9 @@ func (service *ReviewService) CreateReview(ctx context.Context, actorID uuid.UUI
 	if actorID == booking.HostID {
 		if input.Categories != nil {
 			return Review{}, fmt.Errorf("%w: category scores are only for stays", ErrInvalidReview)
+		}
+		if contactinfo.Found(input.Comment) {
+			return Review{}, fmt.Errorf("%w: %s", ErrInvalidReview, contactinfo.Notice)
 		}
 		review.AuthorRole = RoleHost
 		review.AuthorName = nameOr(booking.HostName, missingHostName)

@@ -54,7 +54,7 @@ func TestBarcodesAreReadOnlyWhereTheLawAndTheGuestAllow(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			reads := 0
 			service := NewService(nil, objects, countingReader{license: tc.barcode, reads: &reads})
-			outcome, err := service.process(context.Background(), DriversLicense, documents, tc.issuer)
+			outcome, licenseState, err := service.process(context.Background(), DriversLicense, documents, tc.issuer)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -64,6 +64,10 @@ func TestBarcodesAreReadOnlyWhereTheLawAndTheGuestAllow(t *testing.T) {
 			_, flagged := outcome.Signals["barcode_not_scanned"]
 			if flagged != tc.withheld {
 				t.Fatalf("withheld = %v, signals %v", flagged, outcome.Signals)
+			}
+			// A withheld barcode names no state, so the selfie check can't run on it.
+			if tc.withheld && licenseState != "" {
+				t.Fatalf("withheld barcode still gave the selfie check a state: %q", licenseState)
 			}
 			if tc.withheld && outcome.Assurance != AssuranceDocumentReceived {
 				t.Fatalf("withheld barcode still used: %+v", outcome)

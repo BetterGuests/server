@@ -10,7 +10,7 @@ func TestATexasLicenseIsCheckedFromTheFrontAlone(t *testing.T) {
 	guest := f.accounts(t, 1)[0]
 	reads := 0
 	service := NewService(f.store, f.objects, countingReader{license: missouriLicense, reads: &reads})
-	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
+	started, err := service.Start(f.ctx, guest, true, PolicyVersion, "")
 	if err != nil {
 		t.Fatal(err)
 	}

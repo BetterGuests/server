@@ -229,7 +229,11 @@ func (handler *HTTPHandler) Requirements(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	handler.client.forward(w, r, account, http.MethodGet, "/internal/v1/requirements", nil, nil)
+	var query url.Values
+	if state := r.URL.Query().Get("state"); len(state) == 2 {
+		query = url.Values{"state": {state}}
+	}
+	handler.client.forward(w, r, account, http.MethodGet, "/internal/v1/requirements", query, nil)
 }
 
 // Upload takes one photo as the raw request body (image/jpeg or image/png).

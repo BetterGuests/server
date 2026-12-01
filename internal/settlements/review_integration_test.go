@@ -53,7 +53,7 @@ func newFinishedStay(t *testing.T) *finishedStay {
 	dbtest.SignUp(t, ctx, pool, stay.host, stay.guest, stay.team)
 	listing, err := listings.NewListingService(listings.NewPostgresListingStore(pool)).CreateListing(ctx, stay.host, listings.CreateListingInput{
 		Title: "Held House", Description: "A complete listing used by the payout hold integration test.",
-		Address: listings.Address{Line1: "3 Hold Way " + uuid.NewString(), City: "Phoenix", CountryCode: "US", Latitude: 33.4, Longitude: -112.1},
+		Address: listings.Address{Line1: "3 Hold Way " + dbtest.UniqueStreetCode(), City: "Phoenix", CountryCode: "US", Latitude: 33.4, Longitude: -112.1},
 		Type:    listings.EntirePlace, PropertyType: listings.House, MaxGuests: 4,
 		MinimumAgeToBook: 21, Bedrooms: 2, Beds: 2, Bathrooms: 1.5,
 		Amenities: []listings.Amenity{listings.WiFi},

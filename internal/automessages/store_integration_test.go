@@ -64,7 +64,7 @@ func newWorld(t *testing.T) *world {
 	dbtest.SignUp(t, ctx, pool, w.host, w.otherHost, w.stranger)
 	listing, err := listings.NewListingService(listings.NewPostgresListingStore(pool)).CreateListing(ctx, w.host, listings.CreateListingInput{
 		Title: "Message House", Description: "A complete listing used by the automatic message test.",
-		Address: listings.Address{Line1: "1 Auto Way " + uuid.NewString(), City: "Tucson", CountryCode: "US", Latitude: 32.2, Longitude: -110.9},
+		Address: listings.Address{Line1: "1 Auto Way " + dbtest.UniqueStreetCode(), City: "Tucson", CountryCode: "US", Latitude: 32.2, Longitude: -110.9},
 		Type:    listings.EntirePlace, PropertyType: listings.House, MaxGuests: 4,
 		MinimumAgeToBook: 21, Bedrooms: 2, Beds: 2, Bathrooms: 1.5,
 		Amenities: []listings.Amenity{listings.WiFi},

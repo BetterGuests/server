@@ -36,6 +36,8 @@ var (
 	waitlistJoinBudget   = middleware.RateLimiterConfig{RequestsPerWindow: 5, Window: time.Hour}
 	payoutActivityBudget = middleware.RateLimiterConfig{RequestsPerWindow: 120, Window: time.Hour}
 	stayPayoutBudget     = middleware.RateLimiterConfig{RequestsPerWindow: 600, Window: time.Hour}
+	searchAssistBudget   = middleware.RateLimiterConfig{RequestsPerWindow: 30, Window: time.Hour}
+	searchAssistCeiling  = middleware.RateLimiterConfig{RequestsPerWindow: 2000, Window: day}
 )
 
 func accountOrIP(r *http.Request) string {
@@ -51,6 +53,12 @@ func perAccount(budget middleware.RateLimiterConfig, next http.Handler) http.Han
 
 func perAccountFunc(budget middleware.RateLimiterConfig, next http.HandlerFunc) http.Handler {
 	return perAccount(budget, next)
+}
+
+func limitSearchAssist(next http.HandlerFunc) http.Handler {
+	everyone := func(*http.Request) string { return "everyone" }
+	capped := middleware.RateLimitBy(searchAssistCeiling, everyone)(next)
+	return middleware.RateLimit(searchAssistBudget)(capped)
 }
 
 func limitAccountWrites(next http.Handler) http.Handler {

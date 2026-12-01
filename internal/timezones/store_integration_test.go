@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BetterGuests/BetterGuests-Server/db/dbtest"
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
 	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
 	"github.com/BetterGuests/BetterGuests-Server/internal/stays"
@@ -39,7 +40,7 @@ func easternListingInSantaMonica(t *testing.T, ctx context.Context, app *pgxpool
 	}
 	listing, err := listings.NewListingService(listings.NewPostgresListingStore(app)).CreateListing(ctx, hostID, listings.CreateListingInput{
 		Title: "Zone House", Description: "A listing created before time zones followed the address.",
-		Address: listings.Address{Line1: uuid.NewString(), City: "Santa Monica", Region: "CA", CountryCode: "US", Latitude: 34.0119, Longitude: -118.4965},
+		Address: listings.Address{Line1: dbtest.UniqueStreetCode(), City: "Santa Monica", Region: "CA", CountryCode: "US", Latitude: 34.0119, Longitude: -118.4965},
 		Type:    listings.EntirePlace, PropertyType: listings.House, MaxGuests: 2, MinimumAgeToBook: 21, Bedrooms: 1, Beds: 1, Bathrooms: 1,
 	})
 	if err != nil {

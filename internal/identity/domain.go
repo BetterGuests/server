@@ -41,8 +41,9 @@ type FaceMatch struct {
 }
 
 type Requirements struct {
-	PolicyVersion  string `json:"policy_version"`
-	SelfieRequired bool   `json:"selfie_required"`
+	PolicyVersion       string `json:"policy_version"`
+	SelfiePolicyVersion string `json:"selfie_policy_version,omitempty"`
+	AskState            bool   `json:"ask_state,omitempty"`
 }
 
 const (
@@ -206,11 +207,11 @@ var (
 	ErrOwnReview         = errors.New("you can't review your own ID check")
 	ErrDecisionReason    = errors.New("choose a reason for this decision")
 	ErrServiceDisabled   = errors.New("the ID check isn't available right now")
-	ErrAlreadyVerified   = errors.New("your ID is already verified")
 	ErrTooManyAttempts   = errors.New("too many tries; wait a few minutes and try again")
 	ErrStorageNotSetUp   = errors.New("ID document storage is not set up")
 	ErrDocumentsUnloaded = errors.New("the document photos are no longer stored")
 	ErrSideNotOffered    = errors.New("choose a document type and side")
 	ErrBiometricConsent  = errors.New("agree to the selfie comparison terms before adding a selfie")
 	ErrSelfieMissing     = errors.New("add your selfie before sending")
+	ErrFaceStates        = errors.New("IDENTITY_FACE_MATCH_STATES must list two-letter US state codes")
 )
