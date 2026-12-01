@@ -206,7 +206,6 @@ var (
 	ErrOwnReview         = errors.New("you can't review your own ID check")
 	ErrDecisionReason    = errors.New("choose a reason for this decision")
 	ErrServiceDisabled   = errors.New("the ID check isn't available right now")
-	ErrAlreadyVerified   = errors.New("your ID is already verified")
 	ErrTooManyAttempts   = errors.New("too many tries; wait a few minutes and try again")
 	ErrStorageNotSetUp   = errors.New("ID document storage is not set up")
 	ErrDocumentsUnloaded = errors.New("the document photos are no longer stored")

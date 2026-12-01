@@ -331,9 +331,6 @@ func TestNativeIdentityCheckAgainstPostgres(t *testing.T) {
 		if views != 2 {
 			t.Fatalf("audited reviewer views = %d, want 2", views)
 		}
-		if _, err := service.Start(f.ctx, guest, true, PolicyVersion); !errors.Is(err, ErrAlreadyVerified) {
-			t.Fatalf("restart after verified err = %v", err)
-		}
 	})
 
 	t.Run("the worker deletes finished photos", func(t *testing.T) {
@@ -439,33 +436,55 @@ func TestNativeIdentityExpiredHandoffAndStaleSessions(t *testing.T) {
 	}
 }
 
-func TestNativeIdentityStaleApprovalCanVerifyAgain(t *testing.T) {
+func (f fixture) sendPassport(t *testing.T, service *Service, account uuid.UUID) Session {
+	t.Helper()
+	started, err := service.Start(f.ctx, account, true, PolicyVersion)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if _, _, err := service.Upload(f.ctx, account, started.Session.ID, Passport, SidePassport, syntheticPhoto(t)); err != nil {
+		t.Fatalf("upload: %v", err)
+	}
+	sent, err := service.Submit(f.ctx, account, started.Session.ID)
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	return sent
+}
+
+func TestNativeIdentityVerifiedPersonCanUpdateTheirID(t *testing.T) {
 	f := newFixture(t)
 	ids := f.accounts(t, 2)
 	guest, reviewer := ids[0], ids[1]
 	f.makeAdmin(t, reviewer)
 	service := NewService(f.store, f.objects, scriptedReader{})
-	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
-	if err != nil {
-		t.Fatal(err)
+	decide := func(t *testing.T, session Session, action Action, reason DecisionReason) {
+		t.Helper()
+		if _, err := service.Decide(f.ctx, reviewer, session.ID, action, reason); err != nil {
+			t.Fatalf("%s: %v", action, err)
+		}
 	}
-	if _, _, err := service.Upload(f.ctx, guest, started.Session.ID, Passport, SidePassport, syntheticPhoto(t)); err != nil {
-		t.Fatal(err)
+	first := f.sendPassport(t, service, guest)
+	decide(t, first, ActionApprove, DecisionDocumentReviewed)
+
+	rejected := f.sendPassport(t, service, guest)
+	if !f.passedVerification(t, guest) {
+		t.Fatal("sending a new ID dropped the earlier verification")
 	}
-	if _, err := service.Submit(f.ctx, guest, started.Session.ID); err != nil {
-		t.Fatal(err)
+	decide(t, rejected, ActionReject, DecisionUnreadable)
+	if !f.passedVerification(t, guest) {
+		t.Fatal("a rejected update dropped the earlier verification")
 	}
-	if _, err := service.Decide(f.ctx, reviewer, started.Session.ID, ActionApprove, DecisionDocumentReviewed); err != nil {
-		t.Fatal(err)
+
+	updated := f.sendPassport(t, service, guest)
+	decide(t, updated, ActionApprove, DecisionDocumentReviewed)
+	if !f.passedVerification(t, guest) {
+		t.Fatal("an approved update left the guest unverified")
 	}
-	if _, err := service.Start(f.ctx, guest, true, PolicyVersion); !errors.Is(err, ErrAlreadyVerified) {
-		t.Fatalf("a current approval should block a new check: %v", err)
-	}
-	if _, err := f.admin.Exec(f.ctx, `UPDATE app.identity_sessions SET decided_at = now() - interval '400 days' WHERE id = $1`, started.Session.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := service.Start(f.ctx, guest, true, PolicyVersion); err != nil {
-		t.Fatalf("a stale approval must allow verifying again: %v", err)
+
+	decide(t, updated, ActionRevoke, DecisionRevokedByTeam)
+	if f.passedVerification(t, guest) {
+		t.Fatal("revoking the newest check left an earlier one passing")
 	}
 }
 

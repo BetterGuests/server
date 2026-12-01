@@ -56,7 +56,7 @@ approval (see `VERIFICATION_ASSURANCE.md`).
 
 | Method and path | Body | Success | Errors |
 |---|---|---|---|
-| `POST /api/v1/identity/sessions` | `{"consent": true, "policy_version": "native-id-2026-11-29"}` | 201 `{"session", "handoff_token", "handoff_expires_at"}` | 422 consent missing or outdated policy; 409 already verified or a check is in review |
+| `POST /api/v1/identity/sessions` | `{"consent": true, "policy_version": "native-id-2026-11-29"}` | 201 `{"session", "handoff_token", "handoff_expires_at"}` | 422 consent missing or outdated policy; 409 a check is in review. A verified account may start again to update its ID; the earlier approval keeps counting until the new check is decided, and revoking a check revokes every approval on the account |
 | `POST /api/v1/identity/sessions/claim` | `{"token": "<from the QR fragment>"}` | 200 session | 410 expired, used, or another account's token |
 | `GET /api/v1/identity/sessions/{id}/status` | | 200 session | 404 not yours or unknown |
 | `POST /api/v1/identity/sessions/{id}/upload?side=front\|back\|passport&document_type=…` | raw JPEG or PNG, ≤ 12 MB | 200 `{"session", "quality"}` | 422 wrong side, unsupported or unreadable image, wrong dimensions; 413 too large; 409 document type changed or session not open |

@@ -276,8 +276,7 @@ func respond(w http.ResponseWriter, status int, value any, err error) {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, ErrUploadTooLarge):
 		writeError(w, http.StatusRequestEntityTooLarge, err.Error())
-	case errors.Is(err, ErrInvalidTransition), errors.Is(err, ErrDocumentChanged), errors.Is(err, ErrAlreadyVerified),
-		errors.Is(err, ErrDocumentsUnloaded):
+	case errors.Is(err, ErrInvalidTransition), errors.Is(err, ErrDocumentChanged), errors.Is(err, ErrDocumentsUnloaded):
 		writeError(w, http.StatusConflict, rootMessage(err))
 	case IsRefused(err):
 		writeError(w, http.StatusConflict, "that step isn't allowed now")
@@ -289,7 +288,7 @@ func respond(w http.ResponseWriter, status int, value any, err error) {
 
 // rootMessage keeps user-facing text to the package's own sentences.
 func rootMessage(err error) string {
-	for _, known := range []error{ErrDocumentChanged, ErrAlreadyVerified, ErrDocumentsUnloaded} {
+	for _, known := range []error{ErrDocumentChanged, ErrDocumentsUnloaded} {
 		if errors.Is(err, known) {
 			return known.Error()
 		}

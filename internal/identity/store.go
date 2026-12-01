@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/BetterGuests/BetterGuests-Server/db"
-	"github.com/BetterGuests/BetterGuests-Server/internal/verification"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -121,16 +120,6 @@ func (store *PostgresStore) Start(ctx context.Context, accountID uuid.UUID, poli
 	now := store.now().UTC()
 	var started Started
 	err = db.WithUserTx(ctx, store.DB, accountID.String(), func(tx pgx.Tx) error {
-		var verified bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM app.identity_sessions s
-			JOIN app.identity_verifications v ON v.id = s.verification_id AND v.revoked_at IS NULL
-			WHERE s.account_id = $1 AND s.state = 'verified' AND s.decided_at > $2)`,
-			accountID, now.Add(-verification.ReverifyAfter)).Scan(&verified); err != nil {
-			return err
-		}
-		if verified {
-			return ErrAlreadyVerified
-		}
 		var busy bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM app.identity_sessions WHERE account_id = $1 AND state IN ('processing', 'manual_review'))`, accountID).Scan(&busy); err != nil {
 			return err
