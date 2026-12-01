@@ -15,25 +15,26 @@ import (
 )
 
 var (
-	ErrInvalidBooking       = errors.New("invalid booking")
-	ErrBookingOverlaps      = errors.New("listing is already booked for part of that date range")
-	ErrVerificationRequired = errors.New("a current ID verification is required to book")
-	ErrHostIDRequired       = errors.New("verify your ID again to approve bookings")
-	ErrBookingNotFound      = errors.New("booking not found")
-	ErrNotAwaitingApproval  = errors.New("booking is not awaiting approval")
-	ErrDeclineReasonTooLong = errors.New("a decline reason must be 500 characters or fewer")
-	ErrDeclineReasonContact = errors.New(contactinfo.Notice)
-	ErrNotCancellable       = errors.New("booking can no longer be cancelled")
-	ErrPaymentNotAuthorized = errors.New("the guest has not put a card on hold for this booking")
-	ErrCaptureFailed        = errors.New("the payment could not be completed")
-	ErrHoldReleased         = errors.New("the card hold was released, most likely because the guest cancelled")
-	ErrOwnListing           = errors.New("this is your own place, so block the dates instead of booking them")
-	ErrStayAlreadyStarted   = errors.New("the check-in date has passed, so this booking can no longer be approved")
-	ErrGuestBanned          = errors.New("this guest is suspended, so the booking cannot be approved")
-	ErrReleaseFailed        = errors.New("we could not release the card, so the booking was not cancelled")
-	ErrListingPaused        = errors.New("this listing is not taking bookings right now")
-	ErrTripOverlaps         = errors.New("you already have a trip on these dates")
-	ErrStayTooShort         = errors.New("this place needs a longer stay")
+	ErrInvalidBooking        = errors.New("invalid booking")
+	ErrBookingOverlaps       = errors.New("listing is already booked for part of that date range")
+	ErrVerificationRequired  = errors.New("a current ID verification is required to book")
+	ErrHostIDRequired        = errors.New("verify your ID again to approve bookings")
+	ErrBookingNotFound       = errors.New("booking not found")
+	ErrNotAwaitingApproval   = errors.New("booking is not awaiting approval")
+	ErrDeclineReasonTooLong  = errors.New("a decline reason must be 500 characters or fewer")
+	ErrDeclineReasonContact  = errors.New(contactinfo.Notice)
+	ErrNotCancellable        = errors.New("booking can no longer be cancelled")
+	ErrPaymentNotAuthorized  = errors.New("the guest has not put a card on hold for this booking")
+	ErrCaptureFailed         = errors.New("the payment could not be completed")
+	ErrHoldReleased          = errors.New("the card hold was released, most likely because the guest cancelled")
+	ErrOwnListing            = errors.New("this is your own place, so block the dates instead of booking them")
+	ErrStayAlreadyStarted    = errors.New("the check-in date has passed, so this booking can no longer be approved")
+	ErrGuestBanned           = errors.New("this guest is suspended, so the booking cannot be approved")
+	ErrReleaseFailed         = errors.New("we could not release the card, so the booking was not cancelled")
+	ErrListingPaused         = errors.New("this listing is not taking bookings right now")
+	ErrTripOverlaps          = errors.New("you already have a trip on these dates")
+	ErrStayTooShort          = errors.New("this place needs a longer stay")
+	ErrTooManyUnpaidRequests = errors.New("finish paying for your other booking requests, or let them expire, before making another")
 	// ErrBookingRefused is deliberately vague: it covers an account linked to
 	// a banned one, and says nothing about whose.
 	ErrBookingRefused = errors.New("we couldn't approve this booking automatically; contact support and a person will review it")
@@ -464,6 +465,12 @@ func (service *BookingService) refuseAgainstListingRules(ctx context.Context, gu
 	}
 	if input.StartsOn.Before(today) {
 		return fmt.Errorf("%w: starts_on cannot be in the past", ErrInvalidBooking)
+	}
+	if input.StartsOn.After(today.AddDate(0, 0, MaxDaysAhead)) {
+		return fmt.Errorf("%w: starts_on cannot be more than %d days ahead", ErrInvalidBooking, MaxDaysAhead)
+	}
+	if rules.UnpaidRequests >= MaxUnpaidRequests {
+		return ErrTooManyUnpaidRequests
 	}
 	if nights := int(input.EndsOn.Sub(input.StartsOn) / (24 * time.Hour)); nights < rules.MinimumNights {
 		return fmt.Errorf("%w: at least %d nights", ErrStayTooShort, rules.MinimumNights)

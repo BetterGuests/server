@@ -138,7 +138,7 @@ func (stub *photoObjectsStub) Remove(_ context.Context, key string) error {
 
 func mediaHarness() (*ListingService, *mediaStoreStub, *photoObjectsStub, uuid.UUID) {
 	store := &mediaStoreStub{owner: uuid.New(), setup: Setup{Status: Draft}}
-	objects := &photoObjectsStub{info: ObjectInfo{Size: 2048, ContentType: "image/jpeg"}}
+	objects := &photoObjectsStub{info: ObjectInfo{Size: 2048, ContentType: "image/jpeg"}, content: tinyJPEG()}
 	service := NewListingService(nil).WithMedia(store, objects)
 	service.inBackground = func(work func()) { work() }
 	return service, store, objects, uuid.New()

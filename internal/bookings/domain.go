@@ -111,6 +111,12 @@ type PaymentHold interface {
 }
 
 type ListingRules struct {
-	TimeZone      string
-	MinimumNights int
+	TimeZone       string
+	MinimumNights  int
+	UnpaidRequests int
 }
+
+const (
+	MaxDaysAhead      = 365
+	MaxUnpaidRequests = 5
+)

@@ -1,6 +1,7 @@
 package listings
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/chores"
 	"github.com/BetterGuests/BetterGuests-Server/internal/contactinfo"
+	"github.com/BetterGuests/BetterGuests-Server/internal/photoclean"
 	"github.com/BetterGuests/BetterGuests-Server/internal/stays"
 	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
@@ -259,7 +261,7 @@ var (
 	ErrPriceRequired         = errors.New("set a nightly price before publishing")
 	ErrPhotoRequired         = errors.New("add at least 5 photos before publishing")
 	ErrUploadsDisabled       = errors.New("photo uploads are not available")
-	ErrPhotoRejected         = errors.New("photo must be a JPEG, PNG or WebP image up to 10 MB")
+	ErrPhotoRejected         = errors.New("photo must be a still JPEG, PNG or WebP image up to 10 MB")
 	ErrPhotoNotAllowed       = errors.New("that photo cannot be used")
 	ErrPhotoCheckFailed      = errors.New("we could not check that photo right now, try again")
 	ErrPhotoTooLargeToCheck  = errors.New("photo must be 7 MB or smaller")
@@ -608,6 +610,17 @@ func (service *ListingService) AddPhoto(ctx context.Context, hostID, listingID u
 	if err != nil {
 		return Setup{}, fmt.Errorf("%w: read upload: %w", ErrPhotoCheckFailed, err)
 	}
+	cleaned, err := photoclean.Clean(data)
+	if err != nil {
+		service.discard(ctx, key)
+		return Setup{}, ErrPhotoRejected
+	}
+	if !bytes.Equal(cleaned, data) {
+		if err := service.objects.Write(ctx, key, info.ContentType, cleaned); err != nil {
+			return Setup{}, fmt.Errorf("%w: store cleaned photo: %w", ErrPhotoCheckFailed, err)
+		}
+		data = cleaned
+	}
 	fingerprint := fingerprintOf(data)
 	if service.alreadyListed(ctx, fingerprint, current.Photos) {
 		service.discard(ctx, key)
@@ -783,6 +796,10 @@ func (service *ListingService) screenedCopy(ctx context.Context, listingID uuid.
 	contentType := http.DetectContentType(data)
 	extension, allowed := allowedPhotoTypes[contentType]
 	if !allowed {
+		return "", ErrPhotoRejected
+	}
+	data, err = photoclean.Clean(data)
+	if err != nil {
 		return "", ErrPhotoRejected
 	}
 	refusal, err := service.screener.Screen(ctx, data, contentType)

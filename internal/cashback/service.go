@@ -1,6 +1,7 @@
 package cashback
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/chores"
 	"github.com/BetterGuests/BetterGuests-Server/internal/contactinfo"
+	"github.com/BetterGuests/BetterGuests-Server/internal/photoclean"
 	"github.com/google/uuid"
 )
 
@@ -230,6 +232,9 @@ func (service *CashbackService) SubmitPhoto(ctx context.Context, guestID, bookin
 		service.discard(ctx, photoKey)
 		return Submission{}, ErrPhotoRejected
 	}
+	if err := service.cleanUpload(ctx, photoKey, info.ContentType); err != nil {
+		return Submission{}, err
+	}
 	now := service.now().UTC()
 	saved, err := service.store.SaveSubmission(ctx, Submission{
 		ID:        service.newID(),
@@ -245,6 +250,28 @@ func (service *CashbackService) SubmitPhoto(ctx context.Context, guestID, bookin
 		return Submission{}, err
 	}
 	return service.signed(ctx, saved), nil
+}
+
+func (service *CashbackService) cleanUpload(ctx context.Context, key, contentType string) error {
+	data, err := service.objects.Read(ctx, key, maxPhotoBytes)
+	if err != nil {
+		return fmt.Errorf("read uploaded photo: %w", err)
+	}
+	if contentMatches(data[:min(len(data), sniffBytes)], "image/heic") {
+		return nil
+	}
+	cleaned, err := photoclean.Clean(data)
+	if err != nil {
+		service.discard(ctx, key)
+		return ErrPhotoRejected
+	}
+	if bytes.Equal(cleaned, data) {
+		return nil
+	}
+	if err := service.objects.Write(ctx, key, contentType, cleaned); err != nil {
+		return fmt.Errorf("store cleaned photo: %w", err)
+	}
+	return nil
 }
 
 func (service *CashbackService) signed(ctx context.Context, submission Submission) Submission {
@@ -694,6 +721,9 @@ func (service *CashbackService) requireUploadedExamples(ctx context.Context, cur
 			if _, allowed := examplePhotoTypes[info.ContentType]; !allowed || info.Size <= 0 || info.Size > maxPhotoBytes {
 				service.discard(ctx, chore.PhotoKey)
 				return ErrPhotoRejected
+			}
+			if err := service.cleanUpload(ctx, chore.PhotoKey, info.ContentType); err != nil {
+				return err
 			}
 		}
 	}

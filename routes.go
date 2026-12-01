@@ -234,7 +234,7 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 		// Native ID check (docs/identity/API_REFERENCE.md). Mounted only when
 		// IDENTITY_SERVICE_URL is set; every call is forwarded, signed, to the
 		// private identity-verification service.
-		api.Handle("POST /api/v1/identity/sessions", perAccountFunc(idSessionBudget, deps.identity.Start))
+		api.Handle("POST /api/v1/identity/sessions", perAccount(idSessionBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.identity.Start))))
 		api.Handle("POST /api/v1/identity/sessions/claim", perAccountFunc(idClaimBudget, deps.identity.Claim))
 		api.HandleFunc("GET /api/v1/identity/sessions/{session_id}/status", deps.identity.SessionStatus)
 		api.Handle("POST /api/v1/identity/sessions/{session_id}/upload", perAccountFunc(idUploadBudget, deps.identity.Upload))

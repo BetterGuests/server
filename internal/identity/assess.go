@@ -58,6 +58,9 @@ func Assess(kind DocumentType, qualities []Quality, license LicenseFacts, passpo
 			break
 		}
 		outcome.Assurance = AssuranceDocumentReadable
+		if underAge(license.BirthDate, today) {
+			add(ReasonUnderAge)
+		}
 		// Nothing read from a license barcode is kept, not even the issuing
 		// state or expiry month: California Civil Code 1798.90.1(a)(3) bars
 		// retaining electronically read license data beyond the permitted
@@ -74,7 +77,7 @@ func Assess(kind DocumentType, qualities []Quality, license LicenseFacts, passpo
 		if !license.ExpiresOn.IsZero() && license.ExpiresOn.Before(today) {
 			add(ReasonDocumentExpired)
 		}
-		if consistent && !slices.Contains(outcome.Reasons, ReasonDocumentExpired) {
+		if consistent && !slices.Contains(outcome.Reasons, ReasonDocumentExpired) && !slices.Contains(outcome.Reasons, ReasonUnderAge) {
 			outcome.Assurance = AssuranceFormatValidated
 		}
 	case Passport:
@@ -85,6 +88,9 @@ func Assess(kind DocumentType, qualities []Quality, license LicenseFacts, passpo
 		}
 		outcome.Assurance = AssuranceDocumentReadable
 		mrz := passport.MRZ
+		if underAge(mrz.BirthDate, today) {
+			add(ReasonUnderAge)
+		}
 		outcome.IssuingCountry = upperLetters(mrz.IssuingState, 3)
 		outcome.DocumentExpires = monthOf(mrz.ExpiresOn)
 		outcome.Signals["mrz_checks_pass"] = mrz.ChecksPass()
@@ -95,7 +101,7 @@ func Assess(kind DocumentType, qualities []Quality, license LicenseFacts, passpo
 		if !mrz.ExpiresOn.IsZero() && mrz.ExpiresOn.Before(today) {
 			add(ReasonDocumentExpired)
 		}
-		if mrz.ChecksPass() && !slices.Contains(outcome.Reasons, ReasonDocumentExpired) {
+		if mrz.ChecksPass() && !slices.Contains(outcome.Reasons, ReasonDocumentExpired) && !slices.Contains(outcome.Reasons, ReasonUnderAge) {
 			outcome.Assurance = AssuranceFormatValidated
 		}
 	default:
@@ -105,6 +111,10 @@ func Assess(kind DocumentType, qualities []Quality, license LicenseFacts, passpo
 		outcome.Reasons = []ReviewReason{}
 	}
 	return outcome
+}
+
+func underAge(born, today time.Time) bool {
+	return !born.IsZero() && !born.After(today) && born.AddDate(adultAge, 0, 0).After(today)
 }
 
 func monthOf(day time.Time) *time.Time {

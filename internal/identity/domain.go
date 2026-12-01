@@ -119,7 +119,10 @@ const (
 	ReasonQualityLow          ReviewReason = "quality_low"
 	ReasonProcessingError     ReviewReason = "processing_error"
 	ReasonUnsupportedDocument ReviewReason = "unsupported_document"
+	ReasonUnderAge            ReviewReason = "under_age"
 )
+
+const adultAge = 18
 
 // DecisionReason values match the database CHECK on decision_reason.
 type DecisionReason string

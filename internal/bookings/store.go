@@ -48,9 +48,12 @@ func (store *PostgresBookingStore) ListingRules(ctx context.Context, actingUserI
 	err := db.WithUserTx(ctx, store.DB, actingUserID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
 			SELECT l.time_zone,
-			       COALESCE((SELECT r.minimum_nights FROM app.listing_night_rates r WHERE r.listing_id = l.id AND r.night = $2), l.minimum_nights)
+			       COALESCE((SELECT r.minimum_nights FROM app.listing_night_rates r WHERE r.listing_id = l.id AND r.night = $2), l.minimum_nights),
+			       (SELECT count(*) FROM app.bookings b
+			        WHERE b.guest_id = app.current_user_id() AND b.status = 'requested'
+			          AND NOT EXISTS (SELECT 1 FROM app.payments p WHERE p.booking_id = b.id AND p.status IN ('authorized', 'succeeded')))
 			FROM app.listings l WHERE l.id = $1`, listingID, arrival,
-		).Scan(&rules.TimeZone, &rules.MinimumNights)
+		).Scan(&rules.TimeZone, &rules.MinimumNights, &rules.UnpaidRequests)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ListingRules{}, ErrListingPaused
