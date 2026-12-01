@@ -32,7 +32,7 @@ before relying on it.
 | Illinois driver's-license law (625 ILCS 5/6-117.1) | Yes | Met by design: no license data stored, photos deleted after review |
 | Illinois PIPA (815 ILCS 530) | Yes | Security and breach-notice duties; operational |
 | California Civ. Code 1798.90.1 (license "swipe" law) | Yes, if Californians use a California license | Purpose fits; no barcode data kept (this PR) |
-| Texas Transp. Code 521.126 | Yes, for Texas licenses | Identity-verification exception covers reading; no database kept (this PR) |
+| Texas Transp. Code 521.126 | Yes, for Texas licenses | Barcode never read (BARCODE_STATES.md). The (e)(1) exception reads "identification verification of an individual or check verification at the point of sale for a purchase of a good or service by check", so it may not cover an online booking; the separate database bar in (b)(2) applies either way |
 | CCPA/CPRA | Probably not yet (revenue threshold) | Re-check as the company grows |
 | Colorado biometric amendment (HB24-1130) | No for native (no biometrics) | Vendor checks: check |
 | Washington My Health My Data Act | No for native (no biometrics) | **Vendor selfie checks: check** |
