@@ -4,8 +4,9 @@
 > Prepared 30 Nov 2026 for the `IDENTITY_FACE_MATCH` feature. **Decision (30 Nov
 > 2026): the selfie comparison is off in every state, Arizona included.** Server
 > #35 locks it off in code (`selfieCheckAllowed = false`), whatever
-> `IDENTITY_FACE_MATCH` says. Before #35 is deployed, production still has it on
-> for Arizona; set `IDENTITY_FACE_MATCH=false` now. This assessment applies only
+> `IDENTITY_FACE_MATCH` says. Production was switched off on 1 Dec 2026
+> (`IDENTITY_FACE_MATCH=false` on the identity-verification service; before
+> that it ran for Arizona only). This assessment applies only
 > if it is ever turned on again. State privacy laws that cover biometric data as "sensitive data"
 > require an assessment like this before processing it (for example Va. Code
 > 59.1-580, Conn. Gen. Stat. 42-522, Or. Rev. Stat. 646A.586, and the
