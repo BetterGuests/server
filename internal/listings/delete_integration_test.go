@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/BetterGuests/BetterGuests-Server/db/dbtest"
 	"github.com/google/uuid"
 )
 
@@ -13,7 +14,7 @@ func TestHostCanDeleteOnlyAnUntouchedListing(t *testing.T) {
 		t.Helper()
 		listing, err := service.CreateListing(ctx, signedUpHost(t, ctx, service), CreateListingInput{
 			Title: "Delete House", Description: "A complete listing used by the delete integration test.",
-			Address: Address{Line1: uuid.NewString()[:8] + " Delete Way", City: "Phoenix", CountryCode: "US", Latitude: 33.4, Longitude: -112.1},
+			Address: Address{Line1: dbtest.UniqueStreetCode()[:8] + " Delete Way", City: "Phoenix", CountryCode: "US", Latitude: 33.4, Longitude: -112.1},
 			Type:    EntirePlace, PropertyType: House, MaxGuests: 4, MinimumAgeToBook: 21, Bedrooms: 2, Beds: 2, Bathrooms: 1.5,
 		})
 		if err != nil {

@@ -43,7 +43,7 @@ func TestTheTeamFeedShowsBookingsAndPaymentsOnlyToAdmins(t *testing.T) {
 	dbtest.SignUp(t, ctx, pool, host, guest, admin)
 	listing, err := listings.NewListingService(listings.NewPostgresListingStore(pool)).CreateListing(ctx, host, listings.CreateListingInput{
 		Title: "Feed House", Description: "A complete listing used by the team feed integration test.",
-		Address: listings.Address{Line1: "1 Feed Way " + uuid.NewString(), City: "Phoenix", CountryCode: "US", Latitude: 33.45, Longitude: -112.07},
+		Address: listings.Address{Line1: "1 Feed Way " + dbtest.UniqueStreetCode(), City: "Phoenix", CountryCode: "US", Latitude: 33.45, Longitude: -112.07},
 		Type:    listings.EntirePlace, PropertyType: listings.House, MaxGuests: 4,
 		MinimumAgeToBook: 21, Bedrooms: 2, Beds: 2, Bathrooms: 1,
 		Amenities: []listings.Amenity{listings.WiFi},
