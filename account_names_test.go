@@ -187,3 +187,15 @@ func TestProvisioningFailureSkipsNameLookup(t *testing.T) {
 		t.Fatal("no name lookup may happen for a failed provision")
 	}
 }
+
+func TestAPhoneNumberUsedAsANameIsNotStored(t *testing.T) {
+	names := &namesStub{stored: make(chan string, 1)}
+	fetcher := &fetcherStub{name: "Text 865-555-1234"}
+	provisioner := newNamingProvisioner(provisionerStub{id: uuid.New()}, fetcher, names)
+
+	provisioner.remember(uuid.New(), "user_1")
+
+	if len(names.stored) != 0 {
+		t.Fatalf("stored profile %q", <-names.stored)
+	}
+}
