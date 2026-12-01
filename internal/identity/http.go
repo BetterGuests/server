@@ -267,13 +267,12 @@ func respond(w http.ResponseWriter, status int, value any, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		writeError(w, http.StatusNotFound, ErrNotFound.Error())
-	case errors.Is(err, ErrFaceLocationRequired), errors.Is(err, ErrFaceAdultsOnly):
-		writeError(w, http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, ErrNotReviewer), errors.Is(err, ErrOwnReview):
 		writeError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, ErrHandoffInvalid), errors.Is(err, ErrHandoffAccount):
 		writeError(w, http.StatusGone, ErrHandoffInvalid.Error())
-	case errors.Is(err, ErrConsentRequired), errors.Is(err, ErrPolicyOutdated), errors.Is(err, ErrUnknownDocument),
+	case errors.Is(err, ErrConsentRequired), errors.Is(err, ErrPolicyOutdated),
+		errors.Is(err, ErrFaceLocationRequired), errors.Is(err, ErrFaceAdultsOnly), errors.Is(err, ErrUnknownDocument),
 		errors.Is(err, ErrWrongSide), errors.Is(err, ErrSidesMissing), errors.Is(err, ErrDecisionReason),
 		errors.Is(err, ErrSideNotOffered), errors.Is(err, ErrBiometricConsent), errors.Is(err, ErrSelfieMissing),
 		errors.Is(err, ErrUnsupportedImage), errors.Is(err, ErrImageDimensions), errors.Is(err, ErrImageCorrupt):
