@@ -22,7 +22,8 @@ import (
 //   - TX: Transp. Code 521.126: accessing or using electronically read
 //     license data is an offense outside listed exceptions, even unstored.
 //   - VA: Va. Code 59.1-443.3: scanning only for listed purposes; waivers void.
-//   - OR: ORS 807.750: private right of action, $1,000+ per violation.
+//   - OR: ORS 807.750: private right of action, $5,000+ per violation
+//     (raised from $1,000 by SB 1005, 2025), up to treble if willful.
 //   - NE: Neb. Rev. Stat. 60-4,111.01: compiling or preserving a license's
 //     machine-readable data is a felony; a stored back image could count.
 //
