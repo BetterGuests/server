@@ -448,7 +448,10 @@ func TestReviewFixes(t *testing.T) {
 		w.checks.mu.Lock()
 		w.checks.verified[guest] = uuid.New()
 		w.checks.mu.Unlock()
-		decision, err := w.service.Requirements(w.ctx, guest, w.listing, time.Now().AddDate(0, 0, 1), time.Now().AddDate(0, 0, 3))
+		// Tomorrow in the listing's time zone: a UTC date is a day further
+		// out every evening in Chicago, which fell outside the trigger.
+		tomorrow := time.Now().In(chicago()).AddDate(0, 0, 1)
+		decision, err := w.service.Requirements(w.ctx, guest, w.listing, tomorrow, tomorrow.AddDate(0, 0, 2))
 		if err != nil || decision.Level != trust.LevelIDCheck {
 			t.Fatalf("decision = %+v, %v", decision, err)
 		}
