@@ -3,9 +3,11 @@
 > Persona and Stripe Identity were removed on 29 November 2026
 > (`VENDOR_REMOVAL.md`). Passages about them describe the system before that.
 
-> **Selfie comparison** (`IDENTITY_FACE_MATCH`, added 29 Nov 2026) is **off by default,
-> not deployed and not legally reviewed**. Unless a passage names it, statements here
-> describe the check with that flag off. See `BIPA_ASSESSMENT.md` § 6.
+> **Selfie comparison: off in every state, Arizona included** (decision of 30 Nov
+> 2026). The code ignores `IDENTITY_FACE_MATCH=true` (`selfieCheckAllowed = false`
+> in `cmd/identity/main.go`), so everyone gets the ID-only check. Passages about the
+> selfie describe what would apply if it were ever turned on, which takes a code
+> change and a lawyer's sign-off. See `FACE_MATCH_REGIONS.md`.
 
 > **Document status**
 >
@@ -157,7 +159,7 @@ that would make an invalid transition is refused.
 
 | Step | What happens |
 |---|---|
-| Consent | `GET …/requirements` names the policy version. With the flag on and a listed state it also offers `native-id-face-2026-11-29`; the person chooses, and the document-only check stays available |
+| Consent | `GET …/requirements` names the policy version. With the flag on and a listed state it also offers `native-id-face-2026-11-30`; the person chooses, and the document-only check stays available |
 | Upload | A fourth side, `selfie`, for every document type. Accepted only with the flag on and a session that recorded the biometric version (service, store and row-level security each check). Same intake, bucket, key pattern and deletion as document photos |
 | Submit | The selfie is required. After the document checks, the license front or passport page is compared with the selfie, inside the same 20-second deadline |
 | Result | `face_status`, `face_score` (3 decimals) and `face_several_in_selfie` on the session. Shown only in the admin review item |

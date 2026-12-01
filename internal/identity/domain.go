@@ -10,7 +10,7 @@ import (
 
 const PolicyVersion = "native-id-2026-11-29"
 
-const BiometricPolicyVersion = "native-id-face-2026-11-29"
+const BiometricPolicyVersion = "native-id-face-2026-11-30"
 
 const SuggestedFaceThreshold = 0.363
 

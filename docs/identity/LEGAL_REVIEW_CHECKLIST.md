@@ -1,8 +1,10 @@
 # Release gates and legal review checklist
 
-> **Selfie comparison** (`IDENTITY_FACE_MATCH`, added 29 Nov 2026) is **off by default,
-> not deployed and not legally reviewed**. Unless a passage names it, statements here
-> describe the check with that flag off. See `BIPA_ASSESSMENT.md` § 6.
+> **Selfie comparison: off in every state, Arizona included** (decision of 30 Nov
+> 2026). The code ignores `IDENTITY_FACE_MATCH=true` (`selfieCheckAllowed = false`
+> in `cmd/identity/main.go`), so everyone gets the ID-only check. Passages about the
+> selfie describe what would apply if it were ever turned on, which takes a code
+> change and a lawyer's sign-off. See `FACE_MATCH_REGIONS.md`.
 
 > **Document status**
 >
@@ -80,8 +82,8 @@ checked by the named owner. Engineering can't check legal gates.
    a vendor check that includes selfie matching?
 10. **Appeals.** Is starting a new check enough, or is a formal appeal record
     required?
-11. **Face score.** Is it biometric information, and must it be erased at the
-    decision instead of after account deletion or 3 years?
+11. **Face score.** Is it biometric information? It is now erased at the
+    decision (migration 00098); confirm that is enough.
 12. **Release.** What wording and form satisfies § 15(b), and what must happen
     when someone withdraws it?
 13. **Bystanders.** Faces other than the person's are detected in memory; what
