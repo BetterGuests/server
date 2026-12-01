@@ -460,6 +460,29 @@ func TestReviewFixes(t *testing.T) {
 		}
 	})
 
+	t.Run("the database refuses an ID-check booking on a revoked, rejected or old check", func(t *testing.T) {
+		for name, spoil := range map[string]string{
+			"revoked":  `UPDATE app.identity_verifications SET revoked_at = now() WHERE id = $1`,
+			"rejected": `UPDATE app.identity_verifications SET review_state = 'rejected' WHERE id = $1`,
+			"expired":  `UPDATE app.identity_verifications SET last_event_at = now() - interval '366 days' WHERE id = $1`,
+			"failed":   `UPDATE app.identity_verifications SET status = 'failed' WHERE id = $1`,
+		} {
+			guest := w.account()
+			w.basics(guest, uniquePhone())
+			verification := w.checks.pass(t, w, guest)
+			w.sql(spoil, verification)
+			err := db.WithUserTx(w.ctx, w.pool, guest.String(), func(tx pgx.Tx) error {
+				start := time.Now().AddDate(0, 0, 70)
+				_, err := tx.Exec(w.ctx, `INSERT INTO app.bookings (id, listing_id, guest_id, status, starts_on, ends_on, created_at, verification_id, verification_level)
+					VALUES ($1, $2, $3, 'requested', $4, $5, now(), $6, 'id_check')`, uuid.New(), w.listing, guest, start, start.AddDate(0, 0, 2), verification)
+				return err
+			})
+			if err == nil {
+				t.Fatalf("%s: the database accepted an ID-check booking on a check that doesn't count", name)
+			}
+		}
+	})
+
 	t.Run("an ID-check booking can't borrow another account's verification", func(t *testing.T) {
 		owner, borrower := w.account(), w.account()
 		w.basics(borrower, uniquePhone())

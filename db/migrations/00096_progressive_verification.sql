@@ -118,9 +118,15 @@ CREATE POLICY bookings_insert_progressive ON app.bookings
             EXISTS (SELECT 1 FROM app.account_identifiers i
                     WHERE i.account_id = guest_id AND i.kind = 'phone')
             AND EXISTS (SELECT 1 FROM app.guest_agreements a WHERE a.account_id = guest_id)
+            -- The same "current" rule as the app (verification/store.go
+            -- passedVerification + ReverifyAfter): passed, not revoked, not
+            -- rejected on review, and under a year old.
             AND (verification_level = 'basic' OR EXISTS (
                 SELECT 1 FROM app.identity_verifications v
-                WHERE v.id = verification_id AND v.account_id = guest_id))
+                WHERE v.id = verification_id AND v.account_id = guest_id
+                  AND v.status = 'completed' AND v.revoked_at IS NULL
+                  AND (v.review_state IS NULL OR v.review_state = 'cleared')
+                  AND COALESCE(v.last_event_at, v.updated_at) > now() - interval '365 days'))
         )
     );
 
