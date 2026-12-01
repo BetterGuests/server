@@ -114,11 +114,12 @@ func (handler *HTTPHandler) start(w http.ResponseWriter, r *http.Request, accoun
 		Consent       bool   `json:"consent"`
 		PolicyVersion string `json:"policy_version"`
 		State         string `json:"state"`
+		CurrentState  string `json:"current_state"`
 	}
 	if !decodeJSON(w, body, &input) {
 		return
 	}
-	started, err := handler.service.Start(r.Context(), account, input.Consent, input.PolicyVersion, input.State)
+	started, err := handler.service.StartAt(r.Context(), account, input.Consent, input.PolicyVersion, input.State, input.CurrentState)
 	respond(w, http.StatusCreated, started, err)
 }
 
@@ -266,6 +267,8 @@ func respond(w http.ResponseWriter, status int, value any, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		writeError(w, http.StatusNotFound, ErrNotFound.Error())
+	case errors.Is(err, ErrFaceLocationRequired), errors.Is(err, ErrFaceAdultsOnly):
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, ErrNotReviewer), errors.Is(err, ErrOwnReview):
 		writeError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, ErrHandoffInvalid), errors.Is(err, ErrHandoffAccount):

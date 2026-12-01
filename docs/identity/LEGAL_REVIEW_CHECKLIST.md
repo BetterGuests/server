@@ -80,8 +80,8 @@ checked by the named owner. Engineering can't check legal gates.
    a vendor check that includes selfie matching?
 10. **Appeals.** Is starting a new check enough, or is a formal appeal record
     required?
-11. **Face score.** Is it biometric information, and must it be erased at the
-    decision instead of after account deletion or 3 years?
+11. **Face score.** Is it biometric information? It is now erased at the
+    decision (migration 00098); confirm that is enough.
 12. **Release.** What wording and form satisfies § 15(b), and what must happen
     when someone withdraws it?
 13. **Bystanders.** Faces other than the person's are detected in memory; what

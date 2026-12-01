@@ -60,7 +60,7 @@ Variables:
 | `IDENTITY_AUDIT_RETENTION_DAYS` | leave unset (default 365; allowed 365–3650) |
 | `PORT` | set by Railway |
 | `IDENTITY_FACE_MATCH` | leave unset (off). `true` turns on selfie comparison; **not before the legal gates** |
-| `IDENTITY_FACE_MATCH_STATES` | required when the flag is on: the two-letter US states counsel has cleared, e.g. `CA,NY`. Everyone else gets the document-only check |
+| `IDENTITY_FACE_MATCH_STATES` | required when the flag is on: the two-letter US states counsel has cleared, e.g. `CA,NY`. CO, IL, MD, OR, TX and WA are refused at startup. The selfie is offered only when the person lives in and is now in a listed state and has confirmed they are 18 or older. Everyone else gets the document-only check |
 | `IDENTITY_FACE_MODEL_DIR` | leave unset; the models are built into the binary. For local runs only |
 
 Don't give this service `S3_*`, Stripe, Persona, Clerk, Resend or PMS keys.
