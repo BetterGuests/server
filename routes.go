@@ -92,6 +92,7 @@ func routes(deps routeDeps) http.Handler {
 	deps.mountVerification(mux)
 	deps.mountPayments(mux)
 	deps.mountPublicListings(mux)
+	deps.mountFeatures(mux)
 	deps.mountSearchAssist(mux)
 	deps.mountNearby(mux)
 	deps.mountAvailability(mux)
@@ -130,6 +131,10 @@ func (deps routeDeps) mountPublicListings(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/listings", deps.listings.ListListings)
 	mux.HandleFunc("GET /api/v1/listings/{listing_id}", deps.listings.GetListing)
 	mux.HandleFunc("GET /api/v1/listings/{listing_id}/cover", deps.listings.Cover)
+}
+
+func (deps routeDeps) mountFeatures(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/features", deps.features)
 }
 
 func (deps routeDeps) mountSearchAssist(mux *http.ServeMux) {

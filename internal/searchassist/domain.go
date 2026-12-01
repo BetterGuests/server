@@ -14,6 +14,7 @@ const (
 	searchRetries    = 1
 	searchDeadline   = 15 * time.Second
 	workspaceHeader  = "anthropic-workspace-id"
+	toggleVariable   = "SMART_SEARCH_ENABLED"
 	maxQueryRunes    = 300
 	maxPlaceRunes    = 80
 	maxUnmatched     = 5

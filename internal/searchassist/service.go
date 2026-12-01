@@ -31,7 +31,8 @@ func ConfigFromLookup(lookup func(string) string) (Config, bool) {
 		APIKey:      strings.TrimSpace(lookup("ANTHROPIC_API_KEY")),
 		WorkspaceID: strings.TrimSpace(lookup("ANTHROPIC_WORKSPACE_ID")),
 	}
-	return config, config.APIKey != ""
+	switchedOn := strings.TrimSpace(lookup(toggleVariable)) == "true"
+	return config, switchedOn && config.APIKey != ""
 }
 
 func NewSearchAssistService(config Config, options ...option.RequestOption) *SearchAssistService {

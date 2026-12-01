@@ -103,7 +103,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 	if config, enabled := searchassist.ConfigFromLookup(os.Getenv); enabled {
 		searchAssistHandler = searchassist.NewHTTPHandler(searchassist.NewSearchAssistService(config))
 	} else {
-		slog.Warn("smart search is off: ANTHROPIC_API_KEY is not set")
+		slog.Warn("smart search is off: set SMART_SEARCH_ENABLED=true and ANTHROPIC_API_KEY to turn it on")
 	}
 
 	complianceService := compliance.NewComplianceService(compliance.NewPostgresComplianceStore(pool))
