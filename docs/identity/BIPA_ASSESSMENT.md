@@ -168,7 +168,7 @@ portrait.
 | § 15 | Built | Open |
 |---|---|---|
 | (a) public retention and destruction policy | Photos deleted after the decision; score, status and several-faces flag erased at the first cleanup after the decision (migration 00098), when the purpose is satisfied | **No public policy is published** (web #9 adds /biometric-policy). A legal hold suspends erasure. Backups |
-| (b) notice and written release before collection | A distinct policy version, `native-id-face-2026-11-29`, required before a selfie is accepted; version and time recorded | **The disclosure and release wording doesn't exist or isn't approved.** Whether a checkbox is a sufficient release. Withdrawal after submission has no route |
+| (b) notice and written release before collection | A distinct policy version, `native-id-face-2026-11-30`, required before a selfie is accepted; version and time recorded | **The disclosure and release wording doesn't exist or isn't approved.** Whether a checkbox is a sufficient release. Withdrawal after submission has no route |
 | (c) no profit | No sale or sharing in code | Policy statement and terms |
 | (d) no disclosure | No third party receives photos, templates or scores from this check; the bucket and database hosts process them | Processor terms |
 | (e) reasonable care | Isolated service, private bucket, audited views | Dedicated database role: the main API's role can read the score. Bucket encryption is a bucket setting, not verified. No independent security test |
