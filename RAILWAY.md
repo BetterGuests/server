@@ -165,7 +165,10 @@ The dashboard cannot override a value the config file sets.
   - `ANTHROPIC_API_KEY`: every new listing photo is sent to Claude, which
     refuses explicit, violent, hateful and unrelated images, personal documents
     and advertised contact details. Without the key photos are accepted
-    unscreened and the server logs a warning at startup
+    unscreened and the server logs a warning at startup. The same key powers
+    `POST /api/v1/search/interpret`, which sends what a guest typed in search
+    to Claude (30 searches an hour per IP, 2000 a day in all, counted per
+    server instance); without the key the route is not mounted
   - `PROOF_SCAN_ENABLED=true`: every proof of property is read for the
     host's name and the listing's address, and the review screen shows what
     was found. It is a hint for the admin, never an automatic decision. It

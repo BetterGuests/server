@@ -28,6 +28,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/realtime"
 	"github.com/BetterGuests/BetterGuests-Server/internal/reports"
 	"github.com/BetterGuests/BetterGuests-Server/internal/reviews"
+	"github.com/BetterGuests/BetterGuests-Server/internal/searchassist"
 	"github.com/BetterGuests/BetterGuests-Server/internal/settlements"
 	"github.com/BetterGuests/BetterGuests-Server/internal/stays"
 	"github.com/BetterGuests/BetterGuests-Server/internal/teamevents"
@@ -77,6 +78,7 @@ type routeDeps struct {
 	pms                 *pms.HTTPHandler
 	calendars           *calendars.HTTPHandler
 	calendarSync        backgroundJob
+	searchAssist        *searchassist.HTTPHandler
 }
 
 type backgroundJob interface {
@@ -90,6 +92,7 @@ func routes(deps routeDeps) http.Handler {
 	deps.mountVerification(mux)
 	deps.mountPayments(mux)
 	deps.mountPublicListings(mux)
+	deps.mountSearchAssist(mux)
 	deps.mountNearby(mux)
 	deps.mountAvailability(mux)
 	deps.mountRealtime(mux)
@@ -127,6 +130,13 @@ func (deps routeDeps) mountPublicListings(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/listings", deps.listings.ListListings)
 	mux.HandleFunc("GET /api/v1/listings/{listing_id}", deps.listings.GetListing)
 	mux.HandleFunc("GET /api/v1/listings/{listing_id}/cover", deps.listings.Cover)
+}
+
+func (deps routeDeps) mountSearchAssist(mux *http.ServeMux) {
+	if deps.searchAssist == nil {
+		return
+	}
+	mux.Handle("POST /api/v1/search/interpret", limitSearchAssist(deps.searchAssist.Interpret))
 }
 
 func (deps routeDeps) mountNearby(mux *http.ServeMux) {
