@@ -180,6 +180,12 @@ equally deep. A few are worth reading before you trust them blindly:
 - Only a listing's host can read or change its automatic messages
   (`app.listing_auto_messages`, forced row-level security). A listing holds at
   most 10.
+- A message with no listing applies to every listing its host has, including ones
+  added later. Only that host can read or change it, and a host holds at most 10.
+  A message on a listing replaces the host-wide message with the same timing for
+  that listing, so a guest never gets both.
+- A message that quotes the entry code waits for a listing whose guide has one,
+  so a guest is never sent an empty door message.
 - A message goes out only for a confirmed booking with a succeeded payment, no
   recorded checkout, and before checkout time. `post_auto_message` rechecks
   this, that the template is still enabled and unchanged, and posts it as the

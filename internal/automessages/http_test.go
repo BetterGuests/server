@@ -12,25 +12,26 @@ import (
 )
 
 type managerStub struct {
-	err   error
-	input Input
+	err       error
+	input     Input
+	listingID *uuid.UUID
 }
 
-func (stub *managerStub) Overview(context.Context, uuid.UUID, uuid.UUID) (Overview, error) {
+func (stub *managerStub) Overview(context.Context, uuid.UUID, *uuid.UUID) (Overview, error) {
 	return Overview{}, stub.err
 }
 
-func (stub *managerStub) Create(_ context.Context, _, _ uuid.UUID, input Input) (AutoMessage, error) {
-	stub.input = input
+func (stub *managerStub) Create(_ context.Context, _ uuid.UUID, listingID *uuid.UUID, input Input) (AutoMessage, error) {
+	stub.input, stub.listingID = input, listingID
 	return AutoMessage{}, stub.err
 }
 
-func (stub *managerStub) Update(_ context.Context, _, _, _ uuid.UUID, input Input) (AutoMessage, error) {
-	stub.input = input
+func (stub *managerStub) Update(_ context.Context, _ uuid.UUID, listingID *uuid.UUID, _ uuid.UUID, input Input) (AutoMessage, error) {
+	stub.input, stub.listingID = input, listingID
 	return AutoMessage{}, stub.err
 }
 
-func (stub *managerStub) Delete(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error {
+func (stub *managerStub) Delete(context.Context, uuid.UUID, *uuid.UUID, uuid.UUID) error {
 	return stub.err
 }
 
@@ -89,5 +90,27 @@ func TestHandlersMapFailuresToStatuses(t *testing.T) {
 				t.Fatalf("status %d, want %d: %s", response.Code, test.want, response.Body)
 			}
 		})
+	}
+}
+
+func TestRoutesWithoutAListingManageTheHostsOwnMessages(t *testing.T) {
+	const valid = `{"name":"Hi","trigger":"check_in_day","body":"Hello","private":false,"enabled":true}`
+	stub := &managerStub{}
+	handler := NewHTTPHandler(stub)
+	request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(valid))
+	request = request.WithContext(accounts.WithUserID(request.Context(), uuid.New()))
+	response := httptest.NewRecorder()
+	handler.Create(response, request)
+	if response.Code != http.StatusCreated || stub.listingID != nil {
+		t.Fatalf("status %d, listing %v", response.Code, stub.listingID)
+	}
+
+	listingID := uuid.New()
+	request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(valid))
+	request.SetPathValue("listing_id", listingID.String())
+	request = request.WithContext(accounts.WithUserID(request.Context(), uuid.New()))
+	handler.Create(httptest.NewRecorder(), request)
+	if stub.listingID == nil || *stub.listingID != listingID {
+		t.Fatalf("listing %v, want %s", stub.listingID, listingID)
 	}
 }

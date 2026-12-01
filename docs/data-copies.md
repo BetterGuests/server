@@ -45,7 +45,7 @@ A copy is safe when **both** of these hold:
 | `identity_fingerprints` | `account_id` | verification | yes | no update policy |
 | `identity_names` | `account_id` | verification | yes | yes (#15) |
 | `listing_arrival_guides` | `host_id` | listing | yes | yes (#15) |
-| `listing_auto_messages` | `host_id` | listing | yes | yes |
+| `listing_auto_messages` | `host_id` | listing (null for host-wide messages) | yes | yes |
 | `listing_calendar_blocks` | `host_id`, `listing_id` | feed, listing | yes, plus composite FK `(feed_id, listing_id)` | no update policy |
 | `listing_calendar_feeds` | `host_id` | listing | yes | key columns not updatable |
 | `listing_calendar_links` | `host_id` | listing | yes | key columns not updatable |

@@ -51,7 +51,7 @@ func (service *AutoMessageService) WithNudger(nudger Nudger) *AutoMessageService
 	return service
 }
 
-func (service *AutoMessageService) Overview(ctx context.Context, hostID, listingID uuid.UUID) (Overview, error) {
+func (service *AutoMessageService) Overview(ctx context.Context, hostID uuid.UUID, listingID *uuid.UUID) (Overview, error) {
 	overview, err := service.store.Overview(ctx, hostID, listingID)
 	if err != nil {
 		return Overview{}, err
@@ -63,7 +63,7 @@ func (service *AutoMessageService) Overview(ctx context.Context, hostID, listing
 	return overview, nil
 }
 
-func (service *AutoMessageService) Create(ctx context.Context, hostID, listingID uuid.UUID, input Input) (AutoMessage, error) {
+func (service *AutoMessageService) Create(ctx context.Context, hostID uuid.UUID, listingID *uuid.UUID, input Input) (AutoMessage, error) {
 	input, err := cleanInput(input)
 	if err != nil {
 		return AutoMessage{}, err
@@ -77,7 +77,7 @@ func (service *AutoMessageService) Create(ctx context.Context, hostID, listingID
 	return message, nil
 }
 
-func (service *AutoMessageService) Update(ctx context.Context, hostID, listingID, messageID uuid.UUID, input Input) (AutoMessage, error) {
+func (service *AutoMessageService) Update(ctx context.Context, hostID uuid.UUID, listingID *uuid.UUID, messageID uuid.UUID, input Input) (AutoMessage, error) {
 	input, err := cleanInput(input)
 	if err != nil {
 		return AutoMessage{}, err
@@ -91,7 +91,7 @@ func (service *AutoMessageService) Update(ctx context.Context, hostID, listingID
 	return message, nil
 }
 
-func (service *AutoMessageService) Delete(ctx context.Context, hostID, listingID, messageID uuid.UUID) error {
+func (service *AutoMessageService) Delete(ctx context.Context, hostID uuid.UUID, listingID *uuid.UUID, messageID uuid.UUID) error {
 	return service.store.Delete(ctx, hostID, listingID, messageID)
 }
 
@@ -185,6 +185,9 @@ func schedule(candidate Candidate, now time.Time) (time.Time, bool, error) {
 		sendAt = latest(sendAt, stays.ArrivalOpensAt(checkInAt, &candidate.ConfirmedAt))
 	}
 	if usesArrivalDetails(candidate.Body) && !candidate.HasArrivalGuide {
+		return sendAt, false, nil
+	}
+	if strings.Contains(candidate.Body, FillEntryCode) && !candidate.HasEntryCode {
 		return sendAt, false, nil
 	}
 	return sendAt, !now.Before(sendAt) && now.Before(checkOutAt), nil
@@ -395,6 +398,9 @@ func cleanInput(input Input) (Input, error) {
 		return input, fmt.Errorf("%w: %s", ErrInvalidMessage, contactinfo.Notice)
 	}
 	input.Private = input.Private || usesArrivalDetails(input.Body)
+	if strings.Contains(input.Body, FillEntryCode) {
+		input.Trigger = TriggerBeforeCheckIn
+	}
 	return input, nil
 }
 
