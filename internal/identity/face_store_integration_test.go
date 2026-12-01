@@ -353,3 +353,35 @@ func TestTheSelfieIsOnlyForConfirmedAdults(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The face models must never touch an image unless the person opted in to
+// the selfie: no auto-cropping, no "quality" face detection, nothing on an
+// ID-only check, even with the comparison switched on.
+func TestFaceModelsNeverRunOnAnIDOnlyCheck(t *testing.T) {
+	f := newFixture(t)
+	guest := f.accounts(t, 1)[0]
+	var compared [2][]byte
+	faces := comparing(0.9)
+	faces.seen = &compared
+	service := NewService(f.store, f.objects, validPassport()).WithFaceComparer(faces)
+	started, err := service.Start(f.ctx, guest, true, PolicyVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := service.Upload(f.ctx, guest, started.Session.ID, Passport, SidePassport, syntheticPhoto(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := service.Upload(f.ctx, guest, started.Session.ID, Passport, SideSelfie, syntheticPhoto(t)); err == nil {
+		t.Fatal("a selfie was accepted without the biometric release")
+	}
+	done, err := service.Submit(f.ctx, guest, started.Session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if compared[0] != nil || compared[1] != nil {
+		t.Fatal("a face model ran on an ID-only check")
+	}
+	if status, score := f.storedScore(t, done.ID); status != nil || score != nil {
+		t.Fatalf("face result stored for an ID-only check: %v, %v", status, score)
+	}
+}
