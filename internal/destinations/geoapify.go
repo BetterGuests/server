@@ -14,6 +14,7 @@ import (
 
 const (
 	geoapifySearchPath       = "/v1/geocode/search"
+	geoapifyHost             = "api.geoapify.com"
 	geoapifyTimeout          = 5 * time.Second
 	geoapifyMaxResponseBytes = 1 << 20
 	geoapifyResultLimit      = "5"
@@ -67,13 +68,27 @@ func (geocoder *GeoapifyGeocoder) Geocode(ctx context.Context, text string) ([]G
 		"lang":   {"en"},
 		"apiKey": {geocoder.config.APIKey},
 	}
-	address := strings.TrimRight(geocoder.config.BaseURL, "/") + geoapifySearchPath + "?" + params.Encode()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	// Build the URL from a parsed base and set the query separately, so the
+	// search text (and any other field) can only ever land in the query string,
+	// never in the host or path. Then refuse any host but Geoapify's: a
+	// misconfigured BaseURL can never turn this into a request somewhere else.
+	base, err := url.Parse(strings.TrimRight(geocoder.config.BaseURL, "/") + geoapifySearchPath)
+	if err != nil {
+		return nil, fmt.Errorf("parse geocode base url: %w", err)
+	}
+	if base.Scheme != "https" || base.Hostname() != geoapifyHost {
+		return nil, fmt.Errorf("%w: geocoder host is not %s", ErrGeocoderUnavailable, geoapifyHost)
+	}
+	base.RawQuery = params.Encode()
+	// #nosec G704 -- base.Hostname() is checked against geoapifyHost above, and the
+	// search text is carried only in RawQuery, so it cannot change the destination.
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, base.String(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("build geocode request: %w", err)
 	}
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("User-Agent", geocoder.config.UserAgent)
+	// #nosec G704 -- request URL host is pinned to geoapifyHost (checked above).
 	response, err := geocoder.client.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrGeocoderUnavailable, withoutURL(err))
