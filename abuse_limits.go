@@ -38,6 +38,7 @@ var (
 	stayPayoutBudget     = middleware.RateLimiterConfig{RequestsPerWindow: 600, Window: time.Hour}
 	searchAssistBudget   = middleware.RateLimiterConfig{RequestsPerWindow: 30, Window: time.Hour}
 	searchAssistCeiling  = middleware.RateLimiterConfig{RequestsPerWindow: 2000, Window: day}
+	wishlistImportBudget = middleware.RateLimiterConfig{RequestsPerWindow: 20, Window: time.Hour}
 )
 
 func accountOrIP(r *http.Request) string {

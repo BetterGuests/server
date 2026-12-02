@@ -56,6 +56,7 @@ A copy is safe when **both** of these hold:
 | `property_proof_inquiries` | `host_id` | listing | yes | no update policy |
 | `property_proofs` | `host_id` | listing | yes | key columns not updatable |
 | `stay_reports` | `guest_id`, `host_id` | booking, listing | yes | key columns not updatable |
+| `wishlist_stays` | `account_id` | wishlist | yes, composite FK `(account_id, wishlist_id)` | no update policy |
 
 "#14" and "#15" are the pull requests that added the check. Before them,
 those rows could be written or moved onto a booking, listing or verification

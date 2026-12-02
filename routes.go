@@ -37,6 +37,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/usermap"
 	"github.com/BetterGuests/BetterGuests-Server/internal/verification"
 	"github.com/BetterGuests/BetterGuests-Server/internal/waitlist"
+	"github.com/BetterGuests/BetterGuests-Server/internal/wishlists"
 	"github.com/go-chi/cors"
 )
 
@@ -81,6 +82,7 @@ type routeDeps struct {
 	calendars           *calendars.HTTPHandler
 	calendarSync        backgroundJob
 	searchAssist        *searchassist.HTTPHandler
+	wishlists           *wishlists.HTTPHandler
 }
 
 type backgroundJob interface {
@@ -395,7 +397,22 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.HandleFunc("DELETE /api/v1/profile/banner", deps.profiles.RemoveBanner)
 	api.HandleFunc("GET /api/v1/verification/status", deps.verification.GetStatus)
 	api.HandleFunc("POST /api/v1/cashback/submissions/{submission_id}/review", deps.cashback.ReviewSubmission)
+	deps.mountWishlists(api)
 	mux.Handle("/api/v1/", deps.authenticate(limitAccountWrites(api)))
+}
+
+func (deps routeDeps) mountWishlists(api *http.ServeMux) {
+	if deps.wishlists == nil {
+		return
+	}
+	api.HandleFunc("GET /api/v1/wishlists", deps.wishlists.List)
+	api.Handle("POST /api/v1/wishlists/import", perAccountFunc(wishlistImportBudget, deps.wishlists.Import))
+	api.HandleFunc("PUT /api/v1/wishlists/{wishlist_id}", deps.wishlists.Save)
+	api.HandleFunc("PATCH /api/v1/wishlists/{wishlist_id}", deps.wishlists.Rename)
+	api.HandleFunc("DELETE /api/v1/wishlists/{wishlist_id}", deps.wishlists.Delete)
+	api.HandleFunc("PUT /api/v1/wishlists/{wishlist_id}/listings/{listing_id}", deps.wishlists.AddStay)
+	api.HandleFunc("DELETE /api/v1/wishlists/{wishlist_id}/listings/{listing_id}", deps.wishlists.RemoveStay)
+	api.HandleFunc("DELETE /api/v1/wishlists/listings/{listing_id}", deps.wishlists.RemoveEverywhere)
 }
 
 const preflightCacheSeconds = 600

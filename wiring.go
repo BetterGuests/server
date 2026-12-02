@@ -50,6 +50,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/usermap"
 	"github.com/BetterGuests/BetterGuests-Server/internal/verification"
 	"github.com/BetterGuests/BetterGuests-Server/internal/waitlist"
+	"github.com/BetterGuests/BetterGuests-Server/internal/wishlists"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -328,6 +329,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		calendarSync: calendarService,
 		pms:          pms.NewHTTPHandler(importService).WithSignIns(signInService),
 		feedback:     feedback.NewHTTPHandler(feedbackService, feedbackService),
+		wishlists:    wishlists.NewHTTPHandler(wishlists.NewWishlistService(wishlists.NewPostgresWishlistStore(pool))),
 		timeSkip:     timeSkip,
 		idSkip:       buildIDSkip(pool, verificationStore, timeSkip != nil),
 		skipTesters:  skipTesters,
