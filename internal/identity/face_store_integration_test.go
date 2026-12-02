@@ -16,7 +16,7 @@ import (
 )
 
 func validPassport() scriptedReader {
-	return scriptedReader{passport: PassportFacts{Read: true, MRZ: MRZ{IssuingState: "CAN", ExpiresOn: time.Now().AddDate(4, 0, 0)}}}
+	return scriptedReader{passport: PassportFacts{Read: true, MRZ: MRZ{IssuingState: "CAN", GivenNames: "ANA", Surname: "LEE", ExpiresOn: time.Now().AddDate(4, 0, 0)}}}
 }
 
 func comparing(score float64) scriptedFaces {
@@ -34,7 +34,7 @@ func (f fixture) submittedWithSelfie(t *testing.T, service *Service, accountID u
 			t.Fatalf("%s: %v", side, err)
 		}
 	}
-	submitted, err := service.Submit(f.ctx, accountID, started.Session.ID)
+	submitted, err := service.Submit(WithAccountName(f.ctx, AccountName{First: "Ana", Last: "Lee"}), accountID, started.Session.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

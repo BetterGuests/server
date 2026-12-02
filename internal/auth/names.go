@@ -105,6 +105,14 @@ func (fetcher *ClerkNameFetcher) PublicProfile(ctx context.Context, clerkUserID 
 	return PublicProfile{DisplayName: name, AvatarURL: uploadedPhoto(profile)}, nil
 }
 
+func (fetcher *ClerkNameFetcher) LegalName(ctx context.Context, clerkUserID string) (string, string, error) {
+	profile, err := fetcher.users.Get(ctx, clerkUserID)
+	if err != nil {
+		return "", "", fmt.Errorf("fetch clerk user: %w", err)
+	}
+	return strings.TrimSpace(deref(profile.FirstName)), strings.TrimSpace(deref(profile.LastName)), nil
+}
+
 func uploadedPhoto(profile *clerk.User) string {
 	url := deref(profile.ImageURL)
 	if !profile.HasImage || !strings.HasPrefix(url, "https://") || len(url) > maxPhotoURLBytes {

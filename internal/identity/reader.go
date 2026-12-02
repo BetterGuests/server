@@ -65,7 +65,8 @@ func (reader *DocumentReader) ReadLicense(ctx context.Context, back []byte) (Lic
 	if err != nil {
 		return LicenseFacts{}, err
 	}
-	facts := LicenseFacts{Read: true, Jurisdiction: license.Jurisdiction, Country: license.Country}
+	facts := LicenseFacts{Read: true, Jurisdiction: license.Jurisdiction, Country: license.Country,
+		Name: NameParts{First: license.Name.First, Middle: license.Name.Middle, Last: license.Name.Last, Suffix: license.Name.Suffix}}
 	facts.BirthDate, _ = time.Parse(isoDateLayout, license.BirthDate)
 	facts.ExpiresOn, _ = time.Parse(isoDateLayout, license.ExpiresOn)
 	return facts, nil

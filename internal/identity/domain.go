@@ -120,6 +120,8 @@ const (
 	ReasonProcessingError     ReviewReason = "processing_error"
 	ReasonUnsupportedDocument ReviewReason = "unsupported_document"
 	ReasonUnderAge            ReviewReason = "under_age"
+	ReasonNameMismatch        ReviewReason = "name_mismatch"
+	ReasonNameMissing         ReviewReason = "name_missing"
 )
 
 const adultAge = 18
@@ -135,6 +137,7 @@ const (
 	DecisionSuspectedTampering  DecisionReason = "suspected_tampering"
 	DecisionUnsupportedDocument DecisionReason = "unsupported_document"
 	DecisionRevokedByTeam       DecisionReason = "revoked_by_team"
+	DecisionAutoChecked         DecisionReason = "auto_checked"
 	// Set by the worker only, when the account was deleted.
 	DecisionAccountDeleted DecisionReason = "account_deleted"
 )

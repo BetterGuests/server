@@ -277,7 +277,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		Disconnector: realtimeService,
 	})
 
-	identityHandler, err := buildIdentityProxy()
+	identityHandler, err := buildIdentityProxy(accountLegalNames{accounts: accountStore, fetcher: nameFetcher})
 	if err != nil {
 		return routeDeps{}, err
 	}
@@ -664,7 +664,7 @@ func buildRedactionService(pool *pgxpool.Pool) (*verification.RedactionService, 
 
 // buildIdentityProxy returns nil (routes unmounted) until the native ID
 // check's service URL and secret are set.
-func buildIdentityProxy() (*identityproxy.HTTPHandler, error) {
+func buildIdentityProxy(names identityproxy.NameSource) (*identityproxy.HTTPHandler, error) {
 	config, enabled, err := identityproxy.ConfigFromLookup(os.Getenv)
 	if err != nil {
 		return nil, fmt.Errorf("identity service configuration: %w", err)
@@ -676,5 +676,5 @@ func buildIdentityProxy() (*identityproxy.HTTPHandler, error) {
 	client := identityproxy.NewClient(config)
 	// Logs "Identity service reachable" (or why not) shortly after start-up.
 	go client.LogReachability(context.Background())
-	return identityproxy.NewHTTPHandler(client), nil
+	return identityproxy.NewHTTPHandler(client).WithNames(names), nil
 }

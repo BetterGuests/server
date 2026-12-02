@@ -39,6 +39,7 @@ type Store interface {
 	ReviewItem(ctx context.Context, reviewerID, sessionID uuid.UUID) (ReviewItem, error)
 	ReviewDocument(ctx context.Context, reviewerID, sessionID, documentID uuid.UUID) (Document, error)
 	Decide(ctx context.Context, reviewerID, sessionID uuid.UUID, action Action, reason DecisionReason) (Session, error)
+	AutoApprove(ctx context.Context, accountID, sessionID uuid.UUID) (Session, error)
 }
 
 // processingDeadline keeps submit inside the main API's 30-second response
@@ -46,12 +47,18 @@ type Store interface {
 const processingDeadline = 20 * time.Second
 
 type Service struct {
-	store      Store
-	objects    Objects
-	reader     Reader
-	faces      FaceComparer
-	faceStates []string
-	now        func() time.Time
+	store       Store
+	objects     Objects
+	reader      Reader
+	faces       FaceComparer
+	faceStates  []string
+	autoApprove bool
+	now         func() time.Time
+}
+
+func (service *Service) WithAutoApprove(on bool) *Service {
+	service.autoApprove = on
+	return service
 }
 
 func (service *Service) WithFaceComparer(faces FaceComparer, states []string) *Service {
@@ -233,7 +240,16 @@ func (service *Service) Submit(ctx context.Context, accountID, sessionID uuid.UU
 	}
 	saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancelSave()
-	return service.described(service.store.RecordOutcome(saveCtx, accountID, sessionID, action, outcome))
+	recorded, err := service.store.RecordOutcome(saveCtx, accountID, sessionID, action, outcome)
+	if err == nil && service.autoApprove && action == ActionProcessed && outcome.CleanMatch() {
+		approved, approveErr := service.store.AutoApprove(saveCtx, accountID, sessionID)
+		if approveErr != nil {
+			slog.Warn("ID check could not be approved automatically; left for review", "session_id", sessionID, "error_kind", errorKind(approveErr))
+		} else {
+			recorded = approved
+		}
+	}
+	return service.described(recorded, err)
 }
 
 func (service *Service) process(ctx context.Context, kind DocumentType, documents []Document, issuer Issuer) (Outcome, string, error) {
@@ -273,7 +289,7 @@ func (service *Service) process(ctx context.Context, kind DocumentType, document
 	if err != nil && !errors.Is(err, ErrUnreadable) {
 		return Outcome{}, "", err
 	}
-	outcome := Assess(kind, qualities, license, passport, service.now())
+	outcome := Assess(kind, qualities, license, passport, service.now()).withNameCheck(kind, license, passport, accountNameFrom(ctx))
 	if barcodeWithheld {
 		outcome.Signals["barcode_not_scanned"] = "issuing_state_law"
 	}

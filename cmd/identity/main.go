@@ -84,6 +84,16 @@ func faceMatchEnabled(raw string) (bool, error) {
 	return false, errors.New("IDENTITY_FACE_MATCH must be true or false")
 }
 
+func autoApproveEnabled(raw string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "true", "1", "yes", "on":
+		return true, nil
+	case "false", "0", "no", "off":
+		return false, nil
+	}
+	return false, errors.New("IDENTITY_AUTO_APPROVE must be on or off")
+}
+
 func run() error {
 	secret := []byte(os.Getenv("IDENTITY_SERVICE_SECRET"))
 	verifier, err := identity.NewVerifier(secret)
@@ -95,6 +105,10 @@ func run() error {
 		return err
 	}
 	auditKeep, err := auditRetention()
+	if err != nil {
+		return err
+	}
+	autoApprove, err := autoApproveEnabled(os.Getenv("IDENTITY_AUTO_APPROVE"))
 	if err != nil {
 		return err
 	}
@@ -141,7 +155,8 @@ func run() error {
 
 	store := identity.NewPostgresStore(pool)
 	verifier.WithNonceStore(store)
-	service := identity.NewService(store, objects, identity.NewDocumentReader())
+	service := identity.NewService(store, objects, identity.NewDocumentReader()).WithAutoApprove(autoApprove)
+	slog.Info("ID check automatic approval", "on", autoApprove)
 	if compareFaces {
 		matcher, err := facematch.Load(ctx, os.Getenv("IDENTITY_FACE_MODEL_DIR"))
 		if err != nil {

@@ -187,7 +187,8 @@ func (handler *HTTPHandler) submit(w http.ResponseWriter, r *http.Request, accou
 	if !ok {
 		return
 	}
-	session, err := handler.service.Submit(r.Context(), account, sessionID, issuer)
+	ctx := WithAccountName(r.Context(), AccountName{First: r.URL.Query().Get("account_first"), Last: r.URL.Query().Get("account_last")})
+	session, err := handler.service.Submit(ctx, account, sessionID, issuer)
 	respond(w, http.StatusOK, session, err)
 }
 

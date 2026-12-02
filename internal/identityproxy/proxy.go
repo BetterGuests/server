@@ -140,9 +140,23 @@ func writeError(w http.ResponseWriter, status int, message string) {
 }
 
 // HTTPHandler exposes /api/v1/identity/* on the main API.
-type HTTPHandler struct{ client *Client }
+type NameSource interface {
+	LegalName(ctx context.Context, accountID uuid.UUID) (first, last string, err error)
+}
+
+type HTTPHandler struct {
+	client *Client
+	names  NameSource
+}
 
 func NewHTTPHandler(client *Client) *HTTPHandler { return &HTTPHandler{client: client} }
+
+func (handler *HTTPHandler) WithNames(names NameSource) *HTTPHandler {
+	handler.names = names
+	return handler
+}
+
+const maxNameBytes = 100
 
 func signedIn(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	account, ok := accounts.UserID(r.Context())
@@ -277,6 +291,19 @@ func (handler *HTTPHandler) Submit(w http.ResponseWriter, r *http.Request) {
 	query := url.Values{}
 	if !copyIssuer(w, r, query) {
 		return
+	}
+	if handler.names != nil {
+		first, last, err := handler.names.LegalName(r.Context(), account)
+		if err != nil {
+			unavailable(w, err)
+			return
+		}
+		if first == "" || last == "" || len(first) > maxNameBytes || len(last) > maxNameBytes {
+			writeError(w, http.StatusUnprocessableEntity, "add your first and last name to your account, then check your ID")
+			return
+		}
+		query.Set("account_first", first)
+		query.Set("account_last", last)
 	}
 	handler.client.forward(w, r, account, http.MethodPost, path, query, nil)
 }

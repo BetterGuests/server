@@ -641,6 +641,19 @@ func (store *PostgresStore) Decide(ctx context.Context, reviewerID, sessionID uu
 	return decided, err
 }
 
+func (store *PostgresStore) AutoApprove(ctx context.Context, accountID, sessionID uuid.UUID) (Session, error) {
+	var approved Session
+	err := db.WithUserTx(ctx, store.DB, accountID.String(), func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT app.identity_auto_approve($1)`, sessionID); err != nil {
+			return fmt.Errorf("auto approve: %w", err)
+		}
+		var err error
+		approved, err = readSession(ctx, tx, sessionID)
+		return err
+	})
+	return approved, err
+}
+
 // CloseStale expires unfinished sessions and closes reviews older than the
 // limit. It runs without an account, through a security-definer function.
 func (store *PostgresStore) CloseStale(ctx context.Context, reviewLimit time.Duration) (int, error) {

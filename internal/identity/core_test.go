@@ -13,11 +13,11 @@ import (
 
 func TestOnlyAnAdminApprovalReachesVerified(t *testing.T) {
 	states := []State{StateNotStarted, StateAwaitingDocument, StateDocumentReceived, StateProcessing, StateManualReview, StateVerified, StateRejected, StateExpired, StateCancelled, StateRevoked}
-	actions := []Action{ActionStart, ActionUpload, ActionSubmit, ActionProcessed, ActionProcessFail, ActionApprove, ActionReject, ActionRevoke, ActionRetry, ActionCancel, ActionExpire, ActionProcessError}
+	actions := []Action{ActionStart, ActionUpload, ActionSubmit, ActionProcessed, ActionProcessFail, ActionApprove, ActionReject, ActionRevoke, ActionRetry, ActionCancel, ActionExpire, ActionProcessError, ActionAutoApprove}
 	for _, from := range states {
 		for _, action := range actions {
 			next, err := Transition(from, action)
-			if err == nil && next == StateVerified && !(from == StateManualReview && action == ActionApprove) {
+			if err == nil && next == StateVerified && !(from == StateManualReview && (action == ActionApprove || action == ActionAutoApprove)) {
 				t.Errorf("%s from %s reached verified", action, from)
 			}
 		}

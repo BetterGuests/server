@@ -12,6 +12,7 @@ type LicenseFacts struct {
 	ExpiresOn    time.Time
 	BirthDate    time.Time
 	Jurisdiction string // two-letter state or province
+	Name         NameParts
 	Country      string // "USA" or "CAN"
 }
 

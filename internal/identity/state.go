@@ -27,14 +27,15 @@ const (
 type Action string
 
 const (
-	ActionStart        Action = "start"         // user: consent given, session created
-	ActionUpload       Action = "upload"        // user: a document side was accepted
-	ActionSubmit       Action = "submit"        // user: all sides uploaded, process now
-	ActionProcessed    Action = "processed"     // service: checks done, needs a reviewer
-	ActionProcessFail  Action = "process_fail"  // service: unreadable/expired after checks
-	ActionApprove      Action = "approve"       // admin
-	ActionReject       Action = "reject"        // admin
-	ActionRevoke       Action = "revoke"        // admin, on a verified session
+	ActionStart        Action = "start"        // user: consent given, session created
+	ActionUpload       Action = "upload"       // user: a document side was accepted
+	ActionSubmit       Action = "submit"       // user: all sides uploaded, process now
+	ActionProcessed    Action = "processed"    // service: checks done, needs a reviewer
+	ActionProcessFail  Action = "process_fail" // service: unreadable/expired after checks
+	ActionApprove      Action = "approve"      // admin
+	ActionReject       Action = "reject"       // admin
+	ActionRevoke       Action = "revoke"       // admin, on a verified session
+	ActionAutoApprove  Action = "auto_approve"
 	ActionRetry        Action = "retry"         // user: start over after a rejection (appeal)
 	ActionCancel       Action = "cancel"        // user
 	ActionExpire       Action = "expire"        // service: session or token lifetime passed
@@ -52,13 +53,11 @@ var transitions = map[State]map[Action]State{
 		ActionProcessFail:  StateRejected,
 		ActionProcessError: StateManualReview, // a person looks; never auto-approve on failure
 	},
-	StateManualReview: {ActionApprove: StateVerified, ActionReject: StateRejected},
+	StateManualReview: {ActionApprove: StateVerified, ActionReject: StateRejected, ActionAutoApprove: StateVerified},
 	StateVerified:     {ActionRevoke: StateRevoked},
 	StateRejected:     {ActionRetry: StateAwaitingDocument},
 }
 
-// Transition returns the next state, or ErrInvalidTransition. Nothing but
-// ActionApprove (an admin) can ever reach StateVerified.
 func Transition(from State, action Action) (State, error) {
 	next, ok := transitions[from][action]
 	if !ok {
