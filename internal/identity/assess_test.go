@@ -79,3 +79,26 @@ func TestAssessKeepsOnlyNonIdentifyingFacts(t *testing.T) {
 		}
 	}
 }
+
+func TestAnIDBelongingToSomeoneUnderEighteenIsFlagged(t *testing.T) {
+	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
+	born := func(day int) time.Time { return time.Date(2008, 12, day, 0, 0, 0, 0, time.UTC) }
+	for name, tc := range map[string]struct {
+		born time.Time
+		want bool
+	}{"eighteen today": {born(1), false}, "eighteen tomorrow": {born(2), true}, "birth date unread": {time.Time{}, false}} {
+		license := LicenseFacts{Read: true, BirthDate: tc.born, ExpiresOn: now.AddDate(4, 0, 0), Jurisdiction: "AZ", Country: "USA"}
+		passport := PassportFacts{Read: true, MRZ: MRZ{IssuingState: "USA", BirthDate: tc.born, ExpiresOn: now.AddDate(4, 0, 0)}}
+		for kind, outcome := range map[DocumentType]Outcome{
+			DriversLicense: Assess(DriversLicense, nil, license, PassportFacts{}, now),
+			Passport:       Assess(Passport, nil, LicenseFacts{}, passport, now),
+		} {
+			if slices.Contains(outcome.Reasons, ReasonUnderAge) != tc.want {
+				t.Errorf("%s, %s: %v", name, kind, outcome.Reasons)
+			}
+			if tc.want && outcome.Assurance == AssuranceFormatValidated {
+				t.Errorf("%s, %s: an under-age ID must not read as validated", name, kind)
+			}
+		}
+	}
+}

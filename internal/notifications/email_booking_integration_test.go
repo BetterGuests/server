@@ -105,7 +105,7 @@ func TestPicksFollowOnlyOptedInSearches(t *testing.T) {
 	}
 
 	hostID, guestID := dbtest.SignedUpAccount(t, ctx, pool), dbtest.SignedUpAccount(t, ctx, pool)
-	city := "Picktown " + uuid.NewString()
+	city := "Picktown " + dbtest.UniqueStreetCode()
 	listing, err := listings.NewListingService(listings.NewPostgresListingStore(pool)).CreateListing(ctx, hostID, listings.CreateListingInput{
 		Title: "Picked House", Description: "A complete listing used by the picks email test.",
 		Address: listings.Address{Line1: "5 Pick Way " + dbtest.UniqueStreetCode(), City: city, CountryCode: "US", Latitude: 33.4, Longitude: -112.1},

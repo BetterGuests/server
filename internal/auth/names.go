@@ -127,6 +127,30 @@ func (fetcher *ClerkNameFetcher) VerifiedEmail(ctx context.Context, clerkUserID 
 	return "", ErrNoVerifiedEmail
 }
 
+// VerifiedPhone returns the account's verified mobile number in E.164 form
+// (the primary one if verified, else any verified one), or "" if it has
+// none. Progressive verification stores only a keyed hash of it.
+func (fetcher *ClerkNameFetcher) VerifiedPhone(ctx context.Context, clerkUserID string) (string, error) {
+	profile, err := fetcher.users.Get(ctx, clerkUserID)
+	if err != nil {
+		return "", fmt.Errorf("fetch clerk user: %w", err)
+	}
+	primary := deref(profile.PrimaryPhoneNumberID)
+	found := ""
+	for _, number := range profile.PhoneNumbers {
+		if number == nil || number.Verification == nil || number.Verification.Status != verifiedStatus {
+			continue
+		}
+		if number.ID == primary {
+			return number.PhoneNumber, nil
+		}
+		if found == "" {
+			found = number.PhoneNumber
+		}
+	}
+	return found, nil
+}
+
 func PublicName(first, last string) string {
 	first = clip(strings.TrimSpace(first))
 	last = strings.TrimSpace(last)

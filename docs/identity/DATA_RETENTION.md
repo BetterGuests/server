@@ -1,8 +1,10 @@
 # Native ID check: data retention
 
-> **Selfie comparison** (`IDENTITY_FACE_MATCH`, added 29 Nov 2026) is **off by default,
-> not deployed and not legally reviewed**. Unless a passage names it, statements here
-> describe the check with that flag off. See `BIPA_ASSESSMENT.md` § 6.
+> **Selfie comparison: off in every state, Arizona included** (decision of 30 Nov
+> 2026). The code ignores `IDENTITY_FACE_MATCH=true` (`selfieCheckAllowed = false`
+> in `cmd/identity/main.go`), so everyone gets the ID-only check. Passages about the
+> selfie describe what would apply if it were ever turned on, which takes a code
+> change and a lawyer's sign-off. See `FACE_MATCH_REGIONS.md`.
 
 > **Document status**
 >
@@ -28,7 +30,7 @@ strictly necessary"; that's the standard applied here.
 | Photo metadata (side, size, dimensions, quality numbers) | `app.identity_documents` | show capture problems; prove deletion | owner, admins | kept with the session, `deleted_at` set when the photo is removed |
 | Session (state, document type, assurance, review reasons, yes/no signals, **passport only:** issuing country and expiry **month** (nothing from license barcodes, see REGULATORY_MATRIX), policy version, consent time, decision, reviewer) | `app.identity_sessions` | the outcome, appeals, audit | owner, admins | **proposed:** life of the account, deleted with it (FK cascade on account deletion) |
 | Selfie photo (flag on only; re-encoded JPEG, no EXIF) | private bucket, same key pattern, side `selfie` | a reviewer's decision and the comparison | admins while in review (audited) | the same rules as document photos above |
-| Face comparison status, score (3 decimals), several-faces flag (flag on only) | `app.identity_sessions` | a hint for the reviewer | admins through the API; the shared database role can read it | **proposed:** erased by the worker after account deletion, or 3 years after the session was created; kept under a legal hold. Counsel: whether to erase at the decision |
+| Face comparison status, score (3 decimals), several-faces flag (flag on only) | `app.identity_sessions` | a hint for the reviewer | admins through the API; the shared database role can read it | erased by the worker at the first cleanup after the decision (migration 00098); kept under a legal hold |
 | Handoff token **hash** | `app.identity_handoffs` | single-use QR | owner | **proposed:** with the session; useless after 10 minutes |
 | Audit events (who did what, no document data) | `app.identity_audit_events` | security and appeals | admins | **default:** 1 year (`IDENTITY_AUDIT_RETENTION_DAYS`, 365–3650), deleted by the worker; kept while the session is under a legal hold |
 | Verification outcome | `app.identity_verifications` (`native_<session>`) | existing "passed" checks across the product | owner, existing admin tools | follows the existing verification retention (redaction worker) |

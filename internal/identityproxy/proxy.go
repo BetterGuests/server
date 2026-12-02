@@ -256,11 +256,45 @@ func (handler *HTTPHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusRequestEntityTooLarge, identity.ErrUploadTooLarge.Error())
 		return
 	}
-	handler.client.forward(w, r, account, http.MethodPut, path, url.Values{"document_type": {kind}}, body)
+	query := url.Values{"document_type": {kind}}
+	if !copyIssuer(w, r, query) {
+		return
+	}
+	handler.client.forward(w, r, account, http.MethodPut, path, query, body)
 }
 
+// Submit forwards the issuing state of a license or state ID, so states
+// that restrict barcode scanning are never scanned (identity/barcode_law.go).
 func (handler *HTTPHandler) Submit(w http.ResponseWriter, r *http.Request) {
-	handler.sessionAction(w, r, "/submit")
+	account, ok := signedIn(w, r)
+	if !ok {
+		return
+	}
+	path, ok := sessionPath(w, r, "/submit")
+	if !ok {
+		return
+	}
+	query := url.Values{}
+	if !copyIssuer(w, r, query) {
+		return
+	}
+	handler.client.forward(w, r, account, http.MethodPost, path, query, nil)
+}
+
+// copyIssuer passes the issuing state and the guest's barcode choice to the
+// identity service, refusing anything that isn't two capital letters.
+func copyIssuer(w http.ResponseWriter, r *http.Request, query url.Values) bool {
+	if issuer := r.URL.Query().Get("issuing_region"); issuer != "" {
+		if len(issuer) != 2 || strings.Trim(issuer, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "" {
+			writeError(w, http.StatusUnprocessableEntity, identity.ErrIssuerRequired.Error())
+			return false
+		}
+		query.Set("issuing_region", issuer)
+	}
+	if r.URL.Query().Get("barcode") == "skip" {
+		query.Set("barcode", "skip")
+	}
+	return true
 }
 
 func (handler *HTTPHandler) Cancel(w http.ResponseWriter, r *http.Request) {

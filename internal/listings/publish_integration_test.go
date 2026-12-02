@@ -170,7 +170,7 @@ func TestPublishConcurrentRequestsPublishExactlyOne(t *testing.T) {
 
 func TestPublishRefusesAnotherHostsListing(t *testing.T) {
 	ctx, service := publishFixture(t)
-	listing := draftAt(t, ctx, service, uuid.New(), "1"+uuid.NewString()[:6]+" Owner Ave", "", "85001")
+	listing := draftAt(t, ctx, service, uuid.New(), "1"+dbtest.UniqueStreetCode()[:6]+" Owner Ave", "", "85001")
 
 	if err := service.PublishListing(ctx, uuid.New(), listing.ID); !errors.Is(err, ErrNotListingOwner) && !errors.Is(err, ErrListingNotFound) {
 		t.Fatalf("expected ownership refusal, got %v", err)
@@ -209,7 +209,7 @@ func publishedAt(t *testing.T, ctx context.Context, service *ListingService, lis
 
 func TestPublishDateIsWhenTheListingWentLiveAndSurvivesRepublishing(t *testing.T) {
 	ctx, service := publishFixture(t)
-	listing := draftAt(t, ctx, service, uuid.New(), "4"+uuid.NewString()[:6]+" Fresh Ct", "", "85001")
+	listing := draftAt(t, ctx, service, uuid.New(), "4"+dbtest.UniqueStreetCode()[:6]+" Fresh Ct", "", "85001")
 	beforePublish := time.Now().Add(-time.Second)
 
 	if err := service.PublishListing(ctx, listing.HostID, listing.ID); err != nil {
@@ -399,7 +399,7 @@ func TestReorderingPhotosRewritesEveryPositionAndRefusesAPartialOrder(t *testing
 func TestSavedHouseRulesReplaceTheOldOnesAndShowInSetup(t *testing.T) {
 	ctx, service := publishFixture(t)
 	hostID := signedUpHost(t, ctx, service)
-	listing := draftAt(t, ctx, service, hostID, "9 Rules Road "+uuid.NewString(), "", "85001")
+	listing := draftAt(t, ctx, service, hostID, "9 Rules Road "+dbtest.UniqueStreetCode(), "", "85001")
 	service.WithMedia(service.store.(MediaStore), nil)
 
 	if _, err := service.SetRules(ctx, hostID, listing.ID, []HouseRule{{Title: "No parties or events"}, {Title: "No fireworks"}}); err != nil {

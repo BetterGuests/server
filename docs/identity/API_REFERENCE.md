@@ -1,8 +1,10 @@
 # Native ID check: API reference
 
-> **Selfie comparison** (`IDENTITY_FACE_MATCH`, added 29 Nov 2026) is **off by default,
-> not deployed and not legally reviewed**. Unless a passage names it, statements here
-> describe the check with that flag off. See `BIPA_ASSESSMENT.md` § 6.
+> **Selfie comparison: off in every state, Arizona included** (decision of 30 Nov
+> 2026). The code ignores `IDENTITY_FACE_MATCH=true` (`selfieCheckAllowed = false`
+> in `cmd/identity/main.go`), so everyone gets the ID-only check. Passages about the
+> selfie describe what would apply if it were ever turned on, which takes a code
+> change and a lawyer's sign-off. See `FACE_MATCH_REGIONS.md`.
 
 > **Document status**
 >
@@ -138,7 +140,7 @@ each nonce once per process.
 
 | Method and path | Success | Errors |
 |---|---|---|
-| `GET /api/v1/identity/requirements?state=CA` (service: `GET /internal/v1/requirements`) | 200 `{"policy_version": "native-id-2026-11-29"}` with the flag off. With it on, `"ask_state": true`, plus `"selfie_policy_version": "native-id-face-2026-11-29"` when `state` is listed in `IDENTITY_FACE_MATCH_STATES` | 401 signed out; 503 service unreachable |
+| `GET /api/v1/identity/requirements?state=CA` (service: `GET /internal/v1/requirements`) | 200 `{"policy_version": "native-id-2026-11-29"}` with the flag off. With it on, `"ask_state": true`, plus `"selfie_policy_version": "native-id-face-2026-11-30"` when `state` is listed in `IDENTITY_FACE_MATCH_STATES` | 401 signed out; 503 service unreachable |
 
 The route exists with the flag off. It isn't rate-limited per account.
 

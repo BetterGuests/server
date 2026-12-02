@@ -1,8 +1,10 @@
 # Illinois BIPA assessment: native identity check
 
-> **Selfie comparison** (`IDENTITY_FACE_MATCH`, added 29 Nov 2026) is **off by default,
-> not deployed and not legally reviewed**. Unless a passage names it, statements here
-> describe the check with that flag off. See `BIPA_ASSESSMENT.md` § 6.
+> **Selfie comparison: off in every state, Arizona included** (decision of 30 Nov
+> 2026). The code ignores `IDENTITY_FACE_MATCH=true` (`selfieCheckAllowed = false`
+> in `cmd/identity/main.go`), so everyone gets the ID-only check. Passages about the
+> selfie describe what would apply if it were ever turned on, which takes a code
+> change and a lawyer's sign-off. See `FACE_MATCH_REGIONS.md`.
 
 > **Document status**
 >
@@ -141,12 +143,18 @@ signs off on sections 2 and 4 of this document. See `LEGAL_REVIEW_CHECKLIST.md`.
 § 15 as applying. Nothing here claims it is satisfied. Do not enable it for real
 people.**
 
-Who is measured: only someone who chooses the selfie check, says they live in a state listed in
-`IDENTITY_FACE_MATCH_STATES`, and, for a license or state ID, whose barcode
-names a listed state. An unreadable barcode means no comparison. The declared
-state is not stored. A passport names no state, so the declaration is the only
-check there. No device location is collected. Someone who declares a listed
-state while living elsewhere is a residual risk for counsel.
+Who is measured: only a confirmed adult (an age confirmation at least 18
+years back) who chooses the selfie check, says they live in **and are now in**
+a state listed in `IDENTITY_FACE_MATCH_STATES`, and, for a license or state
+ID, whose barcode names a listed state. BIPA and Washington's law reach data
+captured in the state, so where the person is now matters as much as where
+they live. CO, IL, MD, OR, TX and WA can never be listed: the service refuses
+to start if one is (`NeverFaceStates`, face_guards.go). An unreadable or
+withheld barcode means no comparison, and that selfie is deleted at once.
+The declared states are not stored. A passport names no state, so the
+declarations are the only check there. No device location is collected.
+Someone who declares a listed state while living or being elsewhere is a
+residual risk for counsel.
 
 What is computed: face position and five landmarks in the ID photo and selfie,
 a 128-number template for each, and their cosine similarity. The detector also
@@ -161,8 +169,8 @@ portrait.
 
 | § 15 | Built | Open |
 |---|---|---|
-| (a) public retention and destruction policy | Photos deleted after the decision; score erased after account deletion or 3 years from the session's creation | **No public policy is published.** Score is kept after its purpose (the decision) ends; counsel to decide whether it must be erased then. A legal hold suspends erasure. Backups |
-| (b) notice and written release before collection | A distinct policy version, `native-id-face-2026-11-29`, required before a selfie is accepted; version and time recorded | **The disclosure and release wording doesn't exist or isn't approved.** Whether a checkbox is a sufficient release. Withdrawal after submission has no route |
+| (a) public retention and destruction policy | Photos deleted after the decision; score, status and several-faces flag erased at the first cleanup after the decision (migration 00098), when the purpose is satisfied | **No public policy is published** (web #9 adds /biometric-policy). A legal hold suspends erasure. Backups |
+| (b) notice and written release before collection | A distinct policy version, `native-id-face-2026-11-30`, required before a selfie is accepted; version and time recorded | **The disclosure and release wording doesn't exist or isn't approved.** Whether a checkbox is a sufficient release. Withdrawal after submission has no route |
 | (c) no profit | No sale or sharing in code | Policy statement and terms |
 | (d) no disclosure | No third party receives photos, templates or scores from this check; the bucket and database hosts process them | Processor terms |
 | (e) reasonable care | Isolated service, private bucket, audited views | Dedicated database role: the main API's role can read the score. Bucket encryption is a bucket setting, not verified. No independent security test |

@@ -1,8 +1,11 @@
 package cashback
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/jpeg"
 	"strings"
 	"testing"
 	"time"
@@ -133,6 +136,8 @@ type fakeObjects struct {
 	info       ObjectInfo
 	missing    bool
 	presignErr error
+	content    []byte
+	written    map[string][]byte
 }
 
 func newFakeObjects() *fakeObjects {
@@ -148,6 +153,29 @@ func (objects *fakeObjects) PresignUpload(_ context.Context, key, contentType st
 
 func (objects *fakeObjects) PresignDownload(_ context.Context, key string, _ time.Duration) (string, error) {
 	return "https://bucket.example.com/" + key + "?signature=download", nil
+}
+
+func (objects *fakeObjects) Read(context.Context, string, int64) ([]byte, error) {
+	if objects.content != nil {
+		return objects.content, nil
+	}
+	return tinyJPEG(), nil
+}
+
+func (objects *fakeObjects) Write(_ context.Context, key, _ string, data []byte) error {
+	if objects.written == nil {
+		objects.written = map[string][]byte{}
+	}
+	objects.written[key] = data
+	return nil
+}
+
+func tinyJPEG() []byte {
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 8, 6)), nil); err != nil {
+		panic(err)
+	}
+	return encoded.Bytes()
 }
 
 func (objects *fakeObjects) Stat(context.Context, string) (ObjectInfo, error) {

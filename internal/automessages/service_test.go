@@ -75,7 +75,7 @@ var longBefore = instant("2026-01-01T00:00:00Z")
 func phoenixStay(trigger Trigger, body string) Candidate {
 	return Candidate{
 		BookingID: uuid.New(), AutoMessageID: uuid.New(), Trigger: trigger, Body: body,
-		HasArrivalGuide: true, ActiveSince: longBefore, ConfirmedAt: instant("2026-05-01T12:00:00Z"),
+		HasArrivalGuide: true, HasEntryCode: true, ActiveSince: longBefore, ConfirmedAt: instant("2026-05-01T12:00:00Z"),
 		StartsOn: day("2026-06-10"), EndsOn: day("2026-06-13"),
 		Schedule:  stays.Schedule{CheckInTime: "16:00", CheckOutTime: "11:00", TimeZone: "America/Phoenix"},
 		GuestName: "Maria S.", ListingTitle: "Trip House",
@@ -221,6 +221,25 @@ func TestAMessageThatQuotesTheArrivalGuideWaitsUntilItIsSaved(t *testing.T) {
 	}
 }
 
+func TestADoorCodeMessageWaitsForAListingThatHasACode(t *testing.T) {
+	now := instant("2026-06-09T00:00:00Z")
+	without := phoenixStay(TriggerBeforeCheckIn, "Hi {guest_name}, your entry code is {entry_code}.")
+	without.HasEntryCode = false
+	with := phoenixStay(TriggerBeforeCheckIn, "Hi {guest_name}, your entry code is {entry_code}.")
+	outbox := sendAt(t, now, without, with)
+	if len(outbox.posted) != 1 || outbox.posted[0].BookingID != with.BookingID {
+		t.Fatalf("sent: %+v", outbox.posted)
+	}
+}
+
+func TestOtherCheckInDetailsStillGoOutForAListingWithoutACode(t *testing.T) {
+	candidate := phoenixStay(TriggerBeforeCheckIn, "{entry_instructions}")
+	candidate.HasEntryCode = false
+	if outbox := sendAt(t, instant("2026-06-09T00:00:00Z"), candidate); len(outbox.posted) != 1 {
+		t.Fatalf("sent: %+v", outbox.posted)
+	}
+}
+
 func TestPublicMessagesFillInStayDetailsOnce(t *testing.T) {
 	candidate := phoenixStay(TriggerBookingConfirmed, "Hi {guest_name}, {listing_title} from {check_in_time} to {check_out_time}.")
 	candidate.GuestName = "{entry_code}"
@@ -347,5 +366,18 @@ func TestSuggestionsAreValidAndSkipTriggersAlreadyUsed(t *testing.T) {
 	}
 	if len(unused) != len(suggestions())-1 {
 		t.Fatalf("suggestions left: %d", len(unused))
+	}
+}
+
+func TestAMessageWithTheDoorCodeIsAlwaysSentBeforeCheckIn(t *testing.T) {
+	for _, trigger := range triggers {
+		cleaned, err := cleanInput(Input{Name: "Door code", Trigger: trigger, Body: "Your code is {entry_code}.", Enabled: true})
+		if err != nil || cleaned.Trigger != TriggerBeforeCheckIn || !cleaned.Private {
+			t.Fatalf("%s: %+v %v", trigger, cleaned, err)
+		}
+	}
+	cleaned, err := cleanInput(Input{Name: "Wi-Fi", Trigger: TriggerCheckInDay, Body: "Wi-Fi {wifi_name}", Enabled: true})
+	if err != nil || cleaned.Trigger != TriggerCheckInDay {
+		t.Fatalf("other messages keep their timing: %+v %v", cleaned, err)
 	}
 }

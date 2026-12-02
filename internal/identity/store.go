@@ -341,7 +341,7 @@ func (store *PostgresStore) Submit(ctx context.Context, accountID, sessionID uui
 		if session.State == StateProcessing || session.State == StateManualReview {
 			return nil
 		}
-		for _, side := range session.DocumentType.Sides() {
+		for _, side := range requiredSides(session.DocumentType, issuerFrom(ctx)) {
 			if !slices.Contains(session.SidesUploaded, side) {
 				return ErrSidesMissing
 			}

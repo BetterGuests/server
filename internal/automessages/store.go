@@ -18,22 +18,24 @@ func NewPostgresAutoMessageStore(pool *pgxpool.Pool) *PostgresAutoMessageStore {
 	return &PostgresAutoMessageStore{DB: pool}
 }
 
-func (store *PostgresAutoMessageStore) Overview(ctx context.Context, hostID, listingID uuid.UUID) (Overview, error) {
+func (store *PostgresAutoMessageStore) Overview(ctx context.Context, hostID uuid.UUID, listingID *uuid.UUID) (Overview, error) {
 	var overview Overview
 	err := db.WithUserTx(ctx, store.DB, hostID.String(), func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx,
-			`SELECT title FROM app.listings WHERE id = $1 AND host_id = $2`, listingID, hostID,
-		).Scan(&overview.ListingTitle)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrListingNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("select listing: %w", err)
+		if listingID != nil {
+			err := tx.QueryRow(ctx,
+				`SELECT title FROM app.listings WHERE id = $1 AND host_id = $2`, *listingID, hostID,
+			).Scan(&overview.ListingTitle)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrListingNotFound
+			}
+			if err != nil {
+				return fmt.Errorf("select listing: %w", err)
+			}
 		}
 		rows, err := tx.Query(ctx,
 			`SELECT id, listing_id, name, trigger, body, private, enabled, updated_at
 			 FROM app.listing_auto_messages
-			 WHERE listing_id = $1 AND host_id = $2
+			 WHERE listing_id IS NOT DISTINCT FROM $1::uuid AND host_id = $2
 			 ORDER BY array_position(
 			     ARRAY['booking_confirmed', 'before_check_in', 'check_in_day', 'check_out_eve', 'check_out_day'], trigger),
 			     created_at, id`,
@@ -60,19 +62,13 @@ func (store *PostgresAutoMessageStore) Overview(ctx context.Context, hostID, lis
 
 func (store *PostgresAutoMessageStore) Create(ctx context.Context, hostID uuid.UUID, message AutoMessage, at time.Time) error {
 	return db.WithUserTx(ctx, store.DB, hostID.String(), func(tx pgx.Tx) error {
-		var locked uuid.UUID
-		err := tx.QueryRow(ctx,
-			`SELECT id FROM app.listings WHERE id = $1 AND host_id = $2 FOR UPDATE`, message.ListingID, hostID,
-		).Scan(&locked)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrListingNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("lock listing: %w", err)
+		if err := lockScope(ctx, tx, hostID, message.ListingID); err != nil {
+			return err
 		}
 		var existing int
 		if err := tx.QueryRow(ctx,
-			`SELECT count(*) FROM app.listing_auto_messages WHERE listing_id = $1`, message.ListingID,
+			`SELECT count(*) FROM app.listing_auto_messages
+			 WHERE listing_id IS NOT DISTINCT FROM $1::uuid AND host_id = $2`, message.ListingID, hostID,
 		).Scan(&existing); err != nil {
 			return fmt.Errorf("count automatic messages: %w", err)
 		}
@@ -91,13 +87,36 @@ func (store *PostgresAutoMessageStore) Create(ctx context.Context, hostID uuid.U
 	})
 }
 
+func lockScope(ctx context.Context, tx pgx.Tx, hostID uuid.UUID, listingID *uuid.UUID) error {
+	if listingID == nil {
+		var locked uuid.UUID
+		if err := tx.QueryRow(ctx,
+			`SELECT id FROM app.accounts WHERE id = $1 FOR NO KEY UPDATE`, hostID,
+		).Scan(&locked); err != nil {
+			return fmt.Errorf("lock host: %w", err)
+		}
+		return nil
+	}
+	var locked uuid.UUID
+	err := tx.QueryRow(ctx,
+		`SELECT id FROM app.listings WHERE id = $1 AND host_id = $2 FOR UPDATE`, *listingID, hostID,
+	).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrListingNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lock listing: %w", err)
+	}
+	return nil
+}
+
 func (store *PostgresAutoMessageStore) Update(ctx context.Context, hostID uuid.UUID, message AutoMessage, at time.Time) error {
 	return db.WithUserTx(ctx, store.DB, hostID.String(), func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
 			`UPDATE app.listing_auto_messages
 			 SET active_since = CASE WHEN trigger <> $5 OR ($8 AND NOT enabled) THEN $9 ELSE active_since END,
 			     name = $4, trigger = $5, body = $6, private = $7, enabled = $8, updated_at = $9
-			 WHERE id = $1 AND listing_id = $2 AND host_id = $3`,
+			 WHERE id = $1 AND listing_id IS NOT DISTINCT FROM $2::uuid AND host_id = $3`,
 			message.ID, message.ListingID, hostID, message.Name, string(message.Trigger), message.Body,
 			message.Private, message.Enabled, at)
 		if err != nil {
@@ -110,10 +129,11 @@ func (store *PostgresAutoMessageStore) Update(ctx context.Context, hostID uuid.U
 	})
 }
 
-func (store *PostgresAutoMessageStore) Delete(ctx context.Context, hostID, listingID, messageID uuid.UUID) error {
+func (store *PostgresAutoMessageStore) Delete(ctx context.Context, hostID uuid.UUID, listingID *uuid.UUID, messageID uuid.UUID) error {
 	return db.WithUserTx(ctx, store.DB, hostID.String(), func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
-			`DELETE FROM app.listing_auto_messages WHERE id = $1 AND listing_id = $2 AND host_id = $3`,
+			`DELETE FROM app.listing_auto_messages
+			 WHERE id = $1 AND listing_id IS NOT DISTINCT FROM $2::uuid AND host_id = $3`,
 			messageID, listingID, hostID)
 		if err != nil {
 			return fmt.Errorf("delete automatic message: %w", err)
@@ -127,7 +147,7 @@ func (store *PostgresAutoMessageStore) Delete(ctx context.Context, hostID, listi
 
 func (store *PostgresAutoMessageStore) Candidates(ctx context.Context, afterBooking, afterMessage uuid.UUID, limit int) ([]Candidate, error) {
 	rows, err := store.DB.Query(ctx,
-		`SELECT booking_id, auto_message_id, trigger, body, private, quotes_secret, has_arrival_guide,
+		`SELECT booking_id, auto_message_id, trigger, body, private, quotes_secret, has_arrival_guide, has_entry_code,
 		        active_since, updated_at, confirmed_at, starts_on, ends_on,
 		        check_in_time, check_out_time, time_zone, guest_name, listing_title
 		 FROM app.auto_message_candidates($1, $2, $3)`, afterBooking, afterMessage, limit)
@@ -137,7 +157,7 @@ func (store *PostgresAutoMessageStore) Candidates(ctx context.Context, afterBook
 	candidates, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Candidate, error) {
 		var c Candidate
 		err := row.Scan(&c.BookingID, &c.AutoMessageID, &c.Trigger, &c.Body, &c.Private, &c.QuotesSecret,
-			&c.HasArrivalGuide, &c.ActiveSince, &c.UpdatedAt, &c.ConfirmedAt, &c.StartsOn, &c.EndsOn,
+			&c.HasArrivalGuide, &c.HasEntryCode, &c.ActiveSince, &c.UpdatedAt, &c.ConfirmedAt, &c.StartsOn, &c.EndsOn,
 			&c.Schedule.CheckInTime, &c.Schedule.CheckOutTime, &c.Schedule.TimeZone, &c.GuestName, &c.ListingTitle)
 		return c, err
 	})

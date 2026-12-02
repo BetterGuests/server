@@ -15,6 +15,14 @@ import (
 
 const VerificationRequiredCode = "verification_required"
 
+// StepsRequiredCode means the guest must finish steps listed in "missing"
+// (phone, agreement, id_check) before booking. BookingRefusedCode means the
+// booking can't be taken (an account linked to a banned one).
+const (
+	StepsRequiredCode  = "steps_required"
+	BookingRefusedCode = "booking_refused"
+)
+
 const TripOverlapCode = "trip_overlap"
 
 const PriceChangedCode = "price_changed"
@@ -110,7 +118,18 @@ func (handler *HTTPHandler) CreateBooking(w http.ResponseWriter, r *http.Request
 		ExpectedTotalCents: request.ExpectedTotalCents,
 	})
 	var priceChanged *PriceChangedError
+	var steps *StepsRequiredError
 	switch {
+	case errors.As(err, &steps):
+		code := StepsRequiredCode
+		if len(steps.Missing) == 1 && steps.Missing[0] == "id_check" {
+			code = VerificationRequiredCode // what the website already handles
+		}
+		writeBookingJSON(w, http.StatusForbidden, map[string]any{"error": err.Error(), "code": code, "missing": steps.Missing})
+		return
+	case errors.Is(err, ErrBookingRefused):
+		writeBookingJSON(w, http.StatusForbidden, map[string]string{"error": err.Error(), "code": BookingRefusedCode})
+		return
 	case errors.As(err, &priceChanged):
 		writeBookingJSON(w, http.StatusConflict, map[string]any{"error": priceChanged.Error(), "code": PriceChangedCode, "total_cents": priceChanged.TotalCents})
 		return
@@ -128,7 +147,7 @@ func (handler *HTTPHandler) CreateBooking(w http.ResponseWriter, r *http.Request
 	case errors.Is(err, ErrReleaseFailed):
 		writeBookingError(w, http.StatusBadGateway, ErrReleaseFailed.Error())
 		return
-	case errors.Is(err, ErrBookingOverlaps), errors.Is(err, ErrListingPaused), errors.Is(err, ErrOwnListing), errors.Is(err, ErrStayTooShort):
+	case errors.Is(err, ErrBookingOverlaps), errors.Is(err, ErrListingPaused), errors.Is(err, ErrOwnListing), errors.Is(err, ErrStayTooShort), errors.Is(err, ErrTooManyUnpaidRequests):
 		writeBookingError(w, http.StatusConflict, err.Error())
 		return
 	case err != nil:
@@ -254,6 +273,8 @@ func writeServiceError(w http.ResponseWriter, operation string, err error) {
 		writeBookingError(w, http.StatusNotFound, "booking not found")
 	case errors.Is(err, ErrHostIDRequired):
 		writeBookingJSON(w, http.StatusForbidden, map[string]string{"error": err.Error(), "code": VerificationRequiredCode})
+	case errors.Is(err, ErrBookingRefused):
+		writeBookingJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": BookingRefusedCode})
 	case errors.Is(err, ErrNotAwaitingApproval), errors.Is(err, ErrNotCancellable), errors.Is(err, ErrPaymentNotAuthorized), errors.Is(err, ErrStayAlreadyStarted), errors.Is(err, ErrGuestBanned), errors.Is(err, ErrListingPaused), errors.Is(err, ErrBookingOverlaps), errors.Is(err, ErrHoldReleased):
 		writeBookingError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, ErrCaptureFailed), errors.Is(err, ErrReleaseFailed):

@@ -277,7 +277,7 @@ like step 2).
   the admin role, not `betterguests_app`/`betterguests_migrator`: both have
   `NOBYPASSRLS`, so a backup taken as either would silently contain zero
   rows from every row-level-security-protected table.
-- **Restoring.** `scripts/restore.sh <dump-file> <admin-database-url>`
+- **Restoring.** `RESTORE_TARGET=<host>/<database> scripts/restore.sh <dump-file> <admin-database-url>`
   restores a `scripts/backup.sh` dump into a target database already
   bootstrapped with the same `betterguests_app`/`betterguests_migrator`
   role names (step 1–2 above, run against the new database before

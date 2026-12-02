@@ -110,8 +110,9 @@ func TestNativeIdentityFaceMatchOnlyHintsToTheReviewer(t *testing.T) {
 		if left := f.photosLeft(t, session.ID); left != 0 {
 			t.Fatalf("%d photos kept after the decision", left)
 		}
-		if _, stored := f.storedScore(t, session.ID); stored == nil || *stored != score {
-			t.Fatalf("stored score = %v", stored)
+		// Erased with the photos once the reviewer has decided (BIPA 15(a)).
+		if status, stored := f.storedScore(t, session.ID); status != nil || stored != nil {
+			t.Fatalf("score kept after the decision: %v, %v", status, stored)
 		}
 	}
 }
@@ -259,26 +260,45 @@ func TestNativeIdentitySelfieFollowsHoldsAndAccountDeletion(t *testing.T) {
 	}
 }
 
-func TestNativeIdentityFaceScoresExpireAfterThreeYears(t *testing.T) {
+// BIPA 15(a): destroy once the purpose is satisfied. The score's purpose
+// is the reviewer's decision, so it goes at the next cleanup after it.
+func TestNativeIdentityFaceScoresAreErasedAtTheDecision(t *testing.T) {
 	f := newFixture(t)
 	ids := f.accounts(t, 2)
 	guest, reviewer := ids[0], ids[1]
 	f.makeAdmin(t, reviewer)
 	service := NewService(f.store, f.objects, validPassport()).WithFaceComparer(comparing(0.7), allowed)
 	session := f.submittedWithSelfie(t, service, guest)
+	f.cleanUp(t)
+	if _, score := f.storedScore(t, session.ID); score == nil {
+		t.Fatal("the score was erased before the reviewer decided")
+	}
 	if _, err := service.Decide(f.ctx, reviewer, session.ID, ActionReject, DecisionMismatch); err != nil {
 		t.Fatal(err)
 	}
 	f.cleanUp(t)
-	if _, score := f.storedScore(t, session.ID); score == nil {
-		t.Fatal("a recent score was erased")
+	if status, score := f.storedScore(t, session.ID); status != nil || score != nil {
+		t.Fatalf("score kept after the decision: %v, %v", status, score)
 	}
-	if _, err := f.admin.Exec(f.ctx, `UPDATE app.identity_sessions SET created_at = now() - interval '3 years 1 day' WHERE id = $1`, session.ID); err != nil {
+}
+
+func TestNativeIdentitySelfieIsForConfirmedAdultsOnly(t *testing.T) {
+	f := newFixture(t)
+	guest := f.accounts(t, 1)[0]
+	service := NewService(f.store, f.objects, validPassport()).WithFaceComparer(comparing(0.7), allowed)
+	if _, err := service.StartAt(f.ctx, guest, true, BiometricPolicyVersion, "CA", "CA"); !errors.Is(err, ErrFaceAdultsOnly) {
+		t.Fatalf("no confirmed age: %v", err)
+	}
+	if _, err := f.admin.Exec(f.ctx, `INSERT INTO app.age_confirmations (account_id, date_of_birth) VALUES ($1, current_date - interval '30 years')`, guest); err != nil {
 		t.Fatal(err)
 	}
-	f.cleanUp(t)
-	if status, score := f.storedScore(t, session.ID); status != nil || score != nil {
-		t.Fatalf("score kept past three years: %v, %v", status, score)
+	if _, err := service.StartAt(f.ctx, guest, true, BiometricPolicyVersion, "CA", "CA"); err != nil {
+		t.Fatalf("confirmed adult: %v", err)
+	}
+	// The document-only check never needs the age or the location.
+	other := f.accounts(t, 1)[0]
+	if _, err := service.StartAt(f.ctx, other, true, PolicyVersion, "", ""); err != nil {
+		t.Fatalf("document only: %v", err)
 	}
 }
 

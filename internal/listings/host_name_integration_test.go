@@ -3,6 +3,7 @@ package listings
 import (
 	"testing"
 
+	"github.com/BetterGuests/BetterGuests-Server/db/dbtest"
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
 )
 
@@ -14,7 +15,7 @@ func TestPublishedListingShowsItsHostsAccountNameAndPhoto(t *testing.T) {
 	if err := names.Remember(ctx, hostID, "Before B.", ""); err != nil {
 		t.Fatal(err)
 	}
-	listing := draftAt(t, ctx, service, hostID, "1 "+hostID.String()+" Street", "", "85001")
+	listing := draftAt(t, ctx, service, hostID, "1 "+dbtest.UniqueStreetCode()+" Street", "", "85001")
 	if err := service.PublishListing(ctx, hostID, listing.ID); err != nil {
 		t.Fatal(err)
 	}

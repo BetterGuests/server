@@ -36,7 +36,16 @@ if [ ! -f "$backup_file" ]; then
 	exit 1
 fi
 
-echo "Restoring $backup_file into the target database ..."
-pg_restore --clean --if-exists --dbname="$database_url" "$backup_file"
+target="${database_url#*://}"
+target="${target##*@}"
+target="${target%%\?*}"
+if [ "${RESTORE_TARGET:-}" != "$target" ]; then
+	echo "refusing to restore: this drops and recreates everything in $target" >&2
+	echo "to do that on purpose, set RESTORE_TARGET=$target for this one command" >&2
+	exit 1
+fi
+
+echo "Restoring $backup_file into $target ..."
+pg_restore --clean --if-exists --single-transaction --exit-on-error --dbname="$database_url" "$backup_file"
 
 echo "Restore complete."

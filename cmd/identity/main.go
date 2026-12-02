@@ -67,6 +67,13 @@ func auditRetention() (time.Duration, error) {
 	return time.Duration(days) * 24 * time.Hour, nil
 }
 
+// selfieCheckAllowed: the optional selfie comparison is off in every state,
+// Arizona included (decision of 30 Nov 2026). While this is false,
+// IDENTITY_FACE_MATCH=true is ignored and everyone gets the ID-only check.
+// Turning it on takes a code change and a lawyer's sign-off; see
+// docs/identity/FACE_MATCH_REGIONS.md.
+const selfieCheckAllowed = false
+
 func faceMatchEnabled(raw string) (bool, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "false", "0", "no", "off":
@@ -94,6 +101,10 @@ func run() error {
 	compareFaces, err := faceMatchEnabled(os.Getenv("IDENTITY_FACE_MATCH"))
 	if err != nil {
 		return err
+	}
+	if compareFaces && !selfieCheckAllowed {
+		slog.Warn("IDENTITY_FACE_MATCH is ignored: the selfie comparison is off in every state; see docs/identity/FACE_MATCH_REGIONS.md")
+		compareFaces = false
 	}
 	var faceStates []string
 	if compareFaces {

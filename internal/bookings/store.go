@@ -23,13 +23,14 @@ const maxListedBookings = 100
 
 const detailColumns = `b.id, b.listing_id, b.guest_id, l.host_id, b.status, b.starts_on, b.ends_on,
 	b.completed_at, b.decided_at, b.verification_id, b.created_at,
-	COALESCE(gn.display_name, ''), l.title, COALESCE(l.city, ''), COALESCE(l.region, ''),
+	COALESCE(gn.display_name, ''), COALESCE(gn.avatar_url, ''), l.title, COALESCE(l.city, ''), COALESCE(l.region, ''),
 	COALESCE(l.host_name, ''), COALESCE(l.host_avatar_url, ''),
 	(b.ends_on - b.starts_on), COALESCE(b.nightly_price_cents, l.nightly_price_cents, 0), l.currency, COALESCE(p.status, ''),
 	COALESCE(p.amount_cents, 0),
 	EXISTS (SELECT 1 FROM app.listing_suspensions s WHERE s.listing_id = b.listing_id AND s.lifted_at IS NULL),
 	l.time_zone, COALESCE(b.decline_reason, ''), b.cleaning_fee_cents,
-	COALESCE(b.stay_cents, (b.ends_on - b.starts_on) * COALESCE(b.nightly_price_cents, l.nightly_price_cents, 0))`
+	COALESCE(b.stay_cents, (b.ends_on - b.starts_on) * COALESCE(b.nightly_price_cents, l.nightly_price_cents, 0)),
+	COALESCE(b.verification_level, '')`
 
 const detailFrom = `FROM app.bookings b
 	JOIN app.listings l ON l.id = b.listing_id
@@ -47,9 +48,12 @@ func (store *PostgresBookingStore) ListingRules(ctx context.Context, actingUserI
 	err := db.WithUserTx(ctx, store.DB, actingUserID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
 			SELECT l.time_zone,
-			       COALESCE((SELECT r.minimum_nights FROM app.listing_night_rates r WHERE r.listing_id = l.id AND r.night = $2), l.minimum_nights)
+			       COALESCE((SELECT r.minimum_nights FROM app.listing_night_rates r WHERE r.listing_id = l.id AND r.night = $2), l.minimum_nights),
+			       (SELECT count(*) FROM app.bookings b
+			        WHERE b.guest_id = app.current_user_id() AND b.status = 'requested'
+			          AND NOT EXISTS (SELECT 1 FROM app.payments p WHERE p.booking_id = b.id AND p.status IN ('authorized', 'succeeded')))
 			FROM app.listings l WHERE l.id = $1`, listingID, arrival,
-		).Scan(&rules.TimeZone, &rules.MinimumNights)
+		).Scan(&rules.TimeZone, &rules.MinimumNights, &rules.UnpaidRequests)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ListingRules{}, ErrListingPaused
@@ -84,8 +88,8 @@ func (store *PostgresBookingStore) Create(ctx context.Context, actingUserID stri
 		var totalCents int
 		err := tx.QueryRow(
 			ctx,
-			`INSERT INTO app.bookings (id, listing_id, guest_id, status, starts_on, ends_on, created_at, verification_id)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			`INSERT INTO app.bookings (id, listing_id, guest_id, status, starts_on, ends_on, created_at, verification_id, verification_level)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''))
 			 RETURNING COALESCE(stay_cents, 0) + cleaning_fee_cents`,
 			booking.ID,
 			booking.ListingID,
@@ -95,6 +99,7 @@ func (store *PostgresBookingStore) Create(ctx context.Context, actingUserID stri
 			booking.EndsOn,
 			booking.CreatedAt,
 			booking.VerificationID,
+			booking.VerificationLevel,
 		).Scan(&totalCents)
 
 		var pgError *pgconn.PgError
@@ -235,11 +240,12 @@ func scanDetail(row pgx.Row) (Detail, error) {
 	err := row.Scan(
 		&detail.ID, &detail.ListingID, &detail.GuestID, &detail.HostID, &detail.Status, &detail.StartsOn, &detail.EndsOn,
 		&detail.CompletedAt, &detail.DecidedAt, &detail.VerificationID, &detail.CreatedAt,
-		&detail.GuestName, &detail.ListingTitle, &detail.ListingCity, &detail.ListingRegion,
+		&detail.GuestName, &detail.GuestAvatarURL, &detail.ListingTitle, &detail.ListingCity, &detail.ListingRegion,
 		&detail.HostName, &detail.HostAvatarURL,
 		&detail.Nights, &detail.NightlyPriceCents, &detail.Currency, &detail.PaymentStatus, &chargedCents,
 		&detail.ListingPaused, &detail.ListingTimeZone, &detail.DeclineReason, &detail.CleaningFeeCents,
 		&detail.StayCents,
+		&detail.VerificationLevel,
 	)
 	if err != nil {
 		return Detail{}, err

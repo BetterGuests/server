@@ -114,11 +114,12 @@ func (handler *HTTPHandler) start(w http.ResponseWriter, r *http.Request, accoun
 		Consent       bool   `json:"consent"`
 		PolicyVersion string `json:"policy_version"`
 		State         string `json:"state"`
+		CurrentState  string `json:"current_state"`
 	}
 	if !decodeJSON(w, body, &input) {
 		return
 	}
-	started, err := handler.service.Start(r.Context(), account, input.Consent, input.PolicyVersion, input.State)
+	started, err := handler.service.StartAt(r.Context(), account, input.Consent, input.PolicyVersion, input.State, input.CurrentState)
 	respond(w, http.StatusCreated, started, err)
 }
 
@@ -161,7 +162,11 @@ func (handler *HTTPHandler) upload(w http.ResponseWriter, r *http.Request, accou
 		return
 	}
 	kind := DocumentType(r.URL.Query().Get("document_type"))
-	session, quality, err := handler.service.Upload(r.Context(), account, sessionID, kind, Side(r.PathValue("side")), body)
+	issuer, ok := issuerFromQuery(w, r, isLicense(kind))
+	if !ok {
+		return
+	}
+	session, quality, err := handler.service.Upload(r.Context(), account, sessionID, kind, Side(r.PathValue("side")), body, issuer)
 	respond(w, http.StatusOK, struct {
 		Session Session `json:"session"`
 		Quality Quality `json:"quality"`
@@ -173,7 +178,16 @@ func (handler *HTTPHandler) submit(w http.ResponseWriter, r *http.Request, accou
 	if !ok {
 		return
 	}
-	session, err := handler.service.Submit(r.Context(), account, sessionID)
+	current, err := handler.service.Status(r.Context(), account, sessionID)
+	if err != nil {
+		respond(w, http.StatusOK, current, err)
+		return
+	}
+	issuer, ok := issuerFromQuery(w, r, isLicense(current.DocumentType))
+	if !ok {
+		return
+	}
+	session, err := handler.service.Submit(r.Context(), account, sessionID, issuer)
 	respond(w, http.StatusOK, session, err)
 }
 
@@ -266,11 +280,14 @@ func respond(w http.ResponseWriter, status int, value any, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		writeError(w, http.StatusNotFound, ErrNotFound.Error())
+	case errors.Is(err, ErrPassportOnly):
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, ErrNotReviewer), errors.Is(err, ErrOwnReview):
 		writeError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, ErrHandoffInvalid), errors.Is(err, ErrHandoffAccount):
 		writeError(w, http.StatusGone, ErrHandoffInvalid.Error())
-	case errors.Is(err, ErrConsentRequired), errors.Is(err, ErrPolicyOutdated), errors.Is(err, ErrUnknownDocument),
+	case errors.Is(err, ErrConsentRequired), errors.Is(err, ErrPolicyOutdated),
+		errors.Is(err, ErrFaceLocationRequired), errors.Is(err, ErrFaceAdultsOnly), errors.Is(err, ErrUnknownDocument),
 		errors.Is(err, ErrWrongSide), errors.Is(err, ErrSidesMissing), errors.Is(err, ErrDecisionReason),
 		errors.Is(err, ErrSideNotOffered), errors.Is(err, ErrBiometricConsent), errors.Is(err, ErrSelfieMissing),
 		errors.Is(err, ErrUnsupportedImage), errors.Is(err, ErrImageDimensions), errors.Is(err, ErrImageCorrupt):
@@ -305,4 +322,15 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 
 func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
+}
+
+// issuerFromQuery reads ?issuing_region=XX&barcode=skip. The state is
+// required for a license or state ID.
+func issuerFromQuery(w http.ResponseWriter, r *http.Request, required bool) (Issuer, bool) {
+	region := r.URL.Query().Get("issuing_region")
+	if (region == "" && required) || (region != "" && !validIssuer(region)) {
+		writeError(w, http.StatusUnprocessableEntity, ErrIssuerRequired.Error())
+		return Issuer{}, false
+	}
+	return Issuer{Region: region, SkipBarcode: r.URL.Query().Get("barcode") == "skip"}, true
 }

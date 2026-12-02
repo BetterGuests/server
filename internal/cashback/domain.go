@@ -244,6 +244,8 @@ type ObjectStore interface {
 	PresignUpload(ctx context.Context, key, contentType string, sizeBytes int64, expires time.Duration) (string, error)
 	PresignDownload(ctx context.Context, key string, expires time.Duration) (string, error)
 	Stat(ctx context.Context, key string) (ObjectInfo, error)
+	Read(ctx context.Context, key string, maxBytes int64) ([]byte, error)
+	Write(ctx context.Context, key, contentType string, data []byte) error
 }
 
 type UploadRequester interface {

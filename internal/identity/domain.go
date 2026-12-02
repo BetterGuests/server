@@ -10,7 +10,7 @@ import (
 
 const PolicyVersion = "native-id-2026-11-29"
 
-const BiometricPolicyVersion = "native-id-face-2026-11-29"
+const BiometricPolicyVersion = "native-id-face-2026-11-30"
 
 const SuggestedFaceThreshold = 0.363
 
@@ -119,7 +119,10 @@ const (
 	ReasonQualityLow          ReviewReason = "quality_low"
 	ReasonProcessingError     ReviewReason = "processing_error"
 	ReasonUnsupportedDocument ReviewReason = "unsupported_document"
+	ReasonUnderAge            ReviewReason = "under_age"
 )
+
+const adultAge = 18
 
 // DecisionReason values match the database CHECK on decision_reason.
 type DecisionReason string

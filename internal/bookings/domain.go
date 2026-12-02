@@ -34,17 +34,20 @@ const (
 )
 
 type Booking struct {
-	ID                 uuid.UUID  `json:"id"`
-	ListingID          uuid.UUID  `json:"listing_id"`
-	GuestID            uuid.UUID  `json:"guest_id"`
-	Status             Status     `json:"status"`
-	StartsOn           time.Time  `json:"starts_on"`
-	EndsOn             time.Time  `json:"ends_on"`
-	CompletedAt        *time.Time `json:"completed_at,omitempty"`
-	DecidedAt          *time.Time `json:"decided_at,omitempty"`
-	VerificationID     *uuid.UUID `json:"verification_id,omitempty"`
-	CreatedAt          time.Time  `json:"created_at"`
-	ExpectedTotalCents *int       `json:"-"`
+	ID             uuid.UUID  `json:"id"`
+	ListingID      uuid.UUID  `json:"listing_id"`
+	GuestID        uuid.UUID  `json:"guest_id"`
+	Status         Status     `json:"status"`
+	StartsOn       time.Time  `json:"starts_on"`
+	EndsOn         time.Time  `json:"ends_on"`
+	CompletedAt    *time.Time `json:"completed_at,omitempty"`
+	DecidedAt      *time.Time `json:"decided_at,omitempty"`
+	VerificationID *uuid.UUID `json:"verification_id,omitempty"`
+	// VerificationLevel is what the progressive rule asked of this booking
+	// ("basic" or "id_check"); empty under the old every-guest rule.
+	VerificationLevel  string    `json:"verification_level,omitempty"`
+	CreatedAt          time.Time `json:"created_at"`
+	ExpectedTotalCents *int      `json:"-"`
 }
 
 type Detail struct {
@@ -52,6 +55,7 @@ type Detail struct {
 	HostID            uuid.UUID `json:"host_id"`
 	Role              Role      `json:"role"`
 	GuestName         string    `json:"guest_name,omitempty"`
+	GuestAvatarURL    string    `json:"guest_avatar_url,omitempty"`
 	GuestVerified     bool      `json:"guest_verified"`
 	ListingTitle      string    `json:"listing_title"`
 	ListingCity       string    `json:"listing_city,omitempty"`
@@ -108,6 +112,12 @@ type PaymentHold interface {
 }
 
 type ListingRules struct {
-	TimeZone      string
-	MinimumNights int
+	TimeZone       string
+	MinimumNights  int
+	UnpaidRequests int
 }
+
+const (
+	MaxDaysAhead      = 365
+	MaxUnpaidRequests = 5
+)

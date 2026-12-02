@@ -23,8 +23,11 @@ import (
 //	X-Identity-Timestamp: unix seconds
 //	X-Identity-Account:   the signed-in account the main API authenticated
 //	X-Identity-Nonce:     random, single use within the window
-//	X-Identity-Signature: hex HMAC-SHA256(secret, method \n path \n
+//	X-Identity-Signature: hex HMAC-SHA256(secret, method \n path?query \n
 //	                      timestamp \n account \n nonce \n sha256(body))
+//
+// The query is signed because it carries the issuing state and the guest's
+// barcode choice (barcode_law.go), which decide whether a barcode is read.
 const (
 	HeaderTimestamp = "X-Identity-Timestamp"
 	HeaderAccount   = "X-Identity-Account"
@@ -52,7 +55,7 @@ func Sign(request *http.Request, secret []byte, account uuid.UUID, body []byte, 
 	timestamp := strconv.FormatInt(now.Unix(), 10)
 	nonce := uuid.NewString()
 	mac := hmac.New(sha256.New, secret)
-	mac.Write(signaturePayload(request.Method, request.URL.Path, timestamp, account.String(), nonce, body))
+	mac.Write(signaturePayload(request.Method, request.URL.RequestURI(), timestamp, account.String(), nonce, body))
 	request.Header.Set(HeaderTimestamp, timestamp)
 	request.Header.Set(HeaderAccount, account.String())
 	request.Header.Set(HeaderNonce, nonce)
@@ -113,7 +116,7 @@ func (verifier *Verifier) Verify(request *http.Request, body []byte) (uuid.UUID,
 		return uuid.Nil, ErrBadSignature
 	}
 	mac := hmac.New(sha256.New, verifier.secret)
-	mac.Write(signaturePayload(request.Method, request.URL.Path, timestamp, accountHeader, nonce, body))
+	mac.Write(signaturePayload(request.Method, request.URL.RequestURI(), timestamp, accountHeader, nonce, body))
 	if !hmac.Equal(signature, mac.Sum(nil)) {
 		return uuid.Nil, ErrBadSignature
 	}

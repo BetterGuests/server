@@ -79,6 +79,42 @@ func newWorld(t *testing.T) *world {
 	return w
 }
 
+func (w *world) secondListing() uuid.UUID {
+	w.t.Helper()
+	listing, err := listings.NewListingService(listings.NewPostgresListingStore(w.pool)).CreateListing(w.ctx, w.host, listings.CreateListingInput{
+		Title: "Second Message House", Description: "A second complete listing used by the automatic message test.",
+		Address: listings.Address{Line1: "2 Auto Way " + dbtest.UniqueStreetCode(), City: "Tucson", CountryCode: "US", Latitude: 32.3, Longitude: -110.8},
+		Type:    listings.EntirePlace, PropertyType: listings.House, MaxGuests: 4,
+		MinimumAgeToBook: 21, Bedrooms: 2, Beds: 2, Bathrooms: 1.5,
+		Amenities: []listings.Amenity{listings.WiFi},
+	})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if _, err := w.as(w.host, `UPDATE app.listings SET status = 'published' WHERE id = $1`, listing.ID); err != nil {
+		w.t.Fatal(err)
+	}
+	return listing.ID
+}
+
+func (w *world) createForHost(input automessages.Input) automessages.AutoMessage {
+	w.t.Helper()
+	message, err := w.automatic.Create(w.ctx, w.host, nil, input)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return message
+}
+
+func (w *world) paidStay(listingID uuid.UUID, startsInDays int) (uuid.UUID, uuid.UUID) {
+	w.t.Helper()
+	guest, bookingID := w.requestOn(listingID, startsInDays)
+	w.confirm(bookingID)
+	w.pay(bookingID, "succeeded")
+	w.endFreeCancellation(bookingID)
+	return guest, bookingID
+}
+
 func (w *world) as(userID uuid.UUID, statement string, args ...any) (int64, error) {
 	var affected int64
 	err := db.WithUserTx(w.ctx, w.pool, userID.String(), func(tx pgx.Tx) error {
@@ -114,6 +150,11 @@ func (w *world) administer(statement string, args ...any) {
 
 func (w *world) request(startsInDays int) (uuid.UUID, uuid.UUID) {
 	w.t.Helper()
+	return w.requestOn(w.listingID, startsInDays)
+}
+
+func (w *world) requestOn(listingID uuid.UUID, startsInDays int) (uuid.UUID, uuid.UUID) {
+	w.t.Helper()
 	guest, bookingID := uuid.New(), uuid.New()
 	dbtest.SignUp(w.t, w.ctx, w.pool, guest)
 	if _, err := w.as(guest, `INSERT INTO app.account_names (account_id, display_name) VALUES ($1, 'Maria S.')`, guest); err != nil {
@@ -122,7 +163,7 @@ func (w *world) request(startsInDays int) (uuid.UUID, uuid.UUID) {
 	if _, err := w.as(guest,
 		`INSERT INTO app.bookings (id, listing_id, guest_id, status, starts_on, ends_on)
 		 VALUES ($1, $2, $3, 'requested', CURRENT_DATE + $4::int, CURRENT_DATE + $4::int + 2)`,
-		bookingID, w.listingID, guest, startsInDays); err != nil {
+		bookingID, listingID, guest, startsInDays); err != nil {
 		w.t.Fatal(err)
 	}
 	return guest, bookingID
@@ -146,12 +187,12 @@ func (w *world) endFreeCancellation(bookingID uuid.UUID) {
 	w.t.Helper()
 	w.administer(`UPDATE app.bookings SET decided_at = now() - interval '5 hours' WHERE id = $1`, bookingID)
 	w.administer(`UPDATE app.payments SET last_event_at = now() - interval '5 hours' WHERE booking_id = $1`, bookingID)
-	w.administer(`UPDATE app.listing_auto_messages SET active_since = now() - interval '1 day' WHERE listing_id = $1`, w.listingID)
+	w.administer(`UPDATE app.listing_auto_messages SET active_since = now() - interval '1 day' WHERE host_id = $1`, w.host)
 }
 
 func (w *world) create(input automessages.Input) automessages.AutoMessage {
 	w.t.Helper()
-	message, err := w.automatic.Create(w.ctx, w.host, w.listingID, input)
+	message, err := w.automatic.Create(w.ctx, w.host, &w.listingID, input)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -160,7 +201,12 @@ func (w *world) create(input automessages.Input) automessages.AutoMessage {
 
 func (w *world) saveGuide(code string) {
 	w.t.Helper()
-	_, err := w.stays.SaveGuide(w.ctx, w.host, w.listingID, stays.GuideInput{
+	w.saveGuideOn(w.listingID, code)
+}
+
+func (w *world) saveGuideOn(listingID uuid.UUID, code string) {
+	w.t.Helper()
+	_, err := w.stays.SaveGuide(w.ctx, w.host, listingID, stays.GuideInput{
 		Schedule: stays.Schedule{CheckInTime: stays.DefaultCheckInTime, CheckOutTime: stays.DefaultCheckOutTime, TimeZone: stays.DefaultTimeZone},
 		ArrivalDetails: stays.ArrivalDetails{
 			EntryInstructions: "Keys are in the blue box", EntryCode: code,
@@ -212,16 +258,16 @@ func TestOnlyTheListingHostCanManageItsMessages(t *testing.T) {
 	mine := w.create(welcome())
 	for name, intruder := range map[string]uuid.UUID{"another host": w.otherHost, "a stranger": w.stranger} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := w.automatic.Overview(w.ctx, intruder, w.listingID); !errors.Is(err, automessages.ErrListingNotFound) {
+			if _, err := w.automatic.Overview(w.ctx, intruder, &w.listingID); !errors.Is(err, automessages.ErrListingNotFound) {
 				t.Fatalf("read: %v", err)
 			}
-			if _, err := w.automatic.Create(w.ctx, intruder, w.listingID, welcome()); !errors.Is(err, automessages.ErrListingNotFound) {
+			if _, err := w.automatic.Create(w.ctx, intruder, &w.listingID, welcome()); !errors.Is(err, automessages.ErrListingNotFound) {
 				t.Fatalf("create: %v", err)
 			}
-			if _, err := w.automatic.Update(w.ctx, intruder, w.listingID, mine.ID, steps()); !errors.Is(err, automessages.ErrMessageNotFound) {
+			if _, err := w.automatic.Update(w.ctx, intruder, &w.listingID, mine.ID, steps()); !errors.Is(err, automessages.ErrMessageNotFound) {
 				t.Fatalf("update: %v", err)
 			}
-			if err := w.automatic.Delete(w.ctx, intruder, w.listingID, mine.ID); !errors.Is(err, automessages.ErrMessageNotFound) {
+			if err := w.automatic.Delete(w.ctx, intruder, &w.listingID, mine.ID); !errors.Is(err, automessages.ErrMessageNotFound) {
 				t.Fatalf("delete: %v", err)
 			}
 			if found := w.count(intruder, `SELECT count(*) FROM app.listing_auto_messages WHERE id = $1`, mine.ID); found != 0 {
@@ -235,11 +281,11 @@ func TestOnlyTheListingHostCanManageItsMessages(t *testing.T) {
 			}
 		})
 	}
-	overview, err := w.automatic.Overview(w.ctx, w.host, w.listingID)
+	overview, err := w.automatic.Overview(w.ctx, w.host, &w.listingID)
 	if err != nil || len(overview.Messages) != 1 || overview.Messages[0].Body != mine.Body {
 		t.Fatalf("host overview: %+v %v", overview, err)
 	}
-	if err := w.automatic.Delete(w.ctx, w.host, w.listingID, mine.ID); err != nil {
+	if err := w.automatic.Delete(w.ctx, w.host, &w.listingID, mine.ID); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -249,7 +295,7 @@ func TestAListingHoldsAtMostTenMessages(t *testing.T) {
 	for range automessages.MaxPerListing {
 		w.create(welcome())
 	}
-	if _, err := w.automatic.Create(w.ctx, w.host, w.listingID, welcome()); !errors.Is(err, automessages.ErrTooMany) {
+	if _, err := w.automatic.Create(w.ctx, w.host, &w.listingID, welcome()); !errors.Is(err, automessages.ErrTooMany) {
 		t.Fatalf("eleventh message: %v", err)
 	}
 }
@@ -320,7 +366,7 @@ func TestEachMessageIsPostedOncePerBooking(t *testing.T) {
 
 	changed := welcome()
 	changed.Body = "Edited"
-	if _, err := w.automatic.Update(w.ctx, w.host, w.listingID, first.ID, changed); err != nil {
+	if _, err := w.automatic.Update(w.ctx, w.host, &w.listingID, first.ID, changed); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.messages.Delete(w.ctx, w.host, threads[0].ID, thread[0].ID); err != nil {
@@ -490,4 +536,179 @@ func TestNobodyCanForgeAnAutomaticMessage(t *testing.T) {
 		`INSERT INTO app.booking_auto_messages (booking_id, auto_message_id) VALUES ($1, gen_random_uuid())`, bookingID); err == nil {
 		t.Fatal("a guest wrote a delivery record")
 	}
+}
+
+func doorCode() automessages.Input {
+	return automessages.Input{
+		Name: "Door code", Trigger: automessages.TriggerBeforeCheckIn, Enabled: true,
+		Body: "Hi {guest_name}, your entry code is {entry_code}.",
+	}
+}
+
+func TestOneSetOfMessagesReachesEveryListingTheHostHas(t *testing.T) {
+	w := newWorld(t)
+	second := w.secondListing()
+	w.createForHost(welcome())
+	firstGuest, firstBooking := w.paidStay(w.listingID, 1)
+	secondGuest, secondBooking := w.paidStay(second, 1)
+	if firstBooking == secondBooking {
+		t.Fatal("expected two bookings")
+	}
+	if sent := w.send(); sent != 2 {
+		t.Fatalf("sent %d, want one welcome per listing", sent)
+	}
+	for _, guest := range []uuid.UUID{firstGuest, secondGuest} {
+		if thread := w.thread(guest); !hasWelcome(thread, "Hi Maria S., welcome.") {
+			t.Fatalf("thread: %+v", thread)
+		}
+	}
+	later := w.secondListing()
+	laterGuest, _ := w.paidStay(later, 1)
+	if sent := w.send(); sent != 1 {
+		t.Fatalf("a listing added afterwards got %d messages", sent)
+	}
+	if thread := w.thread(laterGuest); !hasWelcome(thread, "Hi Maria S., welcome.") {
+		t.Fatalf("later listing thread: %+v", thread)
+	}
+}
+
+func TestEachListingQuotesItsOwnDoorCodeAndSkipsWhenItHasNone(t *testing.T) {
+	w := newWorld(t)
+	second, third := w.secondListing(), w.secondListing()
+	w.createForHost(doorCode())
+	w.saveGuide("4821")
+	w.saveGuideOn(second, "7733")
+	firstGuest, _ := w.paidStay(w.listingID, 1)
+	secondGuest, _ := w.paidStay(second, 1)
+	thirdGuest, _ := w.paidStay(third, 1)
+	if err := w.journey.Sweep(w.ctx); err != nil {
+		t.Fatal(err)
+	}
+	automatic := func(guest uuid.UUID) []messages.Message {
+		var sent []messages.Message
+		for _, message := range w.thread(guest) {
+			if message.Automatic {
+				sent = append(sent, message)
+			}
+		}
+		return sent
+	}
+	privateDetails := func(guest uuid.UUID) string {
+		for _, message := range w.thread(guest) {
+			if message.Private {
+				return message.Details
+			}
+		}
+		return ""
+	}
+	if got := privateDetails(firstGuest); !strings.Contains(got, "4821") || strings.Contains(got, "7733") {
+		t.Fatalf("first listing: %q", got)
+	}
+	if got := privateDetails(secondGuest); !strings.Contains(got, "7733") || strings.Contains(got, "4821") {
+		t.Fatalf("second listing: %q", got)
+	}
+	if sent := automatic(thirdGuest); len(sent) != 0 {
+		t.Fatalf("a listing without a code was sent something: %+v", sent)
+	}
+
+	w.saveGuideOn(third, "")
+	if err := w.journey.Sweep(w.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sent := automatic(thirdGuest); len(sent) != 0 {
+		t.Fatalf("a listing with a guide but no code was sent something: %+v", sent)
+	}
+
+	w.saveGuideOn(third, "5150")
+	if err := w.journey.Sweep(w.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := privateDetails(thirdGuest); !strings.Contains(got, "5150") {
+		t.Fatalf("the code did not go out once it was added: %q", got)
+	}
+}
+
+func TestAListingsOwnMessageReplacesTheHostWideOneForTheSameMoment(t *testing.T) {
+	w := newWorld(t)
+	second := w.secondListing()
+	w.createForHost(welcome())
+	own := welcome()
+	own.Body = "Special welcome."
+	w.create(own)
+	firstGuest, _ := w.paidStay(w.listingID, 1)
+	secondGuest, _ := w.paidStay(second, 1)
+	if sent := w.send(); sent != 2 {
+		t.Fatalf("sent %d, want one per listing and no doubles", sent)
+	}
+	if thread := w.thread(firstGuest); !hasWelcome(thread, "Special welcome.") || hasWelcome(thread, "Hi Maria S., welcome.") {
+		t.Fatalf("the listing with its own message: %+v", thread)
+	}
+	if thread := w.thread(secondGuest); !hasWelcome(thread, "Hi Maria S., welcome.") || hasWelcome(thread, "Special welcome.") {
+		t.Fatalf("the other listing: %+v", thread)
+	}
+}
+
+func TestOnlyTheHostCanSeeOrChangeTheirHostWideMessages(t *testing.T) {
+	w := newWorld(t)
+	mine := w.createForHost(welcome())
+	for name, intruder := range map[string]uuid.UUID{"another host": w.otherHost, "a stranger": w.stranger} {
+		t.Run(name, func(t *testing.T) {
+			overview, err := w.automatic.Overview(w.ctx, intruder, nil)
+			if err != nil || len(overview.Messages) != 0 {
+				t.Fatalf("read: %+v %v", overview, err)
+			}
+			if _, err := w.automatic.Update(w.ctx, intruder, nil, mine.ID, steps()); !errors.Is(err, automessages.ErrMessageNotFound) {
+				t.Fatalf("update: %v", err)
+			}
+			if err := w.automatic.Delete(w.ctx, intruder, nil, mine.ID); !errors.Is(err, automessages.ErrMessageNotFound) {
+				t.Fatalf("delete: %v", err)
+			}
+			if found := w.count(intruder, `SELECT count(*) FROM app.listing_auto_messages WHERE id = $1`, mine.ID); found != 0 {
+				t.Fatal("read the row directly")
+			}
+		})
+	}
+	overview, err := w.automatic.Overview(w.ctx, w.host, nil)
+	if err != nil || len(overview.Messages) != 1 || overview.Messages[0].ListingID != nil {
+		t.Fatalf("host overview: %+v %v", overview, err)
+	}
+	if err := w.automatic.Delete(w.ctx, w.host, nil, mine.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAHostHoldsAtMostTenHostWideMessages(t *testing.T) {
+	w := newWorld(t)
+	for range automessages.MaxPerListing {
+		w.createForHost(welcome())
+	}
+	if _, err := w.automatic.Create(w.ctx, w.host, nil, welcome()); !errors.Is(err, automessages.ErrTooMany) {
+		t.Fatalf("eleventh message: %v", err)
+	}
+	w.create(welcome())
+}
+
+func TestAHostWideMessageCannotBePlacedOnAnotherHostsListing(t *testing.T) {
+	w := newWorld(t)
+	if _, err := w.as(w.otherHost,
+		`INSERT INTO app.listing_auto_messages (id, listing_id, host_id, name, trigger, body, private, enabled, active_since, created_at, updated_at)
+		 VALUES (gen_random_uuid(), $1, $2, 'x', 'check_in_day', 'x', false, true, now(), now(), now())`,
+		w.listingID, w.otherHost); err == nil {
+		t.Fatal("inserted a message on someone else's listing")
+	}
+	if _, err := w.as(w.otherHost,
+		`INSERT INTO app.listing_auto_messages (id, listing_id, host_id, name, trigger, body, private, enabled, active_since, created_at, updated_at)
+		 VALUES (gen_random_uuid(), NULL, $1, 'x', 'check_in_day', 'x', false, true, now(), now(), now())`,
+		w.host); err == nil {
+		t.Fatal("inserted a host-wide message for someone else")
+	}
+}
+
+func hasWelcome(thread []messages.Message, body string) bool {
+	for _, message := range thread {
+		if message.Automatic && message.Body == body {
+			return true
+		}
+	}
+	return false
 }

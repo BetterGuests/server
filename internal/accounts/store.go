@@ -18,16 +18,33 @@ func NewPostgresAccountStore(pool *pgxpool.Pool) *PostgresAccountStore {
 
 func (store *PostgresAccountStore) Ensure(ctx context.Context, account Account) error {
 	return db.WithUserTx(ctx, store.DB, account.ID.String(), func(tx pgx.Tx) error {
-		if _, err := tx.Exec(
+		inserted, err := tx.Exec(
 			ctx,
-			`INSERT INTO app.accounts (id, clerk_user_id) VALUES ($1, NULLIF($2, '')) ON CONFLICT (id) DO NOTHING`,
+			`INSERT INTO app.accounts (id, clerk_user_id) VALUES ($1, NULLIF($2, '')) ON CONFLICT DO NOTHING`,
 			account.ID,
 			account.ClerkUserID,
-		); err != nil {
+		)
+		if err != nil {
 			return fmt.Errorf("ensure account: %w", err)
 		}
-		return nil
+		if inserted.RowsAffected() > 0 {
+			return nil
+		}
+		return requireExistingAccount(ctx, tx, account.ID)
 	})
+}
+
+func requireExistingAccount(ctx context.Context, tx pgx.Tx, accountID uuid.UUID) error {
+	var exists bool
+	if err := tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM app.accounts WHERE id = $1)`, accountID,
+	).Scan(&exists); err != nil {
+		return fmt.Errorf("ensure account: %w", err)
+	}
+	if !exists {
+		return fmt.Errorf("ensure account: %w", ErrSignUpTaken)
+	}
+	return nil
 }
 
 func (store *PostgresAccountStore) Remember(ctx context.Context, accountID uuid.UUID, displayName, avatarURL string) error {

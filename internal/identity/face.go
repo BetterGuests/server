@@ -24,6 +24,9 @@ func ParseFaceStates(raw string) ([]string, error) {
 		if !slices.Contains(usStateCodes, code) {
 			return nil, ErrFaceStates
 		}
+		if slices.Contains(NeverFaceStates, code) {
+			return nil, ErrFaceStateNeverAllowed
+		}
 		states = append(states, code)
 	}
 	if len(states) == 0 {
@@ -45,6 +48,8 @@ func (service *Service) mayMeasure(kind DocumentType, licenseState string) bool 
 
 func (service *Service) faceOutcome(ctx context.Context, kind DocumentType, licenseState string, documents []Document) FaceMatch {
 	if !service.mayMeasure(kind, licenseState) {
+		// Not measured: delete the selfie now rather than at the decision.
+		service.deleteUnmeasuredSelfie(ctx, documents)
 		return FaceMatch{Status: FaceMatchUnavailable}
 	}
 	return service.compareFaces(ctx, kind, documents)

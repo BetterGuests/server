@@ -34,9 +34,11 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/stays"
 	"github.com/BetterGuests/BetterGuests-Server/internal/teamevents"
 	"github.com/BetterGuests/BetterGuests-Server/internal/testskip"
+	"github.com/BetterGuests/BetterGuests-Server/internal/trust"
 	"github.com/BetterGuests/BetterGuests-Server/internal/usermap"
 	"github.com/BetterGuests/BetterGuests-Server/internal/verification"
 	"github.com/BetterGuests/BetterGuests-Server/internal/waitlist"
+	"github.com/BetterGuests/BetterGuests-Server/internal/wishlists"
 	"github.com/go-chi/cors"
 )
 
@@ -55,6 +57,7 @@ type routeDeps struct {
 	cashback            *cashback.HTTPHandler
 	verification        *verification.HTTPHandler
 	identity            *identityproxy.HTTPHandler
+	trust               *trust.HTTPHandler
 	payments            *payments.HTTPHandler
 	payouts             *settlements.HTTPHandler
 	compliance          *compliance.HTTPHandler
@@ -81,6 +84,7 @@ type routeDeps struct {
 	calendars           *calendars.HTTPHandler
 	calendarSync        backgroundJob
 	searchAssist        *searchassist.HTTPHandler
+	wishlists           *wishlists.HTTPHandler
 }
 
 type backgroundJob interface {
@@ -244,7 +248,7 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 		// Native ID check (docs/identity/API_REFERENCE.md). Mounted only when
 		// IDENTITY_SERVICE_URL is set; every call is forwarded, signed, to the
 		// private identity-verification service.
-		api.Handle("POST /api/v1/identity/sessions", perAccountFunc(idSessionBudget, deps.identity.Start))
+		api.Handle("POST /api/v1/identity/sessions", perAccount(idSessionBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.identity.Start))))
 		api.Handle("POST /api/v1/identity/sessions/claim", perAccountFunc(idClaimBudget, deps.identity.Claim))
 		api.HandleFunc("GET /api/v1/identity/sessions/{session_id}/status", deps.identity.SessionStatus)
 		api.Handle("POST /api/v1/identity/sessions/{session_id}/upload", perAccountFunc(idUploadBudget, deps.identity.Upload))
@@ -257,6 +261,18 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 		api.Handle("GET /api/v1/admin/identity/reviews/{session_id}/documents/{document_id}", perAccountFunc(idReviewBudget, deps.identity.ReviewPhoto))
 		api.Handle("POST /api/v1/admin/identity/reviews/{session_id}/decision", perAccountFunc(idReviewBudget, deps.identity.Decide))
 		api.Handle("POST /api/v1/admin/identity/reviews/{session_id}/hold", perAccountFunc(idReviewBudget, deps.identity.LegalHold))
+	}
+	if deps.trust != nil {
+		// Progressive guest verification (docs/trust/PROGRESSIVE_VERIFICATION.md).
+		// Mounted only when GUEST_VERIFICATION=progressive.
+		api.HandleFunc("GET /api/v1/trust/status", deps.trust.Status)
+		api.Handle("POST /api/v1/trust/phone", perAccountFunc(idSessionBudget, deps.trust.SyncPhone))
+		api.Handle("POST /api/v1/trust/agreement", perAccountFunc(idSessionBudget, deps.trust.AcceptAgreement))
+		api.Handle("GET /api/v1/trust/requirements", perAccountFunc(accountWritesBudget, deps.trust.Requirements))
+		api.HandleFunc("GET /api/v1/listings/{listing_id}/guest-id-requirement", deps.trust.ListingRequirement)
+		api.Handle("PUT /api/v1/listings/{listing_id}/guest-id-requirement", perAccount(accountWritesBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.trust.ListingRequirement))))
+		api.Handle("PUT /api/v1/admin/accounts/{account_id}/id-requirement", perAccountFunc(idReviewBudget, deps.trust.TeamRequirement))
+		api.Handle("PUT /api/v1/admin/accounts/{account_id}/link-clearance", perAccountFunc(idReviewBudget, deps.trust.LinkClearance))
 	}
 	if deps.pms != nil {
 		api.HandleFunc("GET /api/v1/hosting/pms/providers", deps.pms.Providers)
@@ -306,6 +322,10 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.Handle("POST /api/v1/listings/{listing_id}/auto-messages", deps.compliance.RequireAdult(http.HandlerFunc(deps.autoMessages.Create)))
 	api.Handle("PUT /api/v1/listings/{listing_id}/auto-messages/{auto_message_id}", deps.compliance.RequireAdult(http.HandlerFunc(deps.autoMessages.Update)))
 	api.Handle("DELETE /api/v1/listings/{listing_id}/auto-messages/{auto_message_id}", deps.compliance.RequireAdult(http.HandlerFunc(deps.autoMessages.Delete)))
+	api.HandleFunc("GET /api/v1/auto-messages", deps.autoMessages.List)
+	api.Handle("POST /api/v1/auto-messages", deps.compliance.RequireAdult(http.HandlerFunc(deps.autoMessages.Create)))
+	api.Handle("PUT /api/v1/auto-messages/{auto_message_id}", deps.compliance.RequireAdult(http.HandlerFunc(deps.autoMessages.Update)))
+	api.Handle("DELETE /api/v1/auto-messages/{auto_message_id}", deps.compliance.RequireAdult(http.HandlerFunc(deps.autoMessages.Delete)))
 	api.HandleFunc("GET /api/v1/bookings/{booking_id}/cancellation", deps.cancellations.Options)
 	api.HandleFunc("POST /api/v1/bookings/{booking_id}/cancellation", deps.cancellations.Cancel)
 	api.Handle("POST /api/v1/bookings/{booking_id}/report", perAccountFunc(stayReportBudget, deps.cancellations.Report))
@@ -389,7 +409,22 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.HandleFunc("DELETE /api/v1/profile/banner", deps.profiles.RemoveBanner)
 	api.HandleFunc("GET /api/v1/verification/status", deps.verification.GetStatus)
 	api.HandleFunc("POST /api/v1/cashback/submissions/{submission_id}/review", deps.cashback.ReviewSubmission)
+	deps.mountWishlists(api)
 	mux.Handle("/api/v1/", deps.authenticate(limitAccountWrites(api)))
+}
+
+func (deps routeDeps) mountWishlists(api *http.ServeMux) {
+	if deps.wishlists == nil {
+		return
+	}
+	api.HandleFunc("GET /api/v1/wishlists", deps.wishlists.List)
+	api.Handle("POST /api/v1/wishlists/import", perAccountFunc(wishlistImportBudget, deps.wishlists.Import))
+	api.HandleFunc("PUT /api/v1/wishlists/{wishlist_id}", deps.wishlists.Save)
+	api.HandleFunc("PATCH /api/v1/wishlists/{wishlist_id}", deps.wishlists.Rename)
+	api.HandleFunc("DELETE /api/v1/wishlists/{wishlist_id}", deps.wishlists.Delete)
+	api.HandleFunc("PUT /api/v1/wishlists/{wishlist_id}/listings/{listing_id}", deps.wishlists.AddStay)
+	api.HandleFunc("DELETE /api/v1/wishlists/{wishlist_id}/listings/{listing_id}", deps.wishlists.RemoveStay)
+	api.HandleFunc("DELETE /api/v1/wishlists/listings/{listing_id}", deps.wishlists.RemoveEverywhere)
 }
 
 const preflightCacheSeconds = 600

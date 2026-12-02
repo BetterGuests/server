@@ -1,8 +1,10 @@
 # Deploying the identity-verification service
 
-> **Selfie comparison** (`IDENTITY_FACE_MATCH`, added 29 Nov 2026) is **off by default,
-> not deployed and not legally reviewed**. Unless a passage names it, statements here
-> describe the check with that flag off. See `BIPA_ASSESSMENT.md` § 6.
+> **Selfie comparison: off in every state, Arizona included** (decision of 30 Nov
+> 2026). The code ignores `IDENTITY_FACE_MATCH=true` (`selfieCheckAllowed = false`
+> in `cmd/identity/main.go`), so everyone gets the ID-only check. Passages about the
+> selfie describe what would apply if it were ever turned on, which takes a code
+> change and a lawyer's sign-off. See `FACE_MATCH_REGIONS.md`.
 
 > **Document status**
 >
@@ -59,8 +61,8 @@ Variables:
 | `IDENTITY_REVIEW_LIMIT_DAYS` | leave unset (default 7; allowed 1–90) |
 | `IDENTITY_AUDIT_RETENTION_DAYS` | leave unset (default 365; allowed 365–3650) |
 | `PORT` | set by Railway |
-| `IDENTITY_FACE_MATCH` | leave unset (off). `true` turns on selfie comparison; **not before the legal gates** |
-| `IDENTITY_FACE_MATCH_STATES` | required when the flag is on: the two-letter US states counsel has cleared, e.g. `CA,NY`. Everyone else gets the document-only check |
+| `IDENTITY_FACE_MATCH` | set `false` or leave unset. The selfie is off in every state by decision (30 Nov 2026): the code ignores `true` and logs a warning (`selfieCheckAllowed` in `cmd/identity/main.go`) |
+| `IDENTITY_FACE_MATCH_STATES` | required when the flag is on: the two-letter US states counsel has cleared, e.g. `CA,NY`. CO, IL, MD, OR, TX and WA are refused at startup. The selfie is offered only when the person lives in and is now in a listed state and has confirmed they are 18 or older. Everyone else gets the document-only check |
 | `IDENTITY_FACE_MODEL_DIR` | leave unset; the models are built into the binary. For local runs only |
 
 Don't give this service `S3_*`, Stripe, Persona, Clerk, Resend or PMS keys.
@@ -76,8 +78,9 @@ The build command is
   and the files unchanged. A failed build leaves the running deployment in place.
 - The binary grows by about 39 MB. No apt packages or cgo are needed.
 - Apply migration `00090_native_identity_face_match.sql` before this code runs.
-- Turning on: close the gates, ship the website's selfie step and disclosure,
-  then set `IDENTITY_FACE_MATCH=true` and `IDENTITY_FACE_MATCH_STATES`. The log
+- Turning on (not planned; off in every state by decision): a lawyer's sign-off,
+  change `selfieCheckAllowed` to `true` in code, ship the website's selfie step
+  and disclosure, then set `IDENTITY_FACE_MATCH=true` and `IDENTITY_FACE_MATCH_STATES`. The log
   shows `Face comparison is on` with the states. A bad value, an empty state
   list or unusable models stops the service.
 - Deploy the main API and this service before the website's state question.

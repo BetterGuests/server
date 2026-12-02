@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -52,7 +53,16 @@ func TestBackupAndRestoreRoundTrip(t *testing.T) {
 		t.Fatal("marker row should be gone before restoring")
 	}
 
-	runScript(t, restoreScript, nil, dumpFile, superuserURL)
+	refused := exec.Command(restoreScript, dumpFile, superuserURL)
+	refused.Env = append(os.Environ(), "RESTORE_TARGET=")
+	if output, err := refused.CombinedOutput(); err == nil || markerExists(t, ctx, pool, markerID) {
+		t.Fatalf("an unconfirmed restore ran: %v\n%s", err, output)
+	}
+	target, err := url.Parse(superuserURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runScript(t, restoreScript, []string{"RESTORE_TARGET=" + target.Host + target.Path}, dumpFile, superuserURL)
 
 	if !markerExists(t, ctx, pool, markerID) {
 		t.Fatal("marker row was not restored from the backup")

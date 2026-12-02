@@ -15,26 +15,57 @@ import (
 )
 
 var (
-	ErrInvalidBooking       = errors.New("invalid booking")
-	ErrBookingOverlaps      = errors.New("listing is already booked for part of that date range")
-	ErrVerificationRequired = errors.New("a current ID verification is required to book")
-	ErrHostIDRequired       = errors.New("verify your ID again to approve bookings")
-	ErrBookingNotFound      = errors.New("booking not found")
-	ErrNotAwaitingApproval  = errors.New("booking is not awaiting approval")
-	ErrDeclineReasonTooLong = errors.New("a decline reason must be 500 characters or fewer")
-	ErrDeclineReasonContact = errors.New(contactinfo.Notice)
-	ErrNotCancellable       = errors.New("booking can no longer be cancelled")
-	ErrPaymentNotAuthorized = errors.New("the guest has not put a card on hold for this booking")
-	ErrCaptureFailed        = errors.New("the payment could not be completed")
-	ErrHoldReleased         = errors.New("the card hold was released, most likely because the guest cancelled")
-	ErrOwnListing           = errors.New("this is your own place, so block the dates instead of booking them")
-	ErrStayAlreadyStarted   = errors.New("the check-in date has passed, so this booking can no longer be approved")
-	ErrGuestBanned          = errors.New("this guest is suspended, so the booking cannot be approved")
-	ErrReleaseFailed        = errors.New("we could not release the card, so the booking was not cancelled")
-	ErrListingPaused        = errors.New("this listing is not taking bookings right now")
-	ErrTripOverlaps         = errors.New("you already have a trip on these dates")
-	ErrStayTooShort         = errors.New("this place needs a longer stay")
+	ErrInvalidBooking        = errors.New("invalid booking")
+	ErrBookingOverlaps       = errors.New("listing is already booked for part of that date range")
+	ErrVerificationRequired  = errors.New("a current ID verification is required to book")
+	ErrHostIDRequired        = errors.New("verify your ID again to approve bookings")
+	ErrBookingNotFound       = errors.New("booking not found")
+	ErrNotAwaitingApproval   = errors.New("booking is not awaiting approval")
+	ErrDeclineReasonTooLong  = errors.New("a decline reason must be 500 characters or fewer")
+	ErrDeclineReasonContact  = errors.New(contactinfo.Notice)
+	ErrNotCancellable        = errors.New("booking can no longer be cancelled")
+	ErrPaymentNotAuthorized  = errors.New("the guest has not put a card on hold for this booking")
+	ErrCaptureFailed         = errors.New("the payment could not be completed")
+	ErrHoldReleased          = errors.New("the card hold was released, most likely because the guest cancelled")
+	ErrOwnListing            = errors.New("this is your own place, so block the dates instead of booking them")
+	ErrStayAlreadyStarted    = errors.New("the check-in date has passed, so this booking can no longer be approved")
+	ErrGuestBanned           = errors.New("this guest is suspended, so the booking cannot be approved")
+	ErrReleaseFailed         = errors.New("we could not release the card, so the booking was not cancelled")
+	ErrListingPaused         = errors.New("this listing is not taking bookings right now")
+	ErrTripOverlaps          = errors.New("you already have a trip on these dates")
+	ErrStayTooShort          = errors.New("this place needs a longer stay")
+	ErrTooManyUnpaidRequests = errors.New("finish paying for your other booking requests, or let them expire, before making another")
+	// ErrBookingRefused is deliberately vague: it covers an account linked to
+	// a banned one, and says nothing about whose.
+	ErrBookingRefused = errors.New("we couldn't approve this booking automatically; contact support and a person will review it")
 )
+
+// StepsRequiredError lists what a guest must still do before booking
+// ("phone", "agreement", "id_check"), in order.
+type StepsRequiredError struct{ Missing []string }
+
+func (steps *StepsRequiredError) Error() string {
+	return "finish verifying your account before booking: " + strings.Join(steps.Missing, ", ")
+}
+
+// Admission is the gate's answer for a booking it lets through.
+type Admission struct {
+	Level          string
+	VerificationID *uuid.UUID
+}
+
+// LinkChecker reports a guest whose phone or card is on a banned account.
+// At approval that refuses the booking without saying why (ErrBookingRefused).
+type LinkChecker interface {
+	LinkedToBan(ctx context.Context, accountID uuid.UUID) (bool, error)
+}
+
+// GuestGate decides, on the server, whether a guest may make this booking
+// (progressive verification, internal/trust). Without one, the old rule
+// applies: every guest needs a current ID check.
+type GuestGate interface {
+	Admit(ctx context.Context, guestID, listingID uuid.UUID, startsOn, endsOn time.Time) (Admission, error)
+}
 
 type VerificationChecker interface {
 	CurrentVerificationID(ctx context.Context, accountID uuid.UUID) (uuid.UUID, bool, error)
@@ -56,6 +87,8 @@ type BookingService struct {
 	store     BookingStore
 	details   DetailStore
 	verified  VerificationChecker
+	gate      GuestGate
+	links     LinkChecker
 	publisher Publisher
 	payments  PaymentHold
 	bans      BanChecker
@@ -69,6 +102,19 @@ func NewBookingService(store BookingStore) *BookingService {
 
 func (service *BookingService) WithVerification(checker VerificationChecker) *BookingService {
 	service.verified = checker
+	return service
+}
+
+// WithGate turns on progressive verification: the gate replaces the
+// every-guest ID rule for new bookings.
+func (service *BookingService) WithGate(gate GuestGate) *BookingService {
+	service.gate = gate
+	return service
+}
+
+// WithLinkCheck refuses approval for a guest linked to a banned account.
+func (service *BookingService) WithLinkCheck(links LinkChecker) *BookingService {
+	service.links = links
 	return service
 }
 
@@ -114,7 +160,15 @@ func (service *BookingService) CreateBooking(
 	}
 
 	var verificationID *uuid.UUID
-	if service.verified != nil {
+	level := ""
+	switch {
+	case service.gate != nil:
+		admission, err := service.gate.Admit(ctx, guestID, input.ListingID, input.StartsOn, input.EndsOn)
+		if err != nil {
+			return Booking{}, err
+		}
+		verificationID, level = admission.VerificationID, admission.Level
+	case service.verified != nil:
 		id, current, err := service.verified.CurrentVerificationID(ctx, guestID)
 		if err != nil {
 			return Booking{}, fmt.Errorf("check verification: %w", err)
@@ -126,14 +180,15 @@ func (service *BookingService) CreateBooking(
 	}
 
 	booking := Booking{
-		VerificationID: verificationID,
-		ID:             service.newID(),
-		ListingID:      input.ListingID,
-		GuestID:        guestID,
-		Status:         StatusRequested,
-		StartsOn:       input.StartsOn,
-		EndsOn:         input.EndsOn,
-		CreatedAt:      service.now().UTC(),
+		VerificationID:    verificationID,
+		VerificationLevel: level,
+		ID:                service.newID(),
+		ListingID:         input.ListingID,
+		GuestID:           guestID,
+		Status:            StatusRequested,
+		StartsOn:          input.StartsOn,
+		EndsOn:            input.EndsOn,
+		CreatedAt:         service.now().UTC(),
 
 		ExpectedTotalCents: input.ExpectedTotalCents,
 	}
@@ -242,6 +297,15 @@ func (service *BookingService) Approve(ctx context.Context, hostID, bookingID uu
 	}
 	if err := service.refuseBannedGuest(ctx, detail.GuestID); err != nil {
 		return Detail{}, err
+	}
+	if service.links != nil {
+		linked, err := service.links.LinkedToBan(ctx, detail.GuestID)
+		if err != nil {
+			return Detail{}, fmt.Errorf("check guest links: %w", err)
+		}
+		if linked {
+			return Detail{}, ErrBookingRefused
+		}
 	}
 	switch detail.Status {
 	case StatusRequested:
@@ -401,6 +465,12 @@ func (service *BookingService) refuseAgainstListingRules(ctx context.Context, gu
 	}
 	if input.StartsOn.Before(today) {
 		return fmt.Errorf("%w: starts_on cannot be in the past", ErrInvalidBooking)
+	}
+	if input.StartsOn.After(today.AddDate(0, 0, MaxDaysAhead)) {
+		return fmt.Errorf("%w: starts_on cannot be more than %d days ahead", ErrInvalidBooking, MaxDaysAhead)
+	}
+	if rules.UnpaidRequests >= MaxUnpaidRequests {
+		return ErrTooManyUnpaidRequests
 	}
 	if nights := int(input.EndsOn.Sub(input.StartsOn) / (24 * time.Hour)); nights < rules.MinimumNights {
 		return fmt.Errorf("%w: at least %d nights", ErrStayTooShort, rules.MinimumNights)

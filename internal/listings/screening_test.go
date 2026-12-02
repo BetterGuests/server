@@ -1,8 +1,11 @@
 package listings
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/jpeg"
 	"net/http"
 	"slices"
 	"testing"
@@ -21,7 +24,15 @@ func (stub *screenerStub) Screen(context.Context, []byte, string) (PhotoRefusal,
 	return stub.refusal, stub.err
 }
 
-var jpegBytes = []byte("\xff\xd8\xff\xe0 pretend photo")
+var jpegBytes = tinyJPEG()
+
+func tinyJPEG() []byte {
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 8, 6)), nil); err != nil {
+		panic(err)
+	}
+	return encoded.Bytes()
+}
 
 func onlyPhoto(t *testing.T, store *mediaStoreStub) ListingPhoto {
 	t.Helper()
@@ -73,7 +84,6 @@ func TestARefusedPhotoStaysOnTheListingWithItsReason(t *testing.T) {
 		want     PhotoRefusal
 	}{
 		{"refused by the screener", screenerStub{refusal: RefusedUnrelated}, jpegBytes, RefusedUnrelated},
-		{"bytes are not an image", screenerStub{}, []byte("<html></html>"), RefusedNotAPhoto},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -93,6 +103,42 @@ func TestARefusedPhotoStaysOnTheListingWithItsReason(t *testing.T) {
 				t.Fatalf("written = %v, deleted = %v", objects.written, objects.deleted)
 			}
 		})
+	}
+}
+
+func TestAFileThatIsNotAStillPhotoIsRefusedAtUpload(t *testing.T) {
+	animated := []byte("RIFF\x12\x00\x00\x00WEBPANIM\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+	for name, content := range map[string][]byte{"web page": []byte("<html></html>"), "animation": animated} {
+		service, store, objects, listingID := mediaHarness()
+		objects.content = content
+		service.WithScreening(&screenerStub{})
+		upload := ownKey(listingID)
+		if _, err := service.AddPhoto(context.Background(), store.owner, listingID, upload, ""); !errors.Is(err, ErrPhotoRejected) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(store.added) != 0 || !slices.Contains(objects.deleted, upload) {
+			t.Fatalf("%s: added = %v, deleted = %v", name, store.added, objects.deleted)
+		}
+	}
+}
+
+func TestTheStoredPhotoNeverKeepsHiddenDetails(t *testing.T) {
+	const secret = "GPS 35.9606N"
+	comment := append([]byte{0xff, 0xfe, 0, byte(len(secret) + 2)}, secret...)
+	service, store, objects, listingID := mediaHarness()
+	objects.content = slices.Concat(jpegBytes[:2], comment, jpegBytes[2:])
+	service.WithScreening(&screenerStub{})
+	upload := ownKey(listingID)
+	if _, err := service.AddPhoto(context.Background(), store.owner, listingID, upload, ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(objects.written) < 2 {
+		t.Fatalf("written = %v", objects.written)
+	}
+	for key, stored := range objects.written {
+		if bytes.Contains(stored, []byte(secret)) {
+			t.Errorf("%s keeps hidden details", key)
+		}
 	}
 }
 
