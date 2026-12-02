@@ -144,6 +144,9 @@ The dashboard cannot override a value the config file sets.
     The platform fee is not configurable: it is 8% of the stay plus 30¢, taken
     from the host's payout; guests pay only the stay price (`internal/fees`).
     `PLATFORM_FEE_PERCENT` is no longer read.
+  - `LISTING_PURGE_DAYS` (default 180, minimum 30): how long a removed listing
+    that has bookings keeps its photos, address and arrival details. See
+    `docs/listing-removal.md`.
   - Optional email: `RESEND_API_KEY`, `EMAIL_FROM` (an address on a domain
     verified in Resend) and `APP_WEB_URL` (the web origin used in email links).
     Without the key no email is sent; with it the other two are required.

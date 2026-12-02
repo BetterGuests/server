@@ -70,7 +70,7 @@ func (s *PostgresListingStore) ListForHost(ctx context.Context, hostID uuid.UUID
 		rows, err := tx.Query(ctx, `
 			SELECT id, title, city, status
 			FROM app.listings
-			WHERE host_id = $1
+			WHERE host_id = $1 AND archived_at IS NULL
 			ORDER BY created_at DESC, id
 			LIMIT $2`, hostID, maxHostListings)
 		if err != nil {
@@ -95,7 +95,8 @@ func (s *PostgresListingStore) ListForHost(ctx context.Context, hostID uuid.UUID
 func (s *PostgresListingStore) Publish(ctx context.Context, userID string, listingID uuid.UUID) error {
 	return db.WithUserTx(ctx, s.DB, userID, func(tx pgx.Tx) error {
 		var hostID uuid.UUID
-		err := tx.QueryRow(ctx, `SELECT host_id FROM app.listings WHERE id = $1`, listingID).Scan(&hostID)
+		var archived bool
+		err := tx.QueryRow(ctx, `SELECT host_id, archived_at IS NOT NULL FROM app.listings WHERE id = $1`, listingID).Scan(&hostID, &archived)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrListingNotFound
 		}
@@ -104,6 +105,9 @@ func (s *PostgresListingStore) Publish(ctx context.Context, userID string, listi
 		}
 		if hostID.String() != userID {
 			return ErrNotListingOwner
+		}
+		if archived {
+			return ErrListingNotFound
 		}
 		if err := requirePriceAndPhoto(ctx, tx, listingID); err != nil {
 			return err
@@ -863,6 +867,31 @@ func (s *PostgresListingStore) DeleteUntouched(ctx context.Context, userID strin
 	return keys, nil
 }
 
+func (s *PostgresListingStore) Archive(ctx context.Context, userID string, listingID uuid.UUID) error {
+	return db.WithUserTx(ctx, s.DB, userID, func(tx pgx.Tx) error {
+		status, err := lockOwnedListing(ctx, tx, userID, listingID)
+		if err != nil {
+			return err
+		}
+		if err := returnToDraft(ctx, tx, listingID, status); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE app.listings SET archived_at = coalesce(archived_at, now()), updated_at = now() WHERE id = $1`, listingID)
+		if err != nil {
+			return fmt.Errorf("archive listing: %w", err)
+		}
+		return nil
+	})
+}
+
+func (s *PostgresListingStore) PurgeArchived(ctx context.Context, graceDays, batch int) (int, error) {
+	var purged int
+	if err := s.DB.QueryRow(ctx, `SELECT app.purge_archived_listings($1, $2)`, graceDays, batch).Scan(&purged); err != nil {
+		return 0, fmt.Errorf("purge archived listings: %w", err)
+	}
+	return purged, nil
+}
+
 func returnToDraft(ctx context.Context, tx pgx.Tx, listingID uuid.UUID, status ListingStatus) error {
 	var suspended bool
 	if err := tx.QueryRow(ctx,
@@ -879,7 +908,7 @@ func returnToDraft(ctx context.Context, tx pgx.Tx, listingID uuid.UUID, status L
 	_, err := tx.Exec(ctx, `UPDATE app.listings SET status = 'draft', updated_at = now() WHERE id = $1`, listingID)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == restrictViolationCode {
-		return ErrDeleteHasBookings
+		return ErrRemoveUpcoming
 	}
 	if err != nil {
 		return fmt.Errorf("unpublish listing: %w", err)

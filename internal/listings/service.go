@@ -907,6 +907,9 @@ func (service *ListingService) DeleteListing(ctx context.Context, hostID, listin
 		return errors.New("listing store cannot delete")
 	}
 	keys, err := remover.DeleteUntouched(ctx, hostID.String(), listingID)
+	if errors.Is(err, ErrDeleteHasBookings) || errors.Is(err, ErrDeleteHasMessages) {
+		return service.archive(ctx, hostID, listingID, err)
+	}
 	if err != nil {
 		return err
 	}
@@ -916,4 +919,12 @@ func (service *ListingService) DeleteListing(ctx context.Context, hostID, listin
 		}
 	}
 	return nil
+}
+
+func (service *ListingService) archive(ctx context.Context, hostID, listingID uuid.UUID, kept error) error {
+	archiver, ok := service.store.(ListingArchiveStore)
+	if !ok {
+		return kept
+	}
+	return archiver.Archive(ctx, hostID.String(), listingID)
 }

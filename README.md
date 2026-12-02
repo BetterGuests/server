@@ -30,7 +30,7 @@ deployment (detected by `RAILWAY_DEPLOYMENT_ID`):
 
 - `go run ./cmd/dev run` serves requests but starts no background jobs (ID
   redaction, document retention and scans, pauses, ID rechecks, settlement,
-  trip updates, calendar sync). Set `BACKGROUND_JOBS_ENABLED=true` to run
+  trip updates, calendar sync, removed listing cleanup). Set `BACKGROUND_JOBS_ENABLED=true` to run
   them, only against a database you are happy to change.
 - `go run ./cmd/dev migrate` refuses to apply migrations. To apply them on
   purpose, name the database for that one command:

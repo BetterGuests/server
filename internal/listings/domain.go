@@ -435,6 +435,10 @@ type ListingDeleteStore interface {
 	DeleteUntouched(ctx context.Context, userID string, listingID uuid.UUID) ([]string, error)
 }
 
+type ListingArchiveStore interface {
+	Archive(ctx context.Context, userID string, listingID uuid.UUID) error
+}
+
 type ListingDeleter interface {
 	DeleteListing(ctx context.Context, hostID, listingID uuid.UUID) error
 }

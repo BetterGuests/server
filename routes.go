@@ -47,6 +47,7 @@ type routeDeps struct {
 	authenticate        func(http.Handler) http.Handler
 	accountDeletion     *accountdeletion.HTTPHandler
 	accountDeletionJobs *accountdeletion.AccountDeletionService
+	listingPurge        *listings.PurgeJob
 	listings            *listings.HTTPHandler
 	proofs              *proofs.HTTPHandler
 	nearby              *nearby.HTTPHandler

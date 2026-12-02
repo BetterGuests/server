@@ -217,6 +217,11 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		WithStays(settlements.NewPostgresSettlementStore(pool))
 
 	listingStore := listings.NewPostgresListingStore(pool)
+	purgeDays, err := listings.PurgeDaysFrom(os.Getenv)
+	if err != nil {
+		return routeDeps{}, err
+	}
+	listingPurge := listings.NewPurgeJob(listingStore, purgeDays)
 	timeZoneService, err := timezones.NewTimeZoneService()
 	if err != nil {
 		return routeDeps{}, err
@@ -282,6 +287,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		trust:               trustHandler,
 		accountDeletion:     accountdeletion.NewHTTPHandler(accountDeletionService),
 		accountDeletionJobs: accountDeletionService,
+		listingPurge:        listingPurge,
 		database:            pool,
 		origins:             origins,
 		authenticate:        authenticator.Middleware,
