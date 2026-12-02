@@ -55,6 +55,7 @@ func TestSmokeyMountainsSearchFindsTheSmokiesHomes(t *testing.T) {
 		{"Creekside Escape " + run, "Sevier County", "Tennessee", 35.76, -83.66, 4},
 		{"The Charming Pines Hideaway " + run, "Southern Pines", "North Carolina", 35.21, -79.39, 6},
 		{"Cowboy Inn " + run, "Tulsa", "Oklahoma", 36.04, -95.9, 4},
+		{"Precise Hollow " + run, "Precise Hollow", "Oklahoma", 36.1712, -95.3617, 4},
 	}
 	ids := map[string]uuid.UUID{}
 	for index, home := range homes {
@@ -179,6 +180,23 @@ func TestSmokeyMountainsSearchFindsTheSmokiesHomes(t *testing.T) {
 		seen := found(body)
 		if !seen[ids["Sevierville"]] || !seen[ids["Sevier County"]] || seen[ids["Cosby"]] || seen[ids["Gatlinburg"]] {
 			t.Fatalf("area results = %d", len(body.Listings))
+		}
+	})
+
+	t.Run("a tight map box cannot find a home's exact location", func(t *testing.T) {
+		// The home is at 36.1712, -95.3617; the public sees 36.17, -95.36. A box
+		// around the exact point that leaves out the rounded one finds nothing.
+		exact := search(t, url.Values{"bbox": {"-95.3620,36.1710,-95.3615,36.1715"}})
+		if found(exact)[ids["Precise Hollow"]] {
+			t.Fatal("search matched the exact coordinates, not the public rounded ones")
+		}
+		public := search(t, url.Values{"bbox": {"-95.3650,36.1650,-95.3550,36.1750"}})
+		if !found(public)[ids["Precise Hollow"]] {
+			t.Fatal("a box around the public location misses the home")
+		}
+		town := search(t, url.Values{"q": {"Precise Hollow"}})
+		if town.Destination == nil || town.Destination.Center.Latitude != 36.17 || town.Destination.Center.Longitude != -95.36 {
+			t.Fatalf("town centre = %+v, want the rounded public point", town.Destination)
 		}
 	})
 
