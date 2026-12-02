@@ -23,7 +23,10 @@ var (
 	proofUploadBudget    = middleware.RateLimiterConfig{RequestsPerWindow: 10, Window: time.Hour}
 	// destinationBudget caps searches per address: each unknown place can cost a
 	// geocoder call. People typing get suggestions, which never call out.
-	destinationBudget    = middleware.RateLimiterConfig{RequestsPerWindow: 120, Window: time.Minute}
+	destinationBudget = middleware.RateLimiterConfig{RequestsPerWindow: 120, Window: time.Minute}
+	// destinationCeiling caps place lookups across every address together, so many
+	// addresses cannot run up the geocoder bill.
+	destinationCeiling   = middleware.RateLimiterConfig{RequestsPerWindow: 3000, Window: time.Minute}
 	bookingRequestBudget = middleware.RateLimiterConfig{RequestsPerWindow: 10, Window: time.Hour}
 	conversationBudget   = middleware.RateLimiterConfig{RequestsPerWindow: 20, Window: time.Hour}
 	messageBudget        = middleware.RateLimiterConfig{RequestsPerWindow: 30, Window: time.Minute}
@@ -80,5 +83,7 @@ func isReadOnlyMethod(method string) bool {
 }
 
 func limitDestinationSearch(next http.HandlerFunc) http.Handler {
-	return middleware.RateLimit(destinationBudget)(next)
+	everyone := func(*http.Request) string { return "everyone" }
+	capped := middleware.RateLimitBy(destinationCeiling, everyone)(next)
+	return middleware.RateLimit(destinationBudget)(capped)
 }

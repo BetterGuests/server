@@ -43,12 +43,14 @@ func NewPostgresDestinationStore(pool *pgxpool.Pool) *PostgresDestinationStore {
 }
 
 // ListingPlaces returns each town with published listings, with the middle of
-// its listings and how many there are.
+// its listings and how many there are. The middle is rounded like public listing
+// coordinates: a town with one home must not give away where that home is.
 func (store *PostgresDestinationStore) ListingPlaces(ctx context.Context) ([]ListingPlace, error) {
 	places := []ListingPlace{}
 	err := db.WithPublicTx(ctx, store.DB, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT l.city, coalesce(l.region, ''), avg(l.latitude), avg(l.longitude), count(*)
+			SELECT l.city, coalesce(l.region, ''),
+			       round(avg(l.latitude)::numeric, 2)::float8, round(avg(l.longitude)::numeric, 2)::float8, count(*)
 			FROM app.listings l
 			WHERE l.status = 'published' AND NOT app.listing_taken_down(l.id) AND l.city <> ''
 			GROUP BY l.city, l.region

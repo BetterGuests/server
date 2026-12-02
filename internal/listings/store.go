@@ -931,6 +931,10 @@ func (s *PostgresListingStore) ReplacePhotoKey(ctx context.Context, photo PhotoT
 // maxSearchResults caps one search, like the plain list.
 const maxSearchResults = 200
 
+// SearchPublished finds published listings inside an area or a state. It
+// matches and sorts on the same rounded coordinates the public API shows, so
+// shrinking a search box cannot reveal a home's exact location.
+//
 // SearchPublished finds published listings inside an area or a state. The first
 // query decides which listings match and why; the second loads them in one go.
 // Dates use app.listing_booked_dates, the same holds and calendar blocks the
@@ -959,8 +963,10 @@ func (s *PostgresListingStore) SearchPublished(ctx context.Context, filter Searc
 			FROM app.listings l
 			WHERE l.status = 'published' AND NOT app.listing_taken_down(l.id)
 			  AND (($1 <> '' AND lower(coalesce(l.region, '')) = lower($1))
-			       OR ($2 AND l.latitude BETWEEN $4 AND $6 AND l.longitude BETWEEN $3 AND $5))
-			ORDER BY CASE WHEN $12 THEN power(l.latitude - $7, 2) + power((l.longitude - $8) * cos(radians($7)), 2) END NULLS LAST,
+			       OR ($2 AND round(l.latitude::numeric, 2) BETWEEN $4 AND $6
+			              AND round(l.longitude::numeric, 2) BETWEEN $3 AND $5))
+			ORDER BY CASE WHEN $12 THEN power(round(l.latitude::numeric, 2)::float8 - $7, 2)
+			                          + power((round(l.longitude::numeric, 2)::float8 - $8) * cos(radians($7)), 2) END NULLS LAST,
 			         l.created_at, l.id
 			LIMIT $13`,
 			filter.Region, hasArea, area.West, area.South, area.East, area.North,

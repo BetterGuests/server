@@ -152,7 +152,7 @@ func (deps routeDeps) mountDestinations(mux *http.ServeMux) {
 	if deps.destinations == nil {
 		return
 	}
-	mux.HandleFunc("GET /api/v1/destinations/suggest", deps.destinations.Suggest)
+	mux.Handle("GET /api/v1/destinations/suggest", limitDestinationSearch(deps.destinations.Suggest))
 	mux.Handle("GET /api/v1/destinations/resolve", limitDestinationSearch(deps.destinations.Resolve))
 }
 
