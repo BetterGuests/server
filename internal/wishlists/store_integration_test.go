@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -69,12 +70,24 @@ func (w *world) count(query string, args ...any) int {
 	return count
 }
 
+func lettersOnly(value string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= '0' && r <= '9':
+			return 'g' + (r - '0')
+		case r == '-':
+			return -1
+		}
+		return r
+	}, value)
+}
+
 func (w *world) listing(published bool) uuid.UUID {
 	w.t.Helper()
 	host := dbtest.SignedUpAccount(w.t, w.ctx, w.pool)
 	listing, err := listings.NewListingService(listings.NewPostgresListingStore(w.pool)).CreateListing(w.ctx, host, listings.CreateListingInput{
 		Title: "Saved House", Description: "A complete listing used by the wishlist integration test.",
-		Address: listings.Address{Line1: "1 Saved Way " + uuid.NewString(), City: "Phoenix", CountryCode: "US", Latitude: 33.4, Longitude: -112.1},
+		Address: listings.Address{Line1: "1 Saved Way " + lettersOnly(uuid.NewString()), City: "Phoenix", CountryCode: "US", Latitude: 33.4, Longitude: -112.1},
 		Type:    listings.EntirePlace, PropertyType: listings.House, MaxGuests: 4,
 		MinimumAgeToBook: 21, Bedrooms: 2, Beds: 2, Bathrooms: 1.5,
 		Amenities: []listings.Amenity{listings.WiFi},
