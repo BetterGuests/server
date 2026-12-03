@@ -29,6 +29,11 @@ func (handler *HTTPHandler) Quote(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if guestID, signedIn := accounts.UserID(r.Context()); signedIn {
+		quote, err := handler.manager.QuoteForGuest(r.Context(), guestID, listingID, stay)
+		respond(w, quote, err)
+		return
+	}
 	quote, err := handler.manager.Quote(r.Context(), listingID, stay)
 	respond(w, quote, err)
 }

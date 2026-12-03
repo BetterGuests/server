@@ -14,6 +14,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/cashback"
 	"github.com/BetterGuests/BetterGuests-Server/internal/compliance"
 	"github.com/BetterGuests/BetterGuests-Server/internal/feedback"
+	"github.com/BetterGuests/BetterGuests-Server/internal/hostdiscounts"
 	"github.com/BetterGuests/BetterGuests-Server/internal/identityproxy"
 	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
 	"github.com/BetterGuests/BetterGuests-Server/internal/messages"
@@ -42,48 +43,50 @@ import (
 )
 
 type routeDeps struct {
-	database            databasePinger
-	origins             []string
-	authenticate        func(http.Handler) http.Handler
-	accountDeletion     *accountdeletion.HTTPHandler
-	accountDeletionJobs *accountdeletion.AccountDeletionService
-	listingPurge        *listings.PurgeJob
-	listings            *listings.HTTPHandler
-	proofs              *proofs.HTTPHandler
-	nearby              *nearby.HTTPHandler
-	reviews             *reviews.HTTPHandler
-	bookings            *bookings.HTTPHandler
-	cashback            *cashback.HTTPHandler
-	verification        *verification.HTTPHandler
-	identity            *identityproxy.HTTPHandler
-	trust               *trust.HTTPHandler
-	payments            *payments.HTTPHandler
-	payouts             *settlements.HTTPHandler
-	compliance          *compliance.HTTPHandler
-	profiles            *profiles.HTTPHandler
-	messages            *messages.HTTPHandler
-	realtime            *realtime.HTTPHandler
-	waitlist            *waitlist.HTTPHandler
-	availability        *availability.HTTPHandler
-	pricing             *pricing.HTTPHandler
-	stays               *stays.HTTPHandler
-	autoMessages        *automessages.HTTPHandler
-	inbox               *notifications.HTTPHandler
-	tripUpdates         backgroundJob
-	cancellations       *cancellations.HTTPHandler
-	userMap             *usermap.HTTPHandler
-	teamEvents          *teamevents.HTTPHandler
-	reports             *reports.HTTPHandler
-	feedback            *feedback.HTTPHandler
-	timeSkip            *testskip.HTTPHandler
-	idSkip              *testskip.IDSkipHTTPHandler
-	skipTesters         testskip.Testers
-	bans                *bans.HTTPHandler
-	pms                 *pms.HTTPHandler
-	calendars           *calendars.HTTPHandler
-	calendarSync        backgroundJob
-	searchAssist        *searchassist.HTTPHandler
-	wishlists           *wishlists.HTTPHandler
+	database             databasePinger
+	origins              []string
+	authenticate         func(http.Handler) http.Handler
+	authenticateOptional func(http.Handler) http.Handler
+	accountDeletion      *accountdeletion.HTTPHandler
+	accountDeletionJobs  *accountdeletion.AccountDeletionService
+	listingPurge         *listings.PurgeJob
+	listings             *listings.HTTPHandler
+	proofs               *proofs.HTTPHandler
+	nearby               *nearby.HTTPHandler
+	reviews              *reviews.HTTPHandler
+	bookings             *bookings.HTTPHandler
+	cashback             *cashback.HTTPHandler
+	verification         *verification.HTTPHandler
+	identity             *identityproxy.HTTPHandler
+	trust                *trust.HTTPHandler
+	payments             *payments.HTTPHandler
+	payouts              *settlements.HTTPHandler
+	compliance           *compliance.HTTPHandler
+	profiles             *profiles.HTTPHandler
+	messages             *messages.HTTPHandler
+	realtime             *realtime.HTTPHandler
+	waitlist             *waitlist.HTTPHandler
+	availability         *availability.HTTPHandler
+	pricing              *pricing.HTTPHandler
+	hostDiscounts        *hostdiscounts.HTTPHandler
+	stays                *stays.HTTPHandler
+	autoMessages         *automessages.HTTPHandler
+	inbox                *notifications.HTTPHandler
+	tripUpdates          backgroundJob
+	cancellations        *cancellations.HTTPHandler
+	userMap              *usermap.HTTPHandler
+	teamEvents           *teamevents.HTTPHandler
+	reports              *reports.HTTPHandler
+	feedback             *feedback.HTTPHandler
+	timeSkip             *testskip.HTTPHandler
+	idSkip               *testskip.IDSkipHTTPHandler
+	skipTesters          testskip.Testers
+	bans                 *bans.HTTPHandler
+	pms                  *pms.HTTPHandler
+	calendars            *calendars.HTTPHandler
+	calendarSync         backgroundJob
+	searchAssist         *searchassist.HTTPHandler
+	wishlists            *wishlists.HTTPHandler
 }
 
 type backgroundJob interface {
@@ -167,7 +170,11 @@ func (deps routeDeps) mountListingQuotes(mux *http.ServeMux) {
 	if deps.pricing == nil {
 		return
 	}
-	mux.HandleFunc("GET /api/v1/listings/{listing_id}/quote", deps.pricing.Quote)
+	quote := http.Handler(http.HandlerFunc(deps.pricing.Quote))
+	if deps.authenticateOptional != nil {
+		quote = deps.authenticateOptional(quote)
+	}
+	mux.Handle("GET /api/v1/listings/{listing_id}/quote", quote)
 }
 
 func (deps routeDeps) mountListingReviews(mux *http.ServeMux) {
@@ -285,6 +292,10 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.Handle("PUT /api/v1/listings/{listing_id}/minimum-nights", deps.compliance.RequireAdult(http.HandlerFunc(deps.listings.SetMinimumNights)))
 	if deps.pricing != nil {
 		api.HandleFunc("GET /api/v1/listings/{listing_id}/night-rates", deps.pricing.Rates)
+	}
+	if deps.hostDiscounts != nil {
+		api.HandleFunc("GET /api/v1/hosting/discount-tiers", deps.hostDiscounts.Get)
+		api.Handle("PUT /api/v1/hosting/discount-tiers", deps.compliance.RequireAdult(http.HandlerFunc(deps.hostDiscounts.Put)))
 	}
 	api.Handle("DELETE /api/v1/listings/{listing_id}", deps.compliance.RequireAdult(http.HandlerFunc(deps.listings.DeleteListing)))
 	api.HandleFunc("GET /api/v1/admin/me", deps.proofs.Me)

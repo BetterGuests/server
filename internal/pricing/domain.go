@@ -13,6 +13,9 @@ const (
 	maxNightlyCents     = 10_000_000
 	maxRangeNights      = 366
 	furthestNightsAhead = 730
+	maxDiscountPercent  = 20
+	percentDivisor      = 100
+	halfPercentStep     = percentDivisor / 2
 )
 
 var (
@@ -38,6 +41,11 @@ type Quote struct {
 	TotalCents       int     `json:"total_cents"`
 	MinimumNights    int     `json:"minimum_nights"`
 	Currency         string  `json:"currency"`
+
+	StayBeforeDiscountCents int    `json:"stay_before_discount_cents"`
+	GuestTier               string `json:"guest_tier"`
+	DiscountPercent         int    `json:"discount_percent"`
+	DiscountCents           int    `json:"discount_cents"`
 }
 
 type Rate struct {
@@ -70,8 +78,13 @@ type Store interface {
 	SetRates(ctx context.Context, hostID, listingID uuid.UUID, change Change) error
 }
 
+type GuestDiscounts interface {
+	GuestDiscount(ctx context.Context, guestID, listingID uuid.UUID) (string, int, error)
+}
+
 type Manager interface {
 	Quote(ctx context.Context, listingID uuid.UUID, stay Dates) (Quote, error)
+	QuoteForGuest(ctx context.Context, guestID, listingID uuid.UUID, stay Dates) (Quote, error)
 	Rates(ctx context.Context, hostID, listingID uuid.UUID, dates Dates) (Rates, error)
 	SetRates(ctx context.Context, hostID, listingID uuid.UUID, change Change) (Rates, error)
 }

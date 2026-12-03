@@ -45,6 +45,25 @@ func (auth *Authenticator) Middleware(next http.Handler) http.Handler {
 	})
 }
 
+func (auth *Authenticator) Optional(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		accountID, err := auth.service.Authenticate(r.Context(), r.Header.Get("Authorization"))
+		switch {
+		case errors.Is(err, ErrUnauthenticated), errors.Is(err, ErrBanned):
+			next.ServeHTTP(w, r)
+		case err != nil:
+			slog.Error("Authenticate optional request", "error", err)
+			writeError(w, http.StatusInternalServerError, "could not authenticate request")
+		default:
+			next.ServeHTTP(w, r.WithContext(accounts.WithUserID(r.Context(), accountID)))
+		}
+	})
+}
+
 func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
 }

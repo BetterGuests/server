@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/guesttier"
 	"github.com/google/uuid"
 )
 
@@ -48,30 +49,34 @@ type Booking struct {
 	VerificationLevel  string    `json:"verification_level,omitempty"`
 	CreatedAt          time.Time `json:"created_at"`
 	ExpectedTotalCents *int      `json:"-"`
+	DiscountPercent    int       `json:"discount_percent"`
 }
 
 type Detail struct {
 	Booking
-	HostID            uuid.UUID `json:"host_id"`
-	Role              Role      `json:"role"`
-	GuestName         string    `json:"guest_name,omitempty"`
-	GuestAvatarURL    string    `json:"guest_avatar_url,omitempty"`
-	GuestVerified     bool      `json:"guest_verified"`
-	ListingTitle      string    `json:"listing_title"`
-	ListingCity       string    `json:"listing_city,omitempty"`
-	ListingRegion     string    `json:"listing_region,omitempty"`
-	HostName          string    `json:"host_name,omitempty"`
-	HostAvatarURL     string    `json:"host_avatar_url,omitempty"`
-	Nights            int       `json:"nights"`
-	NightlyPriceCents int       `json:"nightly_price_cents"`
-	StayCents         int       `json:"stay_cents"`
-	CleaningFeeCents  int       `json:"cleaning_fee_cents"`
-	TotalCents        int       `json:"total_cents"`
-	Currency          string    `json:"currency"`
-	PaymentStatus     string    `json:"payment_status,omitempty"`
-	ListingPaused     bool      `json:"-"`
-	ListingTimeZone   string    `json:"-"`
-	DeclineReason     string    `json:"decline_reason,omitempty"`
+	HostID                  uuid.UUID `json:"host_id"`
+	Role                    Role      `json:"role"`
+	GuestName               string    `json:"guest_name,omitempty"`
+	GuestAvatarURL          string    `json:"guest_avatar_url,omitempty"`
+	GuestVerified           bool      `json:"guest_verified"`
+	ListingTitle            string    `json:"listing_title"`
+	ListingCity             string    `json:"listing_city,omitempty"`
+	ListingRegion           string    `json:"listing_region,omitempty"`
+	HostName                string    `json:"host_name,omitempty"`
+	HostAvatarURL           string    `json:"host_avatar_url,omitempty"`
+	Nights                  int       `json:"nights"`
+	NightlyPriceCents       int       `json:"nightly_price_cents"`
+	StayCents               int       `json:"stay_cents"`
+	DiscountCents           int       `json:"discount_cents"`
+	StayBeforeDiscountCents int       `json:"stay_before_discount_cents"`
+	GuestTier               string    `json:"guest_tier,omitempty"`
+	CleaningFeeCents        int       `json:"cleaning_fee_cents"`
+	TotalCents              int       `json:"total_cents"`
+	Currency                string    `json:"currency"`
+	PaymentStatus           string    `json:"payment_status,omitempty"`
+	ListingPaused           bool      `json:"-"`
+	ListingTimeZone         string    `json:"-"`
+	DeclineReason           string    `json:"decline_reason,omitempty"`
 }
 
 type BookingEvent struct {
@@ -100,6 +105,14 @@ type TripOverlapError struct {
 
 type Publisher interface {
 	Publish(userID uuid.UUID, kind string, payload any)
+}
+
+type GuestDiscounts interface {
+	PercentFor(ctx context.Context, guestID, listingID uuid.UUID) (int, error)
+}
+
+type GuestTierResolver interface {
+	TierOf(ctx context.Context, guestID uuid.UUID) (guesttier.Tier, error)
 }
 
 type BanChecker interface {

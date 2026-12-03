@@ -22,6 +22,8 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/compliance"
 	"github.com/BetterGuests/BetterGuests-Server/internal/email"
 	"github.com/BetterGuests/BetterGuests-Server/internal/feedback"
+	"github.com/BetterGuests/BetterGuests-Server/internal/guesttier"
+	"github.com/BetterGuests/BetterGuests-Server/internal/hostdiscounts"
 	"github.com/BetterGuests/BetterGuests-Server/internal/identityproxy"
 	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
 	"github.com/BetterGuests/BetterGuests-Server/internal/messages"
@@ -172,8 +174,12 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		slog.Warn("email is off: RESEND_API_KEY is not set")
 	}
 
+	guestTiers := guesttier.NewGuestTierService(guesttier.NewPostgresGuestTierStore(pool), currentVerifier)
+	guestDiscounts := hostdiscounts.NewHostDiscountService(hostdiscounts.NewPostgresHostDiscountStore(pool), guestTiers)
 	bookingStore := bookings.NewPostgresBookingStore(pool)
 	bookingService := bookings.NewBookingService(bookingStore).
+		WithDiscounts(guestDiscounts).
+		WithGuestTiers(guestTiers).
 		WithVerification(currentVerifier).
 		WithDetails(bookingStore).
 		WithPublisher(tripPublisher).
@@ -282,15 +288,16 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		return routeDeps{}, err
 	}
 	return routeDeps{
-		searchAssist:        searchAssistHandler,
-		identity:            identityHandler,
-		trust:               trustHandler,
-		accountDeletion:     accountdeletion.NewHTTPHandler(accountDeletionService),
-		accountDeletionJobs: accountDeletionService,
-		listingPurge:        listingPurge,
-		database:            pool,
-		origins:             origins,
-		authenticate:        authenticator.Middleware,
+		searchAssist:         searchAssistHandler,
+		identity:             identityHandler,
+		trust:                trustHandler,
+		accountDeletion:      accountdeletion.NewHTTPHandler(accountDeletionService),
+		accountDeletionJobs:  accountDeletionService,
+		listingPurge:         listingPurge,
+		database:             pool,
+		origins:              origins,
+		authenticate:         authenticator.Middleware,
+		authenticateOptional: authenticator.Optional,
 		listings: listings.NewHTTPHandler(listingService).
 			WithPublisher(listingService).
 			WithMedia(listingService).
@@ -317,11 +324,12 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		compliance: compliance.NewHTTPHandler(complianceService, complianceService, complianceService),
 		profiles: profiles.NewHTTPHandler(profileService, profileService, profileService, profileService).
 			WithPublicProfiles(profiles.NewPublicProfileService(profileStore, currentVerifier)),
-		waitlist:     waitlist.NewHTTPHandler(waitlist.NewWaitlistService(waitlist.NewPostgresWaitlistStore(pool))),
-		availability: availability.NewHTTPHandler(availability.NewAvailabilityService(availability.NewPostgresAvailabilityStore(pool))),
-		pricing:      pricing.NewHTTPHandler(pricing.NewPricingService(pricing.NewPostgresPricingStore(pool))),
-		stays:        stays.NewHTTPHandler(stayService, stayService),
-		autoMessages: automessages.NewHTTPHandler(autoMessageService),
+		waitlist:      waitlist.NewHTTPHandler(waitlist.NewWaitlistService(waitlist.NewPostgresWaitlistStore(pool))),
+		availability:  availability.NewHTTPHandler(availability.NewAvailabilityService(availability.NewPostgresAvailabilityStore(pool))),
+		pricing:       pricing.NewHTTPHandler(pricing.NewPricingService(pricing.NewPostgresPricingStore(pool)).WithDiscounts(guestDiscounts)),
+		hostDiscounts: hostdiscounts.NewHTTPHandler(guestDiscounts),
+		stays:         stays.NewHTTPHandler(stayService, stayService),
+		autoMessages:  automessages.NewHTTPHandler(autoMessageService),
 		inbox: notifications.NewHTTPHandler(notifications.NewNotificationService(notificationStore)).WithUnsubscriber(notificationStore).
 			WithPreferences(notifications.NewEmailPreferenceService(notificationStore)),
 		tripUpdates: journeyService,

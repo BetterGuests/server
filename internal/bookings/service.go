@@ -92,6 +92,8 @@ type BookingService struct {
 	publisher Publisher
 	payments  PaymentHold
 	bans      BanChecker
+	discounts GuestDiscounts
+	tiers     GuestTierResolver
 	now       func() time.Time
 	newID     func() uuid.UUID
 }
@@ -120,6 +122,16 @@ func (service *BookingService) WithLinkCheck(links LinkChecker) *BookingService 
 
 func (service *BookingService) WithBans(bans BanChecker) *BookingService {
 	service.bans = bans
+	return service
+}
+
+func (service *BookingService) WithDiscounts(discounts GuestDiscounts) *BookingService {
+	service.discounts = discounts
+	return service
+}
+
+func (service *BookingService) WithGuestTiers(tiers GuestTierResolver) *BookingService {
+	service.tiers = tiers
 	return service
 }
 
@@ -193,6 +205,14 @@ func (service *BookingService) CreateBooking(
 		ExpectedTotalCents: input.ExpectedTotalCents,
 	}
 
+	if service.discounts != nil {
+		percent, err := service.discounts.PercentFor(ctx, guestID, input.ListingID)
+		if err != nil {
+			return Booking{}, fmt.Errorf("work out guest discount: %w", err)
+		}
+		booking.DiscountPercent = percent
+	}
+
 	if err := service.clearAbandonedCheckouts(ctx, guestID, input); err != nil {
 		return Booking{}, err
 	}
@@ -253,7 +273,11 @@ func abandonedCheckout(detail Detail) bool {
 }
 
 func (service *BookingService) Get(ctx context.Context, actorID, bookingID uuid.UUID) (Detail, error) {
-	return service.details.Get(ctx, actorID, bookingID)
+	detail, err := service.details.Get(ctx, actorID, bookingID)
+	if err != nil {
+		return Detail{}, err
+	}
+	return service.withGuestTier(ctx, detail), nil
 }
 
 func (service *BookingService) ListForGuest(ctx context.Context, guestID uuid.UUID) ([]Detail, error) {
@@ -261,11 +285,50 @@ func (service *BookingService) ListForGuest(ctx context.Context, guestID uuid.UU
 }
 
 func (service *BookingService) ListForHost(ctx context.Context, hostID uuid.UUID) ([]Detail, error) {
-	return service.details.ListForHost(ctx, hostID)
+	details, err := service.details.ListForHost(ctx, hostID)
+	if err != nil {
+		return nil, err
+	}
+	return service.withGuestTiers(ctx, details), nil
 }
 
 func (service *BookingService) ListRequestsForHost(ctx context.Context, hostID uuid.UUID) ([]Detail, error) {
-	return service.details.ListRequestsForHost(ctx, hostID)
+	details, err := service.details.ListRequestsForHost(ctx, hostID)
+	if err != nil {
+		return nil, err
+	}
+	return service.withGuestTiers(ctx, details), nil
+}
+
+func (service *BookingService) withGuestTier(ctx context.Context, detail Detail) Detail {
+	if service.tiers == nil || detail.Role != RoleHost {
+		return detail
+	}
+	return service.withGuestTiers(ctx, []Detail{detail})[0]
+}
+
+func (service *BookingService) withGuestTiers(ctx context.Context, details []Detail) []Detail {
+	if service.tiers == nil {
+		return details
+	}
+	resolved := make(map[uuid.UUID]string, len(details))
+	for index, detail := range details {
+		if detail.Role != RoleHost {
+			continue
+		}
+		tier, known := resolved[detail.GuestID]
+		if !known {
+			result, err := service.tiers.TierOf(ctx, detail.GuestID)
+			if err != nil {
+				slog.Warn("Guest tier unavailable", "booking_id", detail.ID, "error", err)
+				continue
+			}
+			tier = string(result)
+			resolved[detail.GuestID] = tier
+		}
+		details[index].GuestTier = tier
+	}
+	return details
 }
 
 func (service *BookingService) Approve(ctx context.Context, hostID, bookingID uuid.UUID) (Detail, error) {
@@ -418,7 +481,7 @@ func (service *BookingService) finish(ctx context.Context, actorID, bookingID, n
 		return Detail{}, err
 	}
 	service.publish(notify, detail)
-	return detail, nil
+	return service.withGuestTier(ctx, detail), nil
 }
 
 func (service *BookingService) release(ctx context.Context, actorID, bookingID uuid.UUID) {

@@ -64,3 +64,50 @@ func TestMiddlewareReturnsServerErrorWhenProvisioningFails(t *testing.T) {
 		t.Fatalf("expected 500, got %d", response.Code)
 	}
 }
+
+func serveOptional(t *testing.T, authenticator *Authenticator, header string) (int, bool) {
+	t.Helper()
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	if header != "" {
+		request.Header.Set("Authorization", header)
+	}
+	response := httptest.NewRecorder()
+	var signedIn bool
+	authenticator.Optional(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, signedIn = accounts.UserID(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	})).ServeHTTP(response, request)
+	return response.Code, signedIn
+}
+
+func TestOptionalAuthenticationLetsAnonymousRequestsThrough(t *testing.T) {
+	authenticator := NewAuthenticator(NewAuthService(verifierStub{}, &provisionerStub{}))
+	if code, signedIn := serveOptional(t, authenticator, ""); code != http.StatusNoContent || signedIn {
+		t.Fatalf("no header: %d %v", code, signedIn)
+	}
+}
+
+func TestOptionalAuthenticationIgnoresAnInvalidToken(t *testing.T) {
+	authenticator := NewAuthenticator(NewAuthService(verifierStub{err: errors.New("expired")}, &provisionerStub{}))
+	if code, signedIn := serveOptional(t, authenticator, "Bearer stale"); code != http.StatusNoContent || signedIn {
+		t.Fatalf("stale token: %d %v", code, signedIn)
+	}
+}
+
+func TestOptionalAuthenticationStoresTheAccountForAValidToken(t *testing.T) {
+	provisioner := &provisionerStub{accountID: uuid.New()}
+	authenticator := NewAuthenticator(NewAuthService(verifierStub{identity: ClerkIdentity{UserID: "clerk-user"}}, provisioner))
+	if code, signedIn := serveOptional(t, authenticator, "Bearer token"); code != http.StatusNoContent || !signedIn {
+		t.Fatalf("valid token: %d %v", code, signedIn)
+	}
+}
+
+func TestOptionalAuthenticationStillFailsOnServerErrors(t *testing.T) {
+	authenticator := NewAuthenticator(NewAuthService(
+		verifierStub{identity: ClerkIdentity{UserID: "clerk-user"}},
+		&provisionerStub{err: errors.New("database unavailable")},
+	))
+	if code, _ := serveOptional(t, authenticator, "Bearer token"); code != http.StatusInternalServerError {
+		t.Fatalf("provisioning failure: %d", code)
+	}
+}

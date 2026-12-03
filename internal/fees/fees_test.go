@@ -34,3 +34,20 @@ func TestHostShareNeverExceedsWhatTheHostKept(t *testing.T) {
 		t.Fatalf("HostShare(0) = %d, want 0", got)
 	}
 }
+
+func TestCommissionIsFivePercentOfTheDiscountedStay(t *testing.T) {
+	cases := map[int]int{
+		10000:  500,
+		12345:  617,
+		10:     1,
+		9:      0,
+		0:      0,
+		-500:   0,
+		999999: 50000,
+	}
+	for stay, want := range cases {
+		if got := CommissionOn(stay); got != want {
+			t.Errorf("CommissionOn(%d) = %d, want %d", stay, got, want)
+		}
+	}
+}
