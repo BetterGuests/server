@@ -20,6 +20,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/cancellations"
 	"github.com/BetterGuests/BetterGuests-Server/internal/cashback"
 	"github.com/BetterGuests/BetterGuests-Server/internal/compliance"
+	"github.com/BetterGuests/BetterGuests-Server/internal/destinations"
 	"github.com/BetterGuests/BetterGuests-Server/internal/email"
 	"github.com/BetterGuests/BetterGuests-Server/internal/feedback"
 	"github.com/BetterGuests/BetterGuests-Server/internal/guesttier"
@@ -283,6 +284,11 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		Disconnector: realtimeService,
 	})
 
+	publicListings := listings.NewPublicListingService(listingStore, listingPhotos).WithSearcher(listingStore)
+	destinationService, err := buildDestinationService(pool)
+	if err != nil {
+		return routeDeps{}, err
+	}
 	identityHandler, err := buildIdentityProxy(accountLegalNames{accounts: accountStore, fetcher: nameFetcher})
 	if err != nil {
 		return routeDeps{}, err
@@ -302,12 +308,14 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 			WithPublisher(listingService).
 			WithMedia(listingService).
 			WithHostReader(listingStore).
-			WithPublicReader(listings.NewPublicListingService(listingStore, listingPhotos)),
-		proofs:   proofHandler,
-		nearby:   buildNearbyHandler(listingStore),
-		reviews:  reviews.NewHTTPHandler(reviewService, reviewService).WithSummaries(reviewService),
-		bookings: bookings.NewHTTPHandler(bookingService).WithReader(bookingService).WithResponder(bookingService),
-		messages: messages.NewHTTPHandler(messageService, messageService, messageService),
+			WithPublicReader(publicListings).
+			WithSearch(publicListings, destinationService, destinationService),
+		destinations: destinations.NewHTTPHandler(destinationService, destinationService),
+		proofs:       proofHandler,
+		nearby:       buildNearbyHandler(listingStore),
+		reviews:      reviews.NewHTTPHandler(reviewService, reviewService).WithSummaries(reviewService),
+		bookings:     bookings.NewHTTPHandler(bookingService).WithReader(bookingService).WithResponder(bookingService),
+		messages:     messages.NewHTTPHandler(messageService, messageService, messageService),
 		realtime: realtime.NewHTTPHandler(realtimeService, authService, origins).
 			WithReceiver(messages.TypingEventKind, messages.NewTypingReceiver(messageService)),
 		cashback: cashback.NewHTTPHandler(cashbackService, cashbackService, cashbackService, cashbackService, cashbackService).
@@ -417,6 +425,21 @@ func (sender resendSender) Send(ctx context.Context, message notifications.Email
 		IdempotencyKey: message.IdempotencyKey,
 		UnsubscribeURL: message.UnsubscribeURL,
 	})
+}
+
+// buildDestinationService resolves search text to places. Regions come from the
+// reviewed catalog, towns and states from the published listings, and anything
+// else from Geoapify when GEOAPIFY_API_KEY is set.
+func buildDestinationService(pool *pgxpool.Pool) (*destinations.DestinationService, error) {
+	catalog, err := destinations.NewEmbeddedCatalog()
+	if err != nil {
+		return nil, err
+	}
+	var geocoder destinations.Geocoder
+	if config := destinations.ConfigFromEnv(); config.APIKey != "" {
+		geocoder = destinations.NewGeoapifyGeocoder(config, nil)
+	}
+	return destinations.NewDestinationService(catalog, destinations.NewPostgresDestinationStore(pool), geocoder), nil
 }
 
 func buildNearbyHandler(listingStore *listings.PostgresListingStore) *nearby.HTTPHandler {

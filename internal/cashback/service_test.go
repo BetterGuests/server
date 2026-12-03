@@ -47,7 +47,7 @@ func (store *memoryStore) SaveListingPlan(_ context.Context, _, _ uuid.UUID, pla
 
 func newMemoryStore(hostID uuid.UUID) *memoryStore {
 	return &memoryStore{
-		state:       BookingState{BookingStatus: "confirmed", PaymentStatus: "succeeded", PaymentIntentID: "pi_1", AmountCents: 60000, EndsOn: stayEndsOn},
+		state:       BookingState{BookingStatus: "confirmed", PaymentStatus: "succeeded", PaymentIntentID: "pi_1", AmountCents: 60000, EndsOn: stayEndsOn, Checkout: Checkout{ScheduledAt: scheduledCheckout}},
 		submissions: map[string]Submission{},
 		refunds:     map[string]Refund{},
 		hostID:      hostID,
@@ -194,6 +194,8 @@ func (verifier fakeVerifier) HasCompleted(context.Context, uuid.UUID) (bool, err
 var (
 	stayEndsOn  = time.Date(2026, 7, 10, 0, 0, 0, 0, time.UTC)
 	checkoutDay = stayEndsOn.Add(CheckoutHourUTC * time.Hour)
+	// 11:00 in New York on 10 July 2026 (daylight time) is 15:00 UTC.
+	scheduledCheckout = stayEndsOn.Add(15 * time.Hour)
 )
 
 type harness struct {
@@ -414,15 +416,17 @@ func TestStorageConfigFromLookup(t *testing.T) {
 	}
 }
 
-func TestPhotoWindowRunsFromCheckoutDayUntilADayAfterCheckout(t *testing.T) {
+func TestPhotoWindowRunsFromCheckoutUntilADayAfterCheckout(t *testing.T) {
 	cases := map[string]struct {
 		moment time.Time
 		want   error
 	}{
-		"the night before checkout":     {stayEndsOn.Add(-time.Second), ErrPhotoWindowClosed},
-		"the start of checkout day":     {stayEndsOn, nil},
-		"just before the window closes": {checkoutDay.Add(PhotoWindow - time.Second), nil},
-		"as the window closes":          {checkoutDay.Add(PhotoWindow), ErrPhotoWindowClosed},
+		"the night before checkout":      {stayEndsOn.Add(-time.Second), ErrPhotosBeforeCheckout},
+		"the start of checkout day":      {stayEndsOn, ErrPhotosBeforeCheckout},
+		"a second before checkout time":  {scheduledCheckout.Add(-time.Second), ErrPhotosBeforeCheckout},
+		"at the listing's checkout time": {scheduledCheckout, nil},
+		"just before the window closes":  {checkoutDay.Add(PhotoWindow - time.Second), nil},
+		"as the window closes":           {checkoutDay.Add(PhotoWindow), ErrPhotoWindowClosed},
 	}
 	for name, test := range cases {
 		t.Run(name, func(t *testing.T) {

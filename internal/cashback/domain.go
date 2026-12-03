@@ -90,6 +90,40 @@ type BookingState struct {
 	AdjustmentCents  int
 	CleaningFeeCents int
 	EndsOn           time.Time
+	Checkout         Checkout
+}
+
+// Checkout is when a stay ends. ScheduledAt is the listing's own checkout time on
+// the last day, in the listing's time zone. CheckedOutAt is when the guest pressed
+// check out, if they did.
+type Checkout struct {
+	ScheduledAt  time.Time
+	CheckedOutAt *time.Time
+}
+
+// PhotoState tells every client whether to offer cash back photos for a booking.
+// Clients show the photo button only for PhotosOpen, and for PhotosClosed when
+// something was already sent, so a stay that has not ended never shows it.
+type PhotoState string
+
+const (
+	PhotosNotEligible    PhotoState = "not_eligible"
+	PhotosBeforeCheckout PhotoState = "before_checkout"
+	PhotosOpen           PhotoState = "open"
+	PhotosClosed         PhotoState = "closed"
+)
+
+const (
+	PhotoReasonVerification = "verification_required"
+	PhotoReasonNotPaid      = "not_paid"
+	PhotoReasonNoChores     = "no_chores"
+)
+
+type PhotoAccess struct {
+	State      PhotoState `json:"state"`
+	Reason     string     `json:"reason,omitempty"`
+	CheckedOut bool       `json:"checked_out"`
+	Submitted  bool       `json:"submitted"`
 }
 
 type paidStay struct {
@@ -142,6 +176,7 @@ type TripView struct {
 	BookingID   uuid.UUID    `json:"booking_id"`
 	Verified    bool         `json:"verified"`
 	CanEarn     bool         `json:"can_earn"`
+	Photos      PhotoAccess  `json:"photos"`
 	EarnedCents int          `json:"earned_cents"`
 	Bundles     []BundleView `json:"bundles"`
 	Money
@@ -243,6 +278,7 @@ type HostBooking struct {
 	AdjustmentCents  int
 	CleaningFeeCents int
 	EndsOn           time.Time
+	Checkout         Checkout
 }
 
 type HostReader interface {

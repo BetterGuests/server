@@ -14,6 +14,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// checkoutColumns reads when a stay ends in the listing's own time zone. Postgres
+// applies daylight saving for the checkout date, so 11:00 in New York is 15:00 UTC
+// in July and 16:00 UTC in January. It needs app.listings l and app.booking_stays s.
+// A guest cannot read a listing that was unpublished after they booked; the
+// checkout is then NULL and PhotoWindowFor falls back to the published deadline.
+const checkoutColumns = `(b.ends_on + l.check_out_time) AT TIME ZONE l.time_zone, s.checked_out_at`
+
 const (
 	insufficientPrivilegeCode       = "42501"
 	cleaningFeeNeedsChoreConstraint = "listings_cleaning_fee_needs_chore"
@@ -27,24 +34,31 @@ func NewPostgresCashbackStore(pool *pgxpool.Pool) *PostgresCashbackStore {
 
 func (store *PostgresCashbackStore) BookingState(ctx context.Context, actingID, bookingID uuid.UUID) (BookingState, error) {
 	state := BookingState{BookingID: bookingID}
+	var scheduled *time.Time
 	err := db.WithUserTx(ctx, store.DB, actingID.String(), func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
 			`SELECT b.status, COALESCE(p.stripe_payment_intent_id, ''), COALESCE(p.status, ''), COALESCE(p.amount_cents - p.guest_fee_cents, 0), b.ends_on,
 			        b.cleaning_fee_cents,
 			        COALESCE((SELECT c.refund_cents FROM app.booking_cancellations c WHERE c.booking_id = b.id), 0)
-			        + COALESCE((SELECT r.refund_cents FROM app.stay_reports r WHERE r.booking_id = b.id), 0)
+			        + COALESCE((SELECT r.refund_cents FROM app.stay_reports r WHERE r.booking_id = b.id), 0),
+			        `+checkoutColumns+`
 			 FROM app.bookings b
+			 LEFT JOIN app.listings l ON l.id = b.listing_id
 			 LEFT JOIN app.payments p ON p.booking_id = b.id
+			 LEFT JOIN app.booking_stays s ON s.booking_id = b.id
 			 WHERE b.id = $1 AND b.guest_id = $2`,
 			bookingID, actingID,
 		).Scan(&state.BookingStatus, &state.PaymentIntentID, &state.PaymentStatus, &state.AmountCents, &state.EndsOn,
-			&state.CleaningFeeCents, &state.AdjustmentCents)
+			&state.CleaningFeeCents, &state.AdjustmentCents, &scheduled, &state.Checkout.CheckedOutAt)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return BookingState{}, ErrBookingNotFound
 	}
 	if err != nil {
 		return BookingState{}, fmt.Errorf("load booking state: %w", err)
+	}
+	if scheduled != nil {
+		state.Checkout.ScheduledAt = *scheduled
 	}
 	return state, nil
 }
@@ -184,25 +198,31 @@ func (store *PostgresCashbackStore) ListRefunds(ctx context.Context, actingID, b
 
 func (store *PostgresCashbackStore) HostBooking(ctx context.Context, hostID, bookingID uuid.UUID) (HostBooking, error) {
 	booking := HostBooking{BookingID: bookingID}
+	var scheduled *time.Time
 	err := db.WithUserTx(ctx, store.DB, hostID.String(), func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
 			`SELECT b.guest_id, l.title, b.ends_on, COALESCE(p.amount_cents - p.guest_fee_cents, 0),
 			        b.cleaning_fee_cents,
 			        COALESCE((SELECT c.refund_cents FROM app.booking_cancellations c WHERE c.booking_id = b.id), 0)
-			        + COALESCE((SELECT r.refund_cents FROM app.stay_reports r WHERE r.booking_id = b.id), 0)
+			        + COALESCE((SELECT r.refund_cents FROM app.stay_reports r WHERE r.booking_id = b.id), 0),
+			        `+checkoutColumns+`
 			 FROM app.bookings b
 			 JOIN app.listings l ON l.id = b.listing_id
 			 LEFT JOIN app.payments p ON p.booking_id = b.id AND p.status = 'succeeded'
+			 LEFT JOIN app.booking_stays s ON s.booking_id = b.id
 			 WHERE b.id = $1 AND l.host_id = $2`,
 			bookingID, hostID,
 		).Scan(&booking.GuestID, &booking.ListingTitle, &booking.EndsOn, &booking.AmountCents,
-			&booking.CleaningFeeCents, &booking.AdjustmentCents)
+			&booking.CleaningFeeCents, &booking.AdjustmentCents, &scheduled, &booking.Checkout.CheckedOutAt)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return HostBooking{}, ErrBookingNotFound
 	}
 	if err != nil {
 		return HostBooking{}, fmt.Errorf("load host booking: %w", err)
+	}
+	if scheduled != nil {
+		booking.Checkout.ScheduledAt = *scheduled
 	}
 	return booking, nil
 }
