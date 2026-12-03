@@ -2,7 +2,7 @@ package fees
 
 import "testing"
 
-func TestHostBookingFeeIsEightPercentPlusThirtyCents(t *testing.T) {
+func TestHostBookingFeeIsTenPercentPlusThirtyCents(t *testing.T) {
 	tests := []struct {
 		name string
 		base int
@@ -10,10 +10,10 @@ func TestHostBookingFeeIsEightPercentPlusThirtyCents(t *testing.T) {
 	}{
 		{"nothing", 0, 0},
 		{"negative", -100, 0},
-		{"one night", 20000, 1630},
-		{"rounds down under half a cent", 10010, 831},
-		{"rounds up over half a cent", 10070, 836},
-		{"small stay", 100, 38},
+		{"one night", 20000, 2030},
+		{"rounds down under half a cent", 10004, 1030},
+		{"rounds up over half a cent", 10005, 1031},
+		{"small stay", 100, 40},
 	}
 	for _, test := range tests {
 		if got := HostBookingFee(test.base); got != test.want {

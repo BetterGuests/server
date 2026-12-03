@@ -1,7 +1,7 @@
 package fees
 
 const (
-	CommissionPercent = 8
+	CommissionPercent = 10
 	FixedCents        = 30
 
 	percent  = 100
