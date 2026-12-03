@@ -16,6 +16,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/availability"
 	"github.com/BetterGuests/BetterGuests-Server/internal/bans"
 	"github.com/BetterGuests/BetterGuests-Server/internal/bookings"
+	"github.com/BetterGuests/BetterGuests-Server/internal/boosts"
 	"github.com/BetterGuests/BetterGuests-Server/internal/calendars"
 	"github.com/BetterGuests/BetterGuests-Server/internal/cancellations"
 	"github.com/BetterGuests/BetterGuests-Server/internal/compliance"
@@ -165,6 +166,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 	guestTiers := guesttier.NewGuestTierService(guesttier.NewPostgresGuestTierStore(pool), currentVerifier)
 	guestDiscounts := hostdiscounts.NewHostDiscountService(hostdiscounts.NewPostgresHostDiscountStore(pool), guestTiers)
 	hostBillingService := hostbilling.NewService(hostbilling.NewPostgresStore(pool), hostbilling.NewStripeGateway(hostbilling.SecretKeyFromEnv()))
+	boostService := boosts.NewService(boosts.NewPostgresStore(pool), hostBillingService)
 	pmsConnections := pms.NewPostgresConnectionStore(pool)
 	cancellationService.WithHostFees(hostBillingService)
 	bookingStore := bookings.NewPostgresBookingStore(pool)
@@ -253,7 +255,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		Disconnector: realtimeService,
 	})
 
-	publicListings := listings.NewPublicListingService(listingStore, listingPhotos).WithSearcher(listingStore)
+	publicListings := listings.NewPublicListingService(listingStore, listingPhotos).WithSearcher(listingStore).WithFeatured(listingStore)
 	destinationService, err := buildDestinationService(pool)
 	if err != nil {
 		return routeDeps{}, err
@@ -278,6 +280,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 			WithMedia(listingService).
 			WithHostReader(listingStore).
 			WithPublicReader(publicListings).
+			WithFeatured(publicListings).
 			WithSearch(publicListings, destinationService, destinationService),
 		destinations: destinations.NewHTTPHandler(destinationService, destinationService),
 		proofs:       proofHandler,
@@ -311,6 +314,8 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		pms:            pms.NewHTTPHandler(importService).WithSignIns(signInService).WithConnectionCheck(pmsConnections),
 		hostBilling:    hostbilling.NewHTTPHandler(hostBillingService),
 		hostBillingJob: hostBillingService,
+		boosts:         boosts.NewHTTPHandler(boostService),
+		boostJob:       boostService,
 		feedback:       feedback.NewHTTPHandler(feedbackService, feedbackService),
 		wishlists:      wishlists.NewHTTPHandler(wishlists.NewWishlistService(wishlists.NewPostgresWishlistStore(pool))),
 		timeSkip:       timeSkip,

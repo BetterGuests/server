@@ -48,6 +48,7 @@ type HTTPHandler struct {
 	searcher       ListingSearcher
 	resolver       DestinationResolver
 	suggester      DestinationSuggester
+	featured       FeaturedReader
 }
 
 func NewHTTPHandler(listingCreator ListingCreator) *HTTPHandler {
@@ -113,6 +114,36 @@ func (handler *HTTPHandler) ListHostListings(w http.ResponseWriter, r *http.Requ
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "private, no-store")
 	_ = json.NewEncoder(w).Encode(map[string][]HostListing{"listings": found})
+}
+
+func (handler *HTTPHandler) WithFeatured(reader FeaturedReader) *HTTPHandler {
+	handler.featured = reader
+	return handler
+}
+
+func (handler *HTTPHandler) Featured(w http.ResponseWriter, r *http.Request) {
+	params := r.URL.Query()
+	minTier, ok := PlacementMinTier(params.Get("placement"))
+	if !ok {
+		writeListingError(w, http.StatusBadRequest, "placement must be search, map, home or saved")
+		return
+	}
+	limit := 0
+	if raw := params.Get("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			writeListingError(w, http.StatusBadRequest, "limit must be a number")
+			return
+		}
+		limit = parsed
+	}
+	found, err := handler.featured.ListFeatured(r.Context(), minTier, limit)
+	if err != nil {
+		slog.Error("list featured listings", "error", err)
+		writeListingError(w, http.StatusInternalServerError, "could not load featured stays")
+		return
+	}
+	writePublicJSON(w, http.StatusOK, map[string]any{"listings": found})
 }
 
 func (handler *HTTPHandler) WithPublicReader(reader PublicListingReader) *HTTPHandler {

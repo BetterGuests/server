@@ -120,6 +120,25 @@ func (service *Service) Charge(ctx context.Context, hostID, bookingID uuid.UUID,
 	return service.attempt(ctx, charge)
 }
 
+func (service *Service) ChargeOnce(ctx context.Context, charge OneOffCharge) (string, error) {
+	account, found, err := service.store.Account(ctx, charge.HostID)
+	if err != nil {
+		return "", err
+	}
+	if !found || account.PaymentMethodID == "" {
+		return "", ErrNoCard
+	}
+	result, err := service.gateway.ChargeOnce(ctx, account, charge, "one-off-"+charge.Reference)
+	if err != nil {
+		return "", err
+	}
+	return result.PaymentIntentID, nil
+}
+
+func (service *Service) RefundOnce(ctx context.Context, paymentIntentID, reference string) error {
+	return service.gateway.Refund(ctx, paymentIntentID, "one-off-refund-"+reference)
+}
+
 func (service *Service) attempt(ctx context.Context, charge Charge) error {
 	account, found, err := service.store.Account(ctx, charge.HostID)
 	if err != nil {

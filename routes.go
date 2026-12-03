@@ -9,6 +9,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/availability"
 	"github.com/BetterGuests/BetterGuests-Server/internal/bans"
 	"github.com/BetterGuests/BetterGuests-Server/internal/bookings"
+	"github.com/BetterGuests/BetterGuests-Server/internal/boosts"
 	"github.com/BetterGuests/BetterGuests-Server/internal/calendars"
 	"github.com/BetterGuests/BetterGuests-Server/internal/cancellations"
 	"github.com/BetterGuests/BetterGuests-Server/internal/compliance"
@@ -82,6 +83,8 @@ type routeDeps struct {
 	pms                  *pms.HTTPHandler
 	hostBilling          *hostbilling.HTTPHandler
 	hostBillingJob       *hostbilling.Service
+	boosts               *boosts.HTTPHandler
+	boostJob             backgroundJob
 	calendars            *calendars.HTTPHandler
 	calendarSync         backgroundJob
 	searchAssist         *searchassist.HTTPHandler
@@ -126,6 +129,7 @@ func (deps routeDeps) mountPublicListings(mux *http.ServeMux) {
 		return
 	}
 	mux.HandleFunc("GET /api/v1/listings", deps.listings.ListListings)
+	mux.HandleFunc("GET /api/v1/listings/featured", deps.listings.Featured)
 	mux.Handle("GET /api/v1/listings/search", limitDestinationSearch(deps.listings.Search))
 	mux.HandleFunc("GET /api/v1/listings/{listing_id}", deps.listings.GetListing)
 	mux.HandleFunc("GET /api/v1/listings/{listing_id}/cover", deps.listings.Cover)
@@ -278,6 +282,10 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.HandleFunc("GET /api/v1/hosting/billing", deps.hostBilling.Summary)
 	api.Handle("POST /api/v1/hosting/billing/setup", perAccount(accountWritesBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.hostBilling.StartSetup))))
 	api.Handle("POST /api/v1/hosting/billing/card", perAccount(accountWritesBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.hostBilling.FinishSetup))))
+	api.HandleFunc("GET /api/v1/hosting/boosts", deps.boosts.Overview)
+	api.Handle("POST /api/v1/hosting/listings/{listing_id}/boost", perAccount(accountWritesBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.boosts.Purchase))))
+	api.Handle("DELETE /api/v1/hosting/listings/{listing_id}/boost", perAccount(accountWritesBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.boosts.StopRenewing))))
+	api.Handle("PUT /api/v1/hosting/listings/{listing_id}/boost", perAccount(accountWritesBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.boosts.ResumeRenewing))))
 	api.Handle("POST /api/v1/listings/{listing_id}/publish", perAccount(listingPublishBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.listings.PublishListing))))
 	api.Handle("POST /api/v1/listings/{listing_id}/proof/uploads", perAccount(proofUploadBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.proofs.RequestUpload))))
 	api.Handle("POST /api/v1/listings/{listing_id}/proof", perAccount(proofUploadBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.proofs.Submit))))
@@ -295,6 +303,7 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	}
 	if deps.hostDiscounts != nil {
 		api.HandleFunc("GET /api/v1/hosting/discount-tiers", deps.hostDiscounts.Get)
+		api.HandleFunc("GET /api/v1/guest/listing-discounts", deps.hostDiscounts.GuestListingDiscounts)
 		api.Handle("PUT /api/v1/hosting/discount-tiers", deps.compliance.RequireAdult(http.HandlerFunc(deps.hostDiscounts.Put)))
 	}
 	api.Handle("DELETE /api/v1/listings/{listing_id}", deps.compliance.RequireAdult(http.HandlerFunc(deps.listings.DeleteListing)))

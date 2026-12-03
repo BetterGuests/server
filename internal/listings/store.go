@@ -298,7 +298,7 @@ const publicListingColumns = `
 	l.nightly_price_cents, l.currency,
 	l.rating_avg::float8, l.rating_count, l.created_at, l.published_at,
 	to_char(l.check_in_time, 'HH24:MI'), to_char(l.check_out_time, 'HH24:MI'),
-	l.house_rules_set`
+	l.house_rules_set, app.listing_boost_tier(l.id)`
 
 func (s *PostgresListingStore) ListPublished(ctx context.Context) ([]PublicListing, error) {
 	var listings []PublicListing
@@ -323,7 +323,11 @@ func (s *PostgresListingStore) ListPublished(ctx context.Context) ([]PublicListi
 		if err := rows.Err(); err != nil {
 			return fmt.Errorf("read published listings: %w", err)
 		}
-		return attachChildren(ctx, tx, listings)
+		if err := attachChildren(ctx, tx, listings); err != nil {
+			return err
+		}
+		orderByBoost(listings)
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -384,10 +388,11 @@ func scanPublicListing(rows pgx.Rows) (PublicListing, error) {
 		&nightly, &currency,
 		&ratingAverage, &ratingCount, &listing.CreatedAt, &listing.PublishedAt,
 		&listing.CheckInTime, &listing.CheckOutTime,
-		&listing.RulesSet,
+		&listing.RulesSet, &listing.boostTier,
 	); err != nil {
 		return PublicListing{}, fmt.Errorf("scan published listing: %w", err)
 	}
+	listing.Sponsored = listing.boostTier > 0
 	if nightly != nil && *nightly > 0 {
 		listing.Price = &ListingPrice{NightlyCents: *nightly, Currency: currency}
 	}
@@ -1010,7 +1015,11 @@ func (s *PostgresListingStore) SearchPublished(ctx context.Context, filter Searc
 				result.Listings = append(result.Listings, listing)
 			}
 		}
-		return attachChildren(ctx, tx, result.Listings)
+		if err := attachChildren(ctx, tx, result.Listings); err != nil {
+			return err
+		}
+		promoteSponsored(result.Listings, searchSponsoredLead)
+		return nil
 	})
 	if err != nil {
 		return SearchResult{}, err

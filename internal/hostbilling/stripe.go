@@ -18,6 +18,7 @@ import (
 const (
 	metadataHostID    = "host_id"
 	metadataBookingID = "booking_id"
+	metadataReference = "reference"
 	feeDescription    = "Better Guests booking fee"
 )
 
@@ -88,6 +89,30 @@ func (gateway *StripeGateway) ChargeFee(ctx context.Context, account Account, ch
 	intent, err := paymentintent.Client{B: gateway.backend(), Key: gateway.secretKey}.New(params)
 	if err != nil {
 		return FeeResult{}, fmt.Errorf("stripe charge host fee: %w", err)
+	}
+	if intent.Status != stripe.PaymentIntentStatusSucceeded {
+		return FeeResult{}, errors.New("the card needs another step before it can be charged")
+	}
+	return FeeResult{PaymentIntentID: intent.ID}, nil
+}
+
+func (gateway *StripeGateway) ChargeOnce(ctx context.Context, account Account, charge OneOffCharge, idempotencyKey string) (FeeResult, error) {
+	params := &stripe.PaymentIntentParams{
+		Amount:        stripe.Int64(int64(charge.AmountCents)),
+		Currency:      stripe.String(charge.Currency),
+		Customer:      stripe.String(account.StripeCustomerID),
+		PaymentMethod: stripe.String(account.PaymentMethodID),
+		Confirm:       stripe.Bool(true),
+		OffSession:    stripe.Bool(true),
+		Description:   stripe.String(charge.Description),
+	}
+	params.Context = ctx
+	params.AddMetadata(metadataHostID, charge.HostID.String())
+	params.AddMetadata(metadataReference, charge.Reference)
+	params.SetIdempotencyKey(idempotencyKey)
+	intent, err := paymentintent.Client{B: gateway.backend(), Key: gateway.secretKey}.New(params)
+	if err != nil {
+		return FeeResult{}, fmt.Errorf("stripe charge host: %w", err)
 	}
 	if intent.Status != stripe.PaymentIntentStatusSucceeded {
 		return FeeResult{}, errors.New("the card needs another step before it can be charged")

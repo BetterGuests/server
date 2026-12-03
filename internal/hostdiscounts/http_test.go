@@ -24,6 +24,10 @@ func (stub *managerStub) Tiers(_ context.Context, hostID uuid.UUID) (Settings, e
 	return settingsFrom(withDefaults(nil)), stub.err
 }
 
+func (stub *managerStub) ListingPercents(context.Context, uuid.UUID) (map[uuid.UUID]int, error) {
+	return nil, nil
+}
+
 func (stub *managerStub) SetTiers(_ context.Context, hostID uuid.UUID, changes []TierChange) (Settings, error) {
 	stub.hostID, stub.changes = hostID, changes
 	return settingsFrom(withDefaults(nil)), stub.err

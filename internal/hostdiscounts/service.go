@@ -54,6 +54,37 @@ func (service *HostDiscountService) GuestDiscount(ctx context.Context, guestID, 
 	return string(tier), withDefaults(stored)[tier], nil
 }
 
+func (service *HostDiscountService) ListingPercents(ctx context.Context, guestID uuid.UUID) (map[uuid.UUID]int, error) {
+	tier, err := service.tiers.TierOf(ctx, guestID)
+	if err != nil {
+		return nil, err
+	}
+	hosts, err := service.store.PublishedHosts(ctx, guestID)
+	if err != nil {
+		return nil, err
+	}
+	percentByHost := map[uuid.UUID]int{}
+	percents := map[uuid.UUID]int{}
+	for listingID, hostID := range hosts {
+		if hostID == guestID {
+			continue
+		}
+		percent, known := percentByHost[hostID]
+		if !known {
+			stored, err := service.store.Percents(ctx, guestID, hostID)
+			if err != nil {
+				return nil, err
+			}
+			percent = withDefaults(stored)[tier]
+			percentByHost[hostID] = percent
+		}
+		if percent > 0 {
+			percents[listingID] = percent
+		}
+	}
+	return percents, nil
+}
+
 func (service *HostDiscountService) PercentFor(ctx context.Context, guestID, listingID uuid.UUID) (int, error) {
 	_, percent, err := service.GuestDiscount(ctx, guestID, listingID)
 	return percent, err

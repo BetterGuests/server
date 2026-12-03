@@ -72,7 +72,16 @@ type FeeResult struct {
 	PaymentIntentID string
 }
 
+type OneOffCharge struct {
+	HostID      uuid.UUID
+	AmountCents int
+	Currency    string
+	Description string
+	Reference   string
+}
+
 type Gateway interface {
+	ChargeOnce(ctx context.Context, account Account, charge OneOffCharge, idempotencyKey string) (FeeResult, error)
 	CreateCustomer(ctx context.Context, hostID uuid.UUID) (string, error)
 	CreateSetupIntent(ctx context.Context, customerID string) (clientSecret string, err error)
 	CompletedSetup(ctx context.Context, setupIntentID string) (CardSetup, error)

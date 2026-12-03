@@ -380,6 +380,7 @@ type PublicListingService struct {
 	reader   PublishedListingReader
 	signer   PhotoSigner
 	searcher PublishedListingSearcher
+	featured FeaturedReader
 }
 
 func (service *PublicListingService) WithSearcher(searcher PublishedListingSearcher) *PublicListingService {

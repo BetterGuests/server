@@ -72,3 +72,29 @@ func (store *PostgresHostDiscountStore) ListingHost(ctx context.Context, actingU
 	}
 	return hostID, true, nil
 }
+
+func (store *PostgresHostDiscountStore) PublishedHosts(ctx context.Context, actingUserID uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
+	hosts := map[uuid.UUID]uuid.UUID{}
+	err := db.WithUserTx(ctx, store.DB, actingUserID.String(), func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT l.id, l.host_id
+			FROM app.listings l
+			WHERE l.status = 'published' AND NOT app.listing_taken_down(l.id)`)
+		if err != nil {
+			return fmt.Errorf("query published listing hosts: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var listingID, hostID uuid.UUID
+			if err := rows.Scan(&listingID, &hostID); err != nil {
+				return fmt.Errorf("scan published listing host: %w", err)
+			}
+			hosts[listingID] = hostID
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return hosts, nil
+}

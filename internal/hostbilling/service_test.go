@@ -94,6 +94,15 @@ func (gateway *fakeGateway) ChargeFee(_ context.Context, _ Account, charge Charg
 	return FeeResult{PaymentIntentID: "pi_" + key}, nil
 }
 
+func (gateway *fakeGateway) ChargeOnce(_ context.Context, _ Account, charge OneOffCharge, key string) (FeeResult, error) {
+	if gateway.chargeErr != nil {
+		return FeeResult{}, gateway.chargeErr
+	}
+	gateway.charges = append(gateway.charges, key)
+	gateway.amounts = append(gateway.amounts, charge.AmountCents)
+	return FeeResult{PaymentIntentID: "pi_" + key}, nil
+}
+
 func (gateway *fakeGateway) Refund(_ context.Context, intentID, _ string) error {
 	gateway.refunded = append(gateway.refunded, intentID)
 	return nil

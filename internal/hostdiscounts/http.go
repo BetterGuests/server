@@ -26,6 +26,25 @@ func (handler *HTTPHandler) Get(w http.ResponseWriter, r *http.Request) {
 	respond(w, settings, err)
 }
 
+func (handler *HTTPHandler) GuestListingDiscounts(w http.ResponseWriter, r *http.Request) {
+	guestID, ok := accounts.UserID(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	percents, err := handler.manager.ListingPercents(r.Context(), guestID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	discounts := make(map[string]int, len(percents))
+	for listingID, percent := range percents {
+		discounts[listingID.String()] = percent
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"discounts": discounts})
+}
+
 func (handler *HTTPHandler) Put(w http.ResponseWriter, r *http.Request) {
 	hostID, ok := accounts.UserID(r.Context())
 	if !ok {

@@ -51,6 +51,7 @@ type Store interface {
 	Percents(ctx context.Context, actingUserID, hostID uuid.UUID) (map[guesttier.Tier]int, error)
 	Replace(ctx context.Context, hostID uuid.UUID, percents map[guesttier.Tier]int) error
 	ListingHost(ctx context.Context, actingUserID, listingID uuid.UUID) (uuid.UUID, bool, error)
+	PublishedHosts(ctx context.Context, actingUserID uuid.UUID) (map[uuid.UUID]uuid.UUID, error)
 }
 
 type TierResolver interface {
@@ -60,4 +61,5 @@ type TierResolver interface {
 type Manager interface {
 	Tiers(ctx context.Context, hostID uuid.UUID) (Settings, error)
 	SetTiers(ctx context.Context, hostID uuid.UUID, changes []TierChange) (Settings, error)
+	ListingPercents(ctx context.Context, guestID uuid.UUID) (map[uuid.UUID]int, error)
 }

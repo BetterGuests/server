@@ -15,6 +15,7 @@ type storeStub struct {
 	replaced  map[guesttier.Tier]int
 	host      uuid.UUID
 	hostFound bool
+	published map[uuid.UUID]uuid.UUID
 	err       error
 }
 
@@ -29,6 +30,10 @@ func (stub *storeStub) Replace(_ context.Context, _ uuid.UUID, percents map[gues
 
 func (stub *storeStub) ListingHost(context.Context, uuid.UUID, uuid.UUID) (uuid.UUID, bool, error) {
 	return stub.host, stub.hostFound, stub.err
+}
+
+func (stub *storeStub) PublishedHosts(context.Context, uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
+	return stub.published, stub.err
 }
 
 type resolverStub struct {
@@ -159,5 +164,36 @@ func TestGuestDiscountFailsWhenTheTierCannotBeWorkedOut(t *testing.T) {
 	service := NewHostDiscountService(&storeStub{}, resolverStub{err: errors.New("down")})
 	if _, _, err := service.GuestDiscount(context.Background(), uuid.New(), uuid.New()); err == nil {
 		t.Fatal("expected an error")
+	}
+}
+
+func TestListingPercentsSkipsOwnListingsAndZeroDiscounts(t *testing.T) {
+	guest, host, other := uuid.New(), uuid.New(), uuid.New()
+	discounted, ownListing, noDiscount := uuid.New(), uuid.New(), uuid.New()
+	store := &storeStub{
+		stored:    map[guesttier.Tier]int{guesttier.Great: 12},
+		published: map[uuid.UUID]uuid.UUID{discounted: host, ownListing: guest, noDiscount: other},
+	}
+	service := NewHostDiscountService(store, resolverStub{tier: guesttier.Great})
+	percents, err := service.ListingPercents(context.Background(), guest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[uuid.UUID]int{discounted: 12, noDiscount: 12}
+	if !reflect.DeepEqual(percents, want) {
+		t.Fatalf("got %v", percents)
+	}
+}
+
+func TestListingPercentsLeavesNewGuestsWithoutDiscounts(t *testing.T) {
+	guest, host := uuid.New(), uuid.New()
+	store := &storeStub{published: map[uuid.UUID]uuid.UUID{uuid.New(): host}}
+	service := NewHostDiscountService(store, resolverStub{tier: guesttier.New})
+	percents, err := service.ListingPercents(context.Background(), guest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(percents) != 0 {
+		t.Fatalf("got %v", percents)
 	}
 }

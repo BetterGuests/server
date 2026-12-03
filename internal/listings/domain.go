@@ -269,12 +269,14 @@ type PublicListing struct {
 	Price         *ListingPrice  `json:"price,omitempty"`
 	Rating        *ListingRating `json:"rating,omitempty"`
 	TopPercent    int            `json:"top_percent,omitempty"`
+	Sponsored     bool           `json:"sponsored,omitempty"`
 	Amenities     []Amenity      `json:"amenities"`
 	Photos        []ListingPhoto `json:"photos"`
 	Rules         []HouseRule    `json:"rules"`
 	RulesSet      bool           `json:"rules_set"`
 	CreatedAt     time.Time      `json:"created_at"`
 	PublishedAt   *time.Time     `json:"published_at,omitempty"`
+	boostTier     int
 }
 
 type PublishedListingReader interface {

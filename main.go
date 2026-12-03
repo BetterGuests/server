@@ -68,6 +68,7 @@ func run() error {
 		}
 		go superviseJob(jobs, "verification pauses", pauses.Run)
 		go superviseJob(jobs, "host fee retries", deps.hostBillingJob.Run)
+		go superviseJob(jobs, "boost renewals", deps.boostJob.Run)
 		go superviseJob(jobs, "trip updates", deps.tripUpdates.Run)
 		go superviseJob(jobs, "calendar sync", deps.calendarSync.Run)
 		go superviseJob(jobs, "account deletion", deps.accountDeletionJobs.Run)
