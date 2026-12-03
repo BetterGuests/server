@@ -7,8 +7,12 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
+	"github.com/BetterGuests/BetterGuests-Server/internal/destinations"
 	"github.com/google/uuid"
 )
 
@@ -41,6 +45,9 @@ type HTTPHandler struct {
 	publicReader   PublicListingReader
 	manager        MediaManager
 	hostReader     HostListingReader
+	searcher       ListingSearcher
+	resolver       DestinationResolver
+	suggester      DestinationSuggester
 }
 
 func NewHTTPHandler(listingCreator ListingCreator) *HTTPHandler {
@@ -462,4 +469,123 @@ func (handler *HTTPHandler) DeleteListing(w http.ResponseWriter, r *http.Request
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+func (handler *HTTPHandler) WithSearch(searcher ListingSearcher, resolver DestinationResolver, suggester DestinationSuggester) *HTTPHandler {
+	handler.searcher = searcher
+	handler.resolver = resolver
+	handler.suggester = suggester
+	return handler
+}
+
+// Search answers GET /api/v1/listings/search?q=&bbox=&guests=&check_in=&check_out=.
+// q is resolved to a destination on the server. bbox (west,south,east,north) is
+// "search this area" and replaces the destination's area.
+func (handler *HTTPHandler) Search(w http.ResponseWriter, r *http.Request) {
+	params := r.URL.Query()
+	filter, err := searchFilterFrom(params)
+	if err != nil {
+		writeListingError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	response := searchResponse{Status: SearchOK, Listings: []PublicListing{}}
+	text := strings.TrimSpace(params.Get("q"))
+	if len(text) > maxSearchTextLength {
+		writeListingError(w, http.StatusBadRequest, "search is too long")
+		return
+	}
+	if text != "" && filter.Area == nil {
+		destination, err := handler.resolver.Resolve(r.Context(), text)
+		switch {
+		case errors.Is(err, destinations.ErrUnknownDestination):
+			response.Status = SearchUnknownDestination
+			response.Suggestions, _ = handler.suggester.Suggest(r.Context(), text)
+			writeSearchJSON(w, response)
+			return
+		case errors.Is(err, destinations.ErrGeocoderUnavailable):
+			response.Status = SearchGeocoderUnavailable
+			writeSearchJSON(w, response)
+			return
+		case err != nil:
+			slog.Error("resolve search destination", "error", err)
+			writeListingError(w, http.StatusInternalServerError, "could not search")
+			return
+		}
+		response.Destination = &destination
+		filter.Region = destination.Region
+		filter.Center = &SearchPoint{Latitude: destination.Center.Latitude, Longitude: destination.Center.Longitude}
+		if destination.Area != nil {
+			filter.Area = &SearchBox{West: destination.Area.West, South: destination.Area.South, East: destination.Area.East, North: destination.Area.North}
+		}
+	}
+	result, err := handler.searcher.Search(r.Context(), filter)
+	if err != nil {
+		slog.Error("search listings", "error", err)
+		writeListingError(w, http.StatusInternalServerError, "could not search")
+		return
+	}
+	response.Listings, response.Counts = result.Listings, result.Counts
+	switch {
+	case result.Counts.InArea == 0:
+		response.Status = SearchNoListingsInArea
+	case result.Counts.FitGuests == 0:
+		response.Status = SearchTooManyGuests
+	case result.Counts.Matching == 0:
+		response.Status = SearchUnavailableForDates
+	}
+	writeSearchJSON(w, response)
+}
+
+func searchFilterFrom(params map[string][]string) (SearchFilter, error) {
+	get := func(key string) string {
+		if values := params[key]; len(values) > 0 {
+			return strings.TrimSpace(values[0])
+		}
+		return ""
+	}
+	filter := SearchFilter{}
+	if raw := get("bbox"); raw != "" {
+		parts := strings.Split(raw, ",")
+		if len(parts) != 4 {
+			return filter, errors.New("bbox must be west,south,east,north")
+		}
+		numbers := [4]float64{}
+		for index, part := range parts {
+			value, err := strconv.ParseFloat(strings.TrimSpace(part), 64)
+			if err != nil {
+				return filter, errors.New("bbox must be west,south,east,north")
+			}
+			numbers[index] = value
+		}
+		box := SearchBox{West: numbers[0], South: numbers[1], East: numbers[2], North: numbers[3]}
+		if box.South < -90 || box.North > 90 || box.South > box.North || box.West < -180 || box.East > 180 || box.West > box.East {
+			return filter, errors.New("bbox is outside the map")
+		}
+		filter.Area = &box
+		filter.Center = &SearchPoint{Latitude: (box.South + box.North) / 2, Longitude: (box.West + box.East) / 2}
+	}
+	if raw := get("guests"); raw != "" {
+		guests, err := strconv.Atoi(raw)
+		if err != nil || guests < 1 || guests > maxSearchGuests {
+			return filter, errors.New("guests must be between 1 and 50")
+		}
+		filter.Guests = guests
+	}
+	checkIn, checkOut := get("check_in"), get("check_out")
+	if (checkIn == "") != (checkOut == "") {
+		return filter, errors.New("send both check_in and check_out")
+	}
+	if checkIn != "" {
+		start, startErr := time.Parse(time.DateOnly, checkIn)
+		end, endErr := time.Parse(time.DateOnly, checkOut)
+		if startErr != nil || endErr != nil || !end.After(start) || end.Sub(start) > maxSearchNights*24*time.Hour {
+			return filter, errors.New("dates must be YYYY-MM-DD with check_out after check_in")
+		}
+		filter.CheckIn, filter.CheckOut = &start, &end
+	}
+	return filter, nil
+}
+
+func writeSearchJSON(w http.ResponseWriter, response searchResponse) {
+	writePublicJSON(w, http.StatusOK, response)
 }

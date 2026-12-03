@@ -254,6 +254,7 @@ func validPropertyType(value PropertyType) bool {
 
 var (
 	ErrListingNotFound      = errors.New("listing not found")
+	ErrSearchUnavailable    = errors.New("listing search is not set up")
 	ErrListingInUse         = errors.New("this listing cannot be deleted")
 	ErrDuplicateListing     = errors.New("a published listing already exists at this address")
 	ErrNotListingOwner      = errors.New("only the host can publish this listing")
@@ -376,8 +377,32 @@ const (
 )
 
 type PublicListingService struct {
-	reader PublishedListingReader
-	signer PhotoSigner
+	reader   PublishedListingReader
+	signer   PhotoSigner
+	searcher PublishedListingSearcher
+}
+
+func (service *PublicListingService) WithSearcher(searcher PublishedListingSearcher) *PublicListingService {
+	service.searcher = searcher
+	return service
+}
+
+// Search runs a listing search and prepares each listing the way the plain list
+// does: public coordinates are rounded and photos are signed.
+func (service *PublicListingService) Search(ctx context.Context, filter SearchFilter) (SearchResult, error) {
+	if service.searcher == nil {
+		return SearchResult{}, ErrSearchUnavailable
+	}
+	result, err := service.searcher.SearchPublished(ctx, filter)
+	if err != nil {
+		return SearchResult{}, err
+	}
+	for index := range result.Listings {
+		if err := service.prepare(ctx, &result.Listings[index]); err != nil {
+			return SearchResult{}, err
+		}
+	}
+	return result, nil
 }
 
 func NewPublicListingService(reader PublishedListingReader, signer PhotoSigner) *PublicListingService {

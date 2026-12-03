@@ -145,11 +145,11 @@ people.**
 
 Who is measured: only a confirmed adult (an age confirmation at least 18
 years back) who chooses the selfie check, says they live in **and are now in**
-a state listed in `IDENTITY_FACE_MATCH_STATES`, and, for a license or state
+a state the selfie is offered in (every state except those in `IDENTITY_FACE_MATCH_BLOCKED_STATES` and MD and OR), and, for a license or state
 ID, whose barcode names a listed state. BIPA and Washington's law reach data
 captured in the state, so where the person is now matters as much as where
-they live. CO, IL, MD, OR, TX and WA can never be listed: the service refuses
-to start if one is (`NeverFaceStates`, face_guards.go). An unreadable or
+they live. MD and OR are never offered (`NeverFaceStates`, face_guards.go); CO, IL, TX and WA
+are blocked by default until counsel clears them (`DefaultBlockedFaceStates`). An unreadable or
 withheld barcode means no comparison, and that selfie is deleted at once.
 The declared states are not stored. A passport names no state, so the
 declarations are the only check there. No device location is collected.
@@ -170,7 +170,7 @@ portrait.
 | § 15 | Built | Open |
 |---|---|---|
 | (a) public retention and destruction policy | Photos deleted after the decision; score, status and several-faces flag erased at the first cleanup after the decision (migration 00098), when the purpose is satisfied | **No public policy is published** (web #9 adds /biometric-policy). A legal hold suspends erasure. Backups |
-| (b) notice and written release before collection | A distinct policy version, `native-id-face-2026-11-30`, required before a selfie is accepted; version and time recorded | **The disclosure and release wording doesn't exist or isn't approved.** Whether a checkbox is a sufficient release. Withdrawal after submission has no route |
+| (b) notice and written release before collection | A distinct policy version, `native-id-face-2026-12-03`, required before a selfie is accepted; version and time recorded | **The disclosure and release wording doesn't exist or isn't approved.** Whether a checkbox is a sufficient release. Withdrawal while waiting for review is built (migration 00108): the check ends and photos and score are deleted at once |
 | (c) no profit | No sale or sharing in code | Policy statement and terms |
 | (d) no disclosure | No third party receives photos, templates or scores from this check; the bucket and database hosts process them | Processor terms |
 | (e) reasonable care | Isolated service, private bucket, audited views | Dedicated database role: the main API's role can read the score. Bucket encryption is a bucket setting, not verified. No independent security test |

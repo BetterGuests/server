@@ -59,8 +59,6 @@ func TestTheTeamFeedShowsBookingsAndPaymentsOnlyToAdmins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run(`INSERT INTO app.payments (id, booking_id, guest_id, host_id, stripe_payment_intent_id, amount_cents, currency, status)
-	     VALUES ($1, $2, $3, $4, $5, 40000, 'usd', 'succeeded')`, uuid.New(), booking.ID, guest, host, "pi_"+uuid.NewString())
 	run(`INSERT INTO app.admin_accounts (account_id, email) VALUES ($1, $2)`, admin, admin.String()+"@team.test")
 
 	store := teamevents.NewPostgresTeamEventsStore(pool)
@@ -76,14 +74,14 @@ func TestTheTeamFeedShowsBookingsAndPaymentsOnlyToAdmins(t *testing.T) {
 			seen[event.Kind] = event
 		}
 	}
-	for _, kind := range []teamevents.Kind{teamevents.BookingRequested, teamevents.PaymentSucceeded, teamevents.ListingPublished} {
+	for _, kind := range []teamevents.Kind{teamevents.BookingRequested, teamevents.ListingPublished} {
 		if _, ok := seen[kind]; !ok {
 			t.Fatalf("admin feed is missing %s: %+v", kind, seen)
 		}
 	}
-	payment := seen[teamevents.PaymentSucceeded]
-	if payment.AmountCents != 40000 || payment.Latitude == nil || *payment.Latitude != 33.45 || payment.GuestAccountID == nil || *payment.GuestAccountID != guest {
-		t.Fatalf("payment event = %+v", payment)
+	requested := seen[teamevents.BookingRequested]
+	if requested.Latitude == nil || *requested.Latitude != 33.45 || requested.GuestAccountID == nil || *requested.GuestAccountID != guest || requested.RefID != booking.ID {
+		t.Fatalf("request event = %+v", requested)
 	}
 
 	strangerEvents, err := store.Events(ctx, uuid.New(), query)
@@ -91,8 +89,8 @@ func TestTheTeamFeedShowsBookingsAndPaymentsOnlyToAdmins(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, event := range strangerEvents {
-		if event.Kind == teamevents.PaymentSucceeded && event.RefID == payment.RefID {
-			t.Fatal("a stranger saw someone else's payment")
+		if event.Kind == teamevents.BookingRequested && event.RefID == requested.RefID {
+			t.Fatal("a stranger saw someone else's request")
 		}
 	}
 }

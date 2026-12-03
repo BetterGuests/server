@@ -122,7 +122,7 @@ func run() error {
 	}
 	var faceStates []string
 	if compareFaces {
-		if faceStates, err = identity.ParseFaceStates(os.Getenv("IDENTITY_FACE_MATCH_STATES")); err != nil {
+		if faceStates, err = identity.OfferedFaceStates(os.Getenv("IDENTITY_FACE_MATCH_BLOCKED_STATES")); err != nil {
 			return err
 		}
 	}
@@ -163,7 +163,7 @@ func run() error {
 			return fmt.Errorf("face comparison: %w", err)
 		}
 		service.WithFaceComparer(matcher, faceStates)
-		slog.Info("Face comparison is on", "states", faceStates)
+		slog.Info("Face comparison is on", "states_offered", len(faceStates))
 	}
 	handler := identity.NewHTTPHandler(service, verifier, func(ctx context.Context) error { return pool.Ping(ctx) })
 
@@ -183,7 +183,9 @@ func run() error {
 
 	runCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	go identity.NewWorker(store, objects, limit).WithAuditRetention(auditKeep).Run(runCtx)
+	worker := identity.NewWorker(store, objects, limit).WithAuditRetention(auditKeep)
+	service.WithCleanup(worker.Wake)
+	go worker.Run(runCtx)
 
 	failed := make(chan error, 1)
 	go func() {

@@ -12,6 +12,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/calendars"
 	"github.com/BetterGuests/BetterGuests-Server/internal/cancellations"
 	"github.com/BetterGuests/BetterGuests-Server/internal/compliance"
+	"github.com/BetterGuests/BetterGuests-Server/internal/destinations"
 	"github.com/BetterGuests/BetterGuests-Server/internal/feedback"
 	"github.com/BetterGuests/BetterGuests-Server/internal/hostbilling"
 	"github.com/BetterGuests/BetterGuests-Server/internal/hostdiscounts"
@@ -51,6 +52,7 @@ type routeDeps struct {
 	listings             *listings.HTTPHandler
 	proofs               *proofs.HTTPHandler
 	nearby               *nearby.HTTPHandler
+	destinations         *destinations.HTTPHandler
 	reviews              *reviews.HTTPHandler
 	bookings             *bookings.HTTPHandler
 	verification         *verification.HTTPHandler
@@ -99,6 +101,7 @@ func routes(deps routeDeps) http.Handler {
 	deps.mountFeatures(mux)
 	deps.mountSearchAssist(mux)
 	deps.mountNearby(mux)
+	deps.mountDestinations(mux)
 	deps.mountAvailability(mux)
 	deps.mountRealtime(mux)
 	deps.mountWaitlist(mux)
@@ -123,6 +126,7 @@ func (deps routeDeps) mountPublicListings(mux *http.ServeMux) {
 		return
 	}
 	mux.HandleFunc("GET /api/v1/listings", deps.listings.ListListings)
+	mux.Handle("GET /api/v1/listings/search", limitDestinationSearch(deps.listings.Search))
 	mux.HandleFunc("GET /api/v1/listings/{listing_id}", deps.listings.GetListing)
 	mux.HandleFunc("GET /api/v1/listings/{listing_id}/cover", deps.listings.Cover)
 }
@@ -136,6 +140,14 @@ func (deps routeDeps) mountSearchAssist(mux *http.ServeMux) {
 		return
 	}
 	mux.Handle("POST /api/v1/search/interpret", limitSearchAssist(deps.searchAssist.Interpret))
+}
+
+func (deps routeDeps) mountDestinations(mux *http.ServeMux) {
+	if deps.destinations == nil {
+		return
+	}
+	mux.Handle("GET /api/v1/destinations/suggest", limitDestinationSearch(deps.destinations.Suggest))
+	mux.Handle("GET /api/v1/destinations/resolve", limitDestinationSearch(deps.destinations.Resolve))
 }
 
 func (deps routeDeps) mountNearby(mux *http.ServeMux) {

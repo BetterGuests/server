@@ -3,22 +3,69 @@ package identity
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
 )
 
-func TestTheSixStatesCanNeverBeListed(t *testing.T) {
-	for _, state := range NeverFaceStates {
-		if _, err := ParseFaceStates("AZ," + state); !errors.Is(err, ErrFaceStateNeverAllowed) {
-			t.Errorf("%s was accepted: %v", state, err)
+func TestMarylandAndOregonAreNeverOffered(t *testing.T) {
+	for _, raw := range []string{"", "none", "co,il", "AZ"} {
+		offered, err := OfferedFaceStates(raw)
+		if err != nil {
+			t.Fatalf("%q: %v", raw, err)
+		}
+		for _, state := range NeverFaceStates {
+			if slices.Contains(offered, state) {
+				t.Errorf("%q offers %s", raw, state)
+			}
 		}
 	}
-	if _, err := ParseFaceStates("il"); !errors.Is(err, ErrFaceStateNeverAllowed) {
-		t.Errorf("lower-case il was accepted: %v", err)
+}
+
+func TestTheDefaultBlockedStatesStayBlockedUntilCounselClearsThem(t *testing.T) {
+	offered, err := OfferedFaceStates("")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if states, err := ParseFaceStates("AZ"); err != nil || len(states) != 1 {
-		t.Errorf("AZ: %v %v", states, err)
+	for _, state := range DefaultBlockedFaceStates {
+		if slices.Contains(offered, state) {
+			t.Errorf("%s is offered by default", state)
+		}
+	}
+	for _, state := range []string{"AZ", "CA", "NY", "FL"} {
+		if !slices.Contains(offered, state) {
+			t.Errorf("%s is not offered by default", state)
+		}
+	}
+}
+
+func TestACleanedStateIsOfferedAndTheRestStayBlocked(t *testing.T) {
+	offered, err := OfferedFaceStates(" co, il ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"CO", "IL", "MD", "OR"} {
+		if slices.Contains(offered, state) {
+			t.Errorf("%s is offered", state)
+		}
+	}
+	for _, state := range []string{"TX", "WA", "AZ"} {
+		if !slices.Contains(offered, state) {
+			t.Errorf("%s is not offered", state)
+		}
+	}
+	everyone, err := OfferedFaceStates("none")
+	if err != nil || slices.Contains(everyone, "MD") || !slices.Contains(everyone, "IL") {
+		t.Errorf("none: %v %v", everyone, err)
+	}
+}
+
+func TestTheBlockedListMustNameRealStates(t *testing.T) {
+	for _, raw := range []string{" , ", "CA,XX", "California"} {
+		if _, err := OfferedFaceStates(raw); !errors.Is(err, ErrFaceStates) {
+			t.Errorf("%q: %v", raw, err)
+		}
 	}
 }
 

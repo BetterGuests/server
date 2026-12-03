@@ -23,8 +23,8 @@
 | Data | A selfie photo; the ID photo already collected; face measurements computed from both. |
 | Kept | Face measurements: never stored (memory only, one comparison). The similarity score, whether a comparison ran, and whether several faces were in the selfie: until the check is decided, then erased. Selfie photo: deleted with the ID photos after the decision (at most 7 days unreviewed). A legal hold can extend these. |
 | Who sees it | The person and BetterGuests reviewers. No third party: the models run inside BetterGuests' own service. |
-| Who is eligible | Adults (confirmed 18+) who choose it, who live in and are now in a state on the approved list (`IDENTITY_FACE_MATCH_STATES`), and whose license barcode names a listed state (a passport relies on the two answers). |
-| Excluded | Every state not on the approved list. Colorado, Illinois, Maryland, Oregon, Texas and Washington can never be listed (the service refuses to start). Everyone outside the US, and minors. See `FACE_MATCH_REGIONS.md`. |
+| Who is eligible | Adults (confirmed 18+) who choose it, who live in and are now in a state where the selfie is offered (not MD, OR, or a state in `IDENTITY_FACE_MATCH_BLOCKED_STATES`), and whose license barcode names a listed state (a passport relies on the two answers). |
+| Excluded | Maryland and Oregon always; Colorado, Illinois, Texas and Washington until counsel clears them (`IDENTITY_FACE_MATCH_BLOCKED_STATES`). Everyone outside the US, and minors. See `FACE_MATCH_REGIONS.md`. |
 
 ## 2. Benefits
 

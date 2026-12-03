@@ -14,7 +14,27 @@ const faceScorePrecision = 1000
 
 var usStateCodes = strings.Fields("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY")
 
-func ParseFaceStates(raw string) ([]string, error) {
+func OfferedFaceStates(blocked string) ([]string, error) {
+	listed, err := blockedFaceStates(blocked)
+	if err != nil {
+		return nil, err
+	}
+	var offered []string
+	for _, code := range usStateCodes {
+		if !slices.Contains(listed, code) && !slices.Contains(NeverFaceStates, code) {
+			offered = append(offered, code)
+		}
+	}
+	return offered, nil
+}
+
+func blockedFaceStates(raw string) ([]string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return DefaultBlockedFaceStates, nil
+	case "none":
+		return nil, nil
+	}
 	var states []string
 	for _, entry := range strings.Split(raw, ",") {
 		code := strings.ToUpper(strings.TrimSpace(entry))
@@ -23,9 +43,6 @@ func ParseFaceStates(raw string) ([]string, error) {
 		}
 		if !slices.Contains(usStateCodes, code) {
 			return nil, ErrFaceStates
-		}
-		if slices.Contains(NeverFaceStates, code) {
-			return nil, ErrFaceStateNeverAllowed
 		}
 		states = append(states, code)
 	}
@@ -48,7 +65,6 @@ func (service *Service) mayMeasure(kind DocumentType, licenseState string) bool 
 
 func (service *Service) faceOutcome(ctx context.Context, kind DocumentType, licenseState string, documents []Document) FaceMatch {
 	if !service.mayMeasure(kind, licenseState) {
-		// Not measured: delete the selfie now rather than at the decision.
 		service.deleteUnmeasuredSelfie(ctx, documents)
 		return FaceMatch{Status: FaceMatchUnavailable}
 	}

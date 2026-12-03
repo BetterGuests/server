@@ -28,7 +28,7 @@ separate from the listing-photo bucket:
 - private, no public access, server-side encryption on;
 - an access key scoped to this bucket only;
 - a lifecycle rule that expires objects under `identity/` after **30 days**
-  (backstop: the worker normally deletes them within minutes of a decision);
+  (backstop: the worker is woken at every decision, cancel and withdrawal and deletes within seconds; its 5-minute timer retries failures);
 - versioning **off**, or with noncurrent versions expired after 1 day, so
   deletions aren't kept as old versions.
 
@@ -62,7 +62,7 @@ Variables:
 | `IDENTITY_AUDIT_RETENTION_DAYS` | leave unset (default 365; allowed 365–3650) |
 | `PORT` | set by Railway |
 | `IDENTITY_FACE_MATCH` | set `false` or leave unset. The selfie is off in every state by decision (30 Nov 2026): the code ignores `true` and logs a warning (`selfieCheckAllowed` in `cmd/identity/main.go`) |
-| `IDENTITY_FACE_MATCH_STATES` | required when the flag is on: the two-letter US states counsel has cleared, e.g. `CA,NY`. CO, IL, MD, OR, TX and WA are refused at startup. The selfie is offered only when the person lives in and is now in a listed state and has confirmed they are 18 or older. Everyone else gets the document-only check |
+| `IDENTITY_FACE_MATCH_BLOCKED_STATES` | optional, used when the flag is on: two-letter US states where the selfie stays off, e.g. `CO,IL,TX,WA`. Unset means CO, IL, TX and WA; `none` means no extra states. MD and OR are always blocked. The selfie is offered only when the person lives in and is now in an unblocked state and has confirmed they are 18 or older. Everyone else gets the document-only check |
 | `IDENTITY_FACE_MODEL_DIR` | leave unset; the models are built into the binary. For local runs only |
 
 Don't give this service `S3_*`, Stripe, Persona, Clerk, Resend or PMS keys.
@@ -77,12 +77,11 @@ The build command is
   runs on every build, flag on or off, so a build needs GitHub to be reachable
   and the files unchanged. A failed build leaves the running deployment in place.
 - The binary grows by about 39 MB. No apt packages or cgo are needed.
-- Apply migration `00090_native_identity_face_match.sql` before this code runs.
+- Apply migrations `00090_native_identity_face_match.sql` and `00108_withdraw_check_in_review.sql` before this code runs.
 - Turning on (not planned; off in every state by decision): a lawyer's sign-off,
   change `selfieCheckAllowed` to `true` in code, ship the website's selfie step
-  and disclosure, then set `IDENTITY_FACE_MATCH=true` and `IDENTITY_FACE_MATCH_STATES`. The log
-  shows `Face comparison is on` with the states. A bad value, an empty state
-  list or unusable models stops the service.
+  and disclosure, then set `IDENTITY_FACE_MATCH=true` and, once counsel clears states, `IDENTITY_FACE_MATCH_BLOCKED_STATES`. The log
+  shows `Face comparison is on` with the number of states offered. A bad value or unusable models stops the service.
 - Deploy the main API and this service before the website's state question.
 - Local run: `go run ./cmd/facemodels` (or `-from <folder>` with copies), then
   run the service with `IDENTITY_FACE_MATCH=true` and

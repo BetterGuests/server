@@ -10,7 +10,7 @@ import (
 
 const PolicyVersion = "native-id-2026-11-29"
 
-const BiometricPolicyVersion = "native-id-face-2026-11-30"
+const BiometricPolicyVersion = "native-id-face-2026-12-03"
 
 const SuggestedFaceThreshold = 0.363
 
@@ -219,5 +219,5 @@ var (
 	ErrSideNotOffered    = errors.New("choose a document type and side")
 	ErrBiometricConsent  = errors.New("agree to the selfie comparison terms before adding a selfie")
 	ErrSelfieMissing     = errors.New("add your selfie before sending")
-	ErrFaceStates        = errors.New("IDENTITY_FACE_MATCH_STATES must list two-letter US state codes")
+	ErrFaceStates        = errors.New("IDENTITY_FACE_MATCH_BLOCKED_STATES must be none or list two-letter US state codes")
 )

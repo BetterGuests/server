@@ -208,8 +208,8 @@ func TestOneGuestCannotRaceTwoTripsOntoTheSameDates(t *testing.T) {
 	}
 
 	listed, err := store.ListForGuest(ctx, guestID)
-	if err != nil || len(listed) != 0 {
-		t.Fatalf("requests without a card hold must not show as trips: %d, err = %v", len(listed), err)
+	if err != nil || len(listed) != 2 {
+		t.Fatalf("every request shows as a trip: %d, err = %v", len(listed), err)
 	}
 	overlapping, err := store.ListOverlapping(ctx, guestID, checkIn, checkIn.AddDate(0, 0, 3))
 	if err != nil || len(overlapping) != 1 {

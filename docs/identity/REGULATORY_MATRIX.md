@@ -103,7 +103,7 @@ before relying on it.
   "unreadable, unusable, and undecipherable" (P.A. 97-483); § 45 reasonable
   security, and contracts that disclose the data must require it (P.A. 99-503).
 - **Native check:** photos carry name and number until deleted, so they're
-  PIPA data: private bucket, separate keys, deletion within minutes,
+  PIPA data: private bucket, separate keys, deletion within seconds of the decision,
   `INCIDENT_RESPONSE.md` for § 10. **Open:** the bucket provider's contract
   terms (§ 45(b)).
 

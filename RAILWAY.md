@@ -118,7 +118,7 @@ The dashboard cannot override a value the config file sets.
     check an ID. Without them the server starts, logs a warning and nobody can
     verify.
   - `TEST_TIME_SKIP=true` is for testing only and goes on this service. It
-    needs a Stripe test key, or the server refuses to start. It lets any guest or
+    needs a Stripe test key (`STRIPE_SECRET_KEY`), or the server refuses to start. It lets any guest or
     host move the dates of their own bookings, which can also change that
     listing's checkout time, and lets anyone signed in pass
     their own ID check without sending an ID, so turn it off before the site opens
@@ -135,14 +135,11 @@ The dashboard cannot override a value the config file sets.
     `ID_PURGE_INTERVAL` (default 6h), `ID_PURGE_BATCH` (default 50),
     `ID_PURGE_ENABLED` (default true): the job that erases the ID names and
     duplicate marks this database kept from earlier checks.
-  - `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`
-  - Settlement (host payouts), off by default:
-    `SETTLEMENT_ENABLED`, `SETTLEMENT_STARTS_ON` (required when enabled; stays
-    that ended earlier are never settled),
-    `SETTLEMENT_INTERVAL` (default 1h) and `SETTLEMENT_BATCH` (default 50).
-    The platform fee is not configurable: it is 8% of the stay plus 30¢, taken
-    from the host's payout; guests pay only the stay price (`internal/fees`).
-    `PLATFORM_FEE_PERCENT` is no longer read.
+  - `STRIPE_SECRET_KEY`: used only to save a host's card and charge the host fee.
+    Better Guests holds no guest money. `STRIPE_WEBHOOK_SECRET` and the
+    `SETTLEMENT_*` variables are no longer read.
+    The fee is not configurable: 5% of the discounted stay plus 30¢, charged to
+    the host's card (`internal/fees`).
   - `LISTING_PURGE_DAYS` (default 180, minimum 30): how long a removed listing
     that has bookings keeps its photos, address and arrival details. See
     `docs/listing-removal.md`.

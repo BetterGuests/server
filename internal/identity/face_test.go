@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"math"
-	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -162,18 +161,6 @@ func TestOnlyALicenseFromAnAllowedStateIsMeasured(t *testing.T) {
 		match := service.faceOutcome(context.Background(), DriversLicense, usState(tc.license), photosFor(objects, both))
 		if match.Status != tc.want {
 			t.Errorf("%s: %s", name, match.Status)
-		}
-	}
-}
-
-func TestTheStateListMustNameRealStates(t *testing.T) {
-	states, err := ParseFaceStates(" ca, ny,")
-	if err != nil || !slices.Equal(states, []string{"CA", "NY"}) {
-		t.Errorf("%v, %v", states, err)
-	}
-	for _, raw := range []string{"", " , ", "CA,XX", "California"} {
-		if _, err := ParseFaceStates(raw); !errors.Is(err, ErrFaceStates) {
-			t.Errorf("%q: %v", raw, err)
 		}
 	}
 }

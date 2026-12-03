@@ -53,7 +53,7 @@ var transitions = map[State]map[Action]State{
 		ActionProcessFail:  StateRejected,
 		ActionProcessError: StateManualReview, // a person looks; never auto-approve on failure
 	},
-	StateManualReview: {ActionApprove: StateVerified, ActionReject: StateRejected, ActionAutoApprove: StateVerified},
+	StateManualReview: {ActionApprove: StateVerified, ActionReject: StateRejected, ActionAutoApprove: StateVerified, ActionCancel: StateCancelled},
 	StateVerified:     {ActionRevoke: StateRevoked},
 	StateRejected:     {ActionRetry: StateAwaitingDocument},
 }

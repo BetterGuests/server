@@ -29,7 +29,7 @@ use only the disposable local database described below.
 deployment (detected by `RAILWAY_DEPLOYMENT_ID`):
 
 - `go run ./cmd/dev run` serves requests but starts no background jobs (ID
-  redaction, document retention and scans, pauses, ID rechecks, settlement,
+  redaction, document retention and scans, pauses, ID rechecks,
   trip updates, calendar sync, removed listing cleanup). Set `BACKGROUND_JOBS_ENABLED=true` to run
   them, only against a database you are happy to change.
 - `go run ./cmd/dev migrate` refuses to apply migrations. To apply them on

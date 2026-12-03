@@ -61,7 +61,7 @@ func TestFeedKeepsARecentSinceForPolling(t *testing.T) {
 	service := NewTeamEventsService(store, stubAdmins{admin: true})
 	service.now = func() time.Time { return now }
 
-	if _, err := service.Feed(context.Background(), uuid.New(), since, []Kind{PaymentSucceeded}); err != nil {
+	if _, err := service.Feed(context.Background(), uuid.New(), since, []Kind{BookingRequested}); err != nil {
 		t.Fatal(err)
 	}
 	if !store.got.Since.Equal(since) || len(store.got.Kinds) != 1 {

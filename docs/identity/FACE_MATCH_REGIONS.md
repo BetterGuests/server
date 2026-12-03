@@ -24,21 +24,25 @@ under several state laws. It would be offered only when **all** of these hold:
    hosting (Colorado bars refusing service to people who decline).
 3. The account has a confirmed birth date at least 18 years ago.
 4. The state the person **lives in** and the state they **are in right now**
-   are both on the approved list, `IDENTITY_FACE_MATCH_STATES` (today: none; `AZ` is ignored).
+   are both offered: every US state except Maryland, Oregon and the states in
+   `IDENTITY_FACE_MATCH_BLOCKED_STATES` (unset means CO, IL, TX and WA).
    BIPA and Washington's My Health My Data Act reach data captured in the
    state, whatever the person's home state, so both answers matter
    (*Svoboda v. Amazon*, 7th Cir.: BIPA turned on use "while in Illinois").
    The answers are checked, never stored.
-5. For a license or state ID, the barcode names a listed US state. A barcode
+5. For a license or state ID, the barcode names an offered US state. A barcode
    that wasn't read (Texas, Virginia, Oregon, Nebraska, or the guest skipped
    it) names no state, so no face is measured. A passport names no state;
    the two answers decide.
 
 If 5 fails, nothing is measured and the selfie is deleted at once.
 
-## States that can never be listed
+## Blocked states
 
-The service refuses to start if `IDENTITY_FACE_MATCH_STATES` names any of:
+Maryland and Oregon can never be offered: the code removes them whatever the
+configuration says. Colorado, Illinois, Texas and Washington are blocked by
+default and stay blocked until counsel clears each one; then the state is
+removed from `IDENTITY_FACE_MATCH_BLOCKED_STATES` (`none` clears all four).
 
 | State | Law | Why |
 | --- | --- | --- |
@@ -52,11 +56,15 @@ The service refuses to start if `IDENTITY_FACE_MATCH_STATES` names any of:
 ## Retention
 
 Face measurements are never stored. The score, comparison status and
-several-faces flag are erased at the first cleanup after the decision
-(migration 00098). The selfie photo is deleted with the ID photos. A legal
-hold keeps them longer.
+several-faces flag are erased right after the decision (migration 00098; the
+cleanup worker is woken at every decision, cancel and withdrawal). The selfie
+photo is deleted with the ID photos. A legal hold keeps them longer.
 
-## Before adding a state to the list
+A person can withdraw a check that is waiting for review (migration 00108). The
+check ends, photos and score are deleted at once, and they start again with ID
+only. After a decision nothing is left to delete.
+
+## Before removing a state from the blocked list
 
 A lawyer confirms the state, the release and the public biometric policy
 (website #9, `/biometric-policy`). See `FACE_MATCH_DPA.md` and

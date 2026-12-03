@@ -50,6 +50,14 @@ type Worker struct {
 	objects     Objects
 	reviewLimit time.Duration
 	auditKeep   time.Duration
+	wake        chan struct{}
+}
+
+func (worker *Worker) Wake() {
+	select {
+	case worker.wake <- struct{}{}:
+	default:
+	}
 }
 
 // WithAuditRetention sets how long audit events are kept (at least a year).
@@ -62,7 +70,7 @@ func NewWorker(store WorkerStore, objects Objects, reviewLimit time.Duration) *W
 	if reviewLimit <= 0 {
 		reviewLimit = DefaultReviewLimit
 	}
-	return &Worker{store: store, objects: objects, reviewLimit: reviewLimit, auditKeep: DefaultAuditRetention}
+	return &Worker{store: store, objects: objects, reviewLimit: reviewLimit, auditKeep: DefaultAuditRetention, wake: make(chan struct{}, 1)}
 }
 
 // RunReport is logged after each run and feeds the Railway alerts.
@@ -141,6 +149,7 @@ func (worker *Worker) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		case <-worker.wake:
 		}
 	}
 }

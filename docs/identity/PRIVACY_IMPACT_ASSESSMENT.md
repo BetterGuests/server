@@ -48,7 +48,7 @@ a GDPR Article 35 DPIA if EU/UK users are verified.
 
 | Risk | Likelihood | Severity | Mitigation | Residual |
 |---|---|---|---|---|
-| Breach of ID photos | low | high | private bucket, separate credentials, isolated service, deletion within minutes of decision | low while queues stay short |
+| Breach of ID photos | low | high | private bucket, separate credentials, isolated service, deletion within seconds of decision | low while queues stay short |
 | Over-retention | medium | medium | worker plus lifecycle backstop; review limit; deleted accounts' photos removed | backups age out on their own schedule |
 | Wrongful rejection (poor camera, disability, unfamiliar format, name variants) | medium | medium | nothing is auto-rejected; reasons go to a person; retry and appeal by starting again | depends on reviewer training |
 | Misleading assurance | medium | medium | copy rules in `VERIFICATION_ASSURANCE.md` | needs UI review |

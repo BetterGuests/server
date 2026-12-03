@@ -53,7 +53,19 @@ type Service struct {
 	faces       FaceComparer
 	faceStates  []string
 	autoApprove bool
+	cleanup     func()
 	now         func() time.Time
+}
+
+func (service *Service) WithCleanup(cleanup func()) *Service {
+	service.cleanup = cleanup
+	return service
+}
+
+func (service *Service) eraseNow() {
+	if service.cleanup != nil {
+		service.cleanup()
+	}
 }
 
 func (service *Service) WithAutoApprove(on bool) *Service {
@@ -210,9 +222,6 @@ func (service *Service) requireSelfie(ctx context.Context, accountID, sessionID 
 	return nil
 }
 
-// Submit sends the check for processing. issuer is the person's answer
-// about a license or state ID (barcode_law.go); the HTTP route requires it
-// for those documents. Without it, the barcode is read as before.
 func (service *Service) Submit(ctx context.Context, accountID, sessionID uuid.UUID, issuer ...Issuer) (Session, error) {
 	var declared Issuer
 	if len(issuer) > 0 {
@@ -248,6 +257,9 @@ func (service *Service) Submit(ctx context.Context, accountID, sessionID uuid.UU
 		} else {
 			recorded = approved
 		}
+	}
+	if err == nil && recorded.State.Terminal() {
+		service.eraseNow()
 	}
 	return service.described(recorded, err)
 }
@@ -302,7 +314,11 @@ func (service *Service) process(ctx context.Context, kind DocumentType, document
 var ErrUnreadable = errors.New("no machine-readable data found")
 
 func (service *Service) Cancel(ctx context.Context, accountID, sessionID uuid.UUID) (Session, error) {
-	return service.described(service.store.Cancel(ctx, accountID, sessionID))
+	session, err := service.described(service.store.Cancel(ctx, accountID, sessionID))
+	if err == nil {
+		service.eraseNow()
+	}
+	return session, err
 }
 
 func (service *Service) ReviewQueue(ctx context.Context, reviewerID uuid.UUID, limit int) ([]Session, error) {
@@ -330,7 +346,11 @@ func (service *Service) ReviewPhoto(ctx context.Context, reviewerID, sessionID, 
 }
 
 func (service *Service) Decide(ctx context.Context, reviewerID, sessionID uuid.UUID, action Action, reason DecisionReason) (Session, error) {
-	return service.store.Decide(ctx, reviewerID, sessionID, action, reason)
+	session, err := service.store.Decide(ctx, reviewerID, sessionID, action, reason)
+	if err == nil {
+		service.eraseNow()
+	}
+	return session, err
 }
 
 // LegalHolder is implemented by stores that support legal holds.

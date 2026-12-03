@@ -1,0 +1,102 @@
+[
+  {
+    "id": "great-smoky-mountains",
+    "name": "Great Smoky Mountains",
+    "label": "Great Smoky Mountains, Tennessee and North Carolina",
+    "kind": "national_park",
+    "aliases": ["great smoky mountains national park", "great smoky mountains", "great smokey mountains", "smoky mountains", "smoky mountain", "smokey mountains", "smokey mountain", "smokies", "gsmnp"],
+    "bounds": {"west": -84.0138923, "south": 35.4269005, "east": -82.9980412, "north": 35.8413927},
+    "margin_km": 20,
+    "osm": "relation/2131838"
+  },
+  {
+    "id": "florida-keys",
+    "name": "Florida Keys",
+    "label": "Florida Keys, Florida",
+    "kind": "island",
+    "aliases": ["florida keys"],
+    "bounds": {"west": -82.9259917, "south": 24.5210517, "east": -80.1605781, "north": 25.5910604},
+    "margin_km": 5,
+    "osm": "relation/17989249"
+  },
+  {
+    "id": "lake-tahoe",
+    "name": "Lake Tahoe",
+    "label": "Lake Tahoe, California and Nevada",
+    "kind": "lake",
+    "aliases": ["lake tahoe", "tahoe"],
+    "bounds": {"west": -120.1639382, "south": 38.9281733, "east": -119.9260578, "north": 39.2490133},
+    "margin_km": 10,
+    "osm": "relation/1823287"
+  },
+  {
+    "id": "cape-cod",
+    "name": "Cape Cod",
+    "label": "Cape Cod, Massachusetts",
+    "kind": "region",
+    "aliases": ["cape cod"],
+    "bounds": {"west": -70.6879807, "south": 41.514967, "east": -69.9289978, "north": 42.08253},
+    "margin_km": 3,
+    "osm": "relation/9241337"
+  },
+  {
+    "id": "adirondacks",
+    "name": "Adirondacks",
+    "label": "Adirondack Park, New York",
+    "kind": "mountains",
+    "aliases": ["adirondack park", "adirondacks", "adirondack mountains", "adirondack"],
+    "bounds": {"west": -75.3196786, "south": 43.0523648, "east": -73.2933822, "north": 44.877909},
+    "margin_km": 5,
+    "osm": "relation/1695394"
+  },
+  {
+    "id": "yellowstone",
+    "name": "Yellowstone",
+    "label": "Yellowstone National Park, Wyoming",
+    "kind": "national_park",
+    "aliases": ["yellowstone national park", "yellowstone"],
+    "bounds": {"west": -111.1559859, "south": 44.131575, "east": -109.825487, "north": 45.1089567},
+    "margin_km": 25,
+    "osm": "relation/1453306"
+  },
+  {
+    "id": "grand-canyon",
+    "name": "Grand Canyon",
+    "label": "Grand Canyon National Park, Arizona",
+    "kind": "national_park",
+    "aliases": ["grand canyon national park", "grand canyon"],
+    "bounds": {"west": -113.9798956, "south": 35.750081, "east": -111.58704, "north": 36.8656855},
+    "margin_km": 15,
+    "osm": "relation/183377"
+  },
+  {
+    "id": "yosemite",
+    "name": "Yosemite",
+    "label": "Yosemite National Park, California",
+    "kind": "national_park",
+    "aliases": ["yosemite national park", "yosemite"],
+    "bounds": {"west": -119.8861599, "south": 37.4921493, "east": -119.1995075, "north": 38.1863499},
+    "margin_km": 20,
+    "osm": "relation/1643367"
+  },
+  {
+    "id": "zion",
+    "name": "Zion",
+    "label": "Zion National Park, Utah",
+    "kind": "national_park",
+    "aliases": ["zion national park", "zion"],
+    "bounds": {"west": -113.2282863, "south": 37.1413497, "east": -112.8631483, "north": 37.5042917},
+    "margin_km": 10,
+    "osm": "relation/5758583"
+  },
+  {
+    "id": "rocky-mountain-national-park",
+    "name": "Rocky Mountain National Park",
+    "label": "Rocky Mountain National Park, Colorado",
+    "kind": "national_park",
+    "aliases": ["rocky mountain national park", "rmnp"],
+    "bounds": {"west": -105.9137139, "south": 40.15777, "east": -105.493583, "north": 40.553787},
+    "margin_km": 15,
+    "osm": "relation/390960"
+  }
+]
