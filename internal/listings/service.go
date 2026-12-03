@@ -260,7 +260,7 @@ var (
 	ErrNotListingOwner      = errors.New("only the host can publish this listing")
 	ErrVerificationRequired = errors.New("a current ID verification is required to publish a listing")
 	ErrPriceRequired        = errors.New("set a nightly price before publishing")
-	ErrPmsRequired          = errors.New("connect your property management system to publish a listing")
+	ErrPmsRequired          = errors.New("connect your property system to publish a listing")
 	ErrPhotoRequired        = errors.New("add at least 5 photos before publishing")
 	ErrUploadsDisabled      = errors.New("photo uploads are not available")
 	ErrPhotoRejected        = errors.New("photo must be a still JPEG, PNG or WebP image up to 10 MB")
