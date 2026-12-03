@@ -248,9 +248,10 @@ func TestSecurityHeadersSetsBaselineHeaders(t *testing.T) {
 	handler.ServeHTTP(recorder, request)
 
 	for header, want := range map[string]string{
-		"X-Content-Type-Options": "nosniff",
-		"X-Frame-Options":        "DENY",
-		"Referrer-Policy":        "no-referrer",
+		"X-Content-Type-Options":    "nosniff",
+		"X-Frame-Options":           "DENY",
+		"Referrer-Policy":           "no-referrer",
+		"Strict-Transport-Security": "max-age=31536000",
 	} {
 		if got := recorder.Header().Get(header); got != want {
 			t.Fatalf("header %s: got %q, want %q", header, got, want)
