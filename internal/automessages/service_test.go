@@ -280,8 +280,8 @@ func TestAMessageAlreadyTakenIsNotAnnouncedAgain(t *testing.T) {
 func TestPrivateDetailsOpenOnlyFromTwoDaysBeforeCheckInUntilCheckout(t *testing.T) {
 	sealed := Sealed{
 		MessageID: uuid.New(), Template: "Code {entry_code}\nWi-Fi: {wifi_name}",
-		BookingStatus: "confirmed", PaymentStatus: "succeeded",
-		StartsOn: day("2026-06-10"), EndsOn: day("2026-06-13"),
+		BookingStatus: "confirmed",
+		StartsOn:      day("2026-06-10"), EndsOn: day("2026-06-13"),
 		Schedule: stays.Schedule{CheckInTime: "16:00", CheckOutTime: "11:00", TimeZone: "America/Phoenix"},
 		Arrival:  stays.ArrivalDetails{EntryCode: "4821"},
 	}
@@ -302,7 +302,6 @@ func TestPrivateDetailsOpenOnlyFromTwoDaysBeforeCheckInUntilCheckout(t *testing.
 		{"a second before checkout", sealed, "2026-06-13T17:59:59Z", true},
 		{"at checkout", sealed, "2026-06-13T18:00:00Z", false},
 		{"cancelled", with(func(s *Sealed) { s.BookingStatus = "cancelled" }), "2026-06-10T00:00:00Z", false},
-		{"unpaid", with(func(s *Sealed) { s.PaymentStatus = "pending" }), "2026-06-10T00:00:00Z", false},
 		{"checked out early", with(func(s *Sealed) { s.CheckedOutAt = &checkedOut }), "2026-06-12T01:00:00Z", false},
 		{"the host, any time", with(func(s *Sealed) { s.ViewerIsHost = true }), "2026-07-01T00:00:00Z", true},
 	}

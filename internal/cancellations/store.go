@@ -19,15 +19,14 @@ func NewPostgresCancellationStore(pool *pgxpool.Pool) *PostgresCancellationStore
 	return &PostgresCancellationStore{DB: pool}
 }
 
-const reportColumns = `booking_id, guest_id, host_id, listing_title, details, amount_cents, payment_intent_id,
-	status, refund_cents, refund_status, COALESCE(resolution_note, ''), created_at`
+const reportColumns = `booking_id, guest_id, host_id, listing_title, details,
+	status, COALESCE(resolution_note, ''), created_at`
 
 func scanReport(row pgx.Row) (Report, error) {
 	var report Report
 	err := row.Scan(
 		&report.BookingID, &report.GuestID, &report.HostID, &report.ListingTitle, &report.Details,
-		&report.AmountCents, &report.PaymentIntentID, &report.Status, &report.RefundCents,
-		&report.RefundStatus, &report.Note, &report.CreatedAt,
+		&report.Status, &report.Note, &report.CreatedAt,
 	)
 	return report, err
 }
@@ -37,27 +36,22 @@ func (store *PostgresCancellationStore) Booking(ctx context.Context, actorID, bo
 	err := db.WithUserTx(ctx, store.DB, actorID.String(), func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx,
 			`SELECT b.id, b.listing_id, l.title, b.guest_id, l.host_id, b.status, b.starts_on,
-			        to_char(l.check_in_time, 'HH24:MI'), l.time_zone, b.decided_at,
-			        COALESCE(p.amount_cents, 0), COALESCE(p.guest_fee_cents, 0), COALESCE(p.currency, 'usd'), COALESCE(p.status, ''),
-			        COALESCE(p.stripe_payment_intent_id, ''), b.cleaning_fee_cents
+			        to_char(l.check_in_time, 'HH24:MI'), l.time_zone, b.decided_at
 			 FROM app.bookings b
 			 JOIN app.listings l ON l.id = b.listing_id
-			 LEFT JOIN app.payments p ON p.booking_id = b.id
 			 WHERE b.id = $1 AND (b.guest_id = $2 OR l.host_id = $2)`,
 			bookingID, actorID,
 		).Scan(
 			&booking.BookingID, &booking.ListingID, &booking.ListingTitle, &booking.GuestID, &booking.HostID,
 			&booking.Status, &booking.StartsOn, &booking.CheckInTime, &booking.TimeZone, &booking.ApprovedAt,
-			&booking.AmountCents, &booking.GuestFeeCents, &booking.Currency, &booking.PaymentStatus, &booking.PaymentIntentID,
-			&booking.CleaningFeeCents,
 		); err != nil {
 			return err
 		}
 		var cancellation Cancellation
 		err := tx.QueryRow(ctx,
-			`SELECT cancelled_by, refund_cents, refund_status FROM app.booking_cancellations WHERE booking_id = $1`,
+			`SELECT cancelled_by FROM app.booking_cancellations WHERE booking_id = $1`,
 			bookingID,
-		).Scan(&cancellation.CancelledBy, &cancellation.RefundCents, &cancellation.RefundStatus)
+		).Scan(&cancellation.CancelledBy)
 		switch {
 		case err == nil:
 			booking.Cancellation = &cancellation
@@ -128,7 +122,7 @@ func (store *PostgresCancellationStore) ExpiredRequests(ctx context.Context, lim
 
 func (store *PostgresCancellationStore) Expire(ctx context.Context, request ExpiredRequest) error {
 	return db.WithUserTx(ctx, store.DB, request.GuestID.String(), func(tx pgx.Tx) error {
-		cancellation := Cancellation{BookingID: request.BookingID, GuestID: request.GuestID, CancelledBy: ByExpired, RefundStatus: RefundNone}
+		cancellation := Cancellation{BookingID: request.BookingID, GuestID: request.GuestID, CancelledBy: ByExpired}
 		if err := tx.QueryRow(ctx,
 			`SELECT b.listing_id, l.host_id FROM app.bookings b JOIN app.listings l ON l.id = b.listing_id
 			 WHERE b.id = $1 AND b.guest_id = $2`,
@@ -143,26 +137,13 @@ func (store *PostgresCancellationStore) Expire(ctx context.Context, request Expi
 	})
 }
 
-func (store *PostgresCancellationStore) StrandedHolds(ctx context.Context, limit int) ([]StrandedHold, error) {
-	rows, err := store.DB.Query(ctx, `SELECT booking_id, guest_id FROM app.stranded_booking_holds($1)`, limit)
-	if err != nil {
-		return nil, fmt.Errorf("query stranded holds: %w", err)
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (StrandedHold, error) {
-		var hold StrandedHold
-		err := row.Scan(&hold.BookingID, &hold.GuestID)
-		return hold, err
-	})
-}
-
 func insertCancellation(ctx context.Context, tx pgx.Tx, cancellation Cancellation) error {
 	_, err := tx.Exec(ctx,
 		`INSERT INTO app.booking_cancellations
-		     (booking_id, guest_id, host_id, listing_id, cancelled_by, amount_cents, refund_cents, payment_intent_id, refund_status)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), $9)`,
+		     (booking_id, guest_id, host_id, listing_id, cancelled_by, amount_cents, refund_cents, refund_status)
+		 VALUES ($1, $2, $3, $4, $5, 0, 0, 'none')`,
 		cancellation.BookingID, cancellation.GuestID, cancellation.HostID, cancellation.ListingID,
-		string(cancellation.CancelledBy), cancellation.AmountCents, cancellation.RefundCents,
-		cancellation.PaymentIntentID, string(cancellation.RefundStatus))
+		string(cancellation.CancelledBy))
 	return uniqueAs(err, ErrNotCancellable, "insert cancellation")
 }
 
@@ -181,10 +162,9 @@ func (store *PostgresCancellationStore) CreateReport(ctx context.Context, report
 	return db.WithUserTx(ctx, store.DB, report.GuestID.String(), func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx,
 			`INSERT INTO app.stay_reports
-			     (booking_id, guest_id, host_id, listing_title, details, amount_cents, payment_intent_id, status)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, 'open')`,
-			report.BookingID, report.GuestID, report.HostID, report.ListingTitle, report.Details,
-			report.AmountCents, report.PaymentIntentID)
+			     (booking_id, guest_id, host_id, listing_title, details, amount_cents, status)
+			 VALUES ($1, $2, $3, $4, $5, 0, 'open')`,
+			report.BookingID, report.GuestID, report.HostID, report.ListingTitle, report.Details)
 		return uniqueAs(err, ErrAlreadyReported, "insert report")
 	})
 }
@@ -204,11 +184,11 @@ func (store *PostgresCancellationStore) TeamReports(ctx context.Context, adminID
 	reports := []TeamReport{}
 	err := db.WithUserTx(ctx, store.DB, adminID.String(), func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
-			`SELECT r.booking_id, r.guest_id, r.host_id, r.listing_title, r.details, r.amount_cents, r.payment_intent_id,
-			        r.status, r.refund_cents, r.refund_status, COALESCE(r.resolution_note, ''), r.created_at,
+			`SELECT r.booking_id, r.guest_id, r.host_id, r.listing_title, r.details,
+			        r.status, COALESCE(r.resolution_note, ''), r.created_at,
 			        COALESCE(NULLIF(guest.display_name, ''), 'Guest'),
 			        COALESCE(NULLIF(l.host_name, ''), NULLIF(host.display_name, ''), 'Host'),
-			        r.guest_id <> $2 AND r.host_id <> $2, r.resolved_at, COALESCE(app.settlement_cleaning_fee(r.booking_id), 0)
+			        r.guest_id <> $2 AND r.host_id <> $2, r.resolved_at
 			 FROM app.stay_reports r
 			 LEFT JOIN app.bookings b ON b.id = r.booking_id
 			 LEFT JOIN app.listings l ON l.id = b.listing_id
@@ -225,9 +205,8 @@ func (store *PostgresCancellationStore) TeamReports(ctx context.Context, adminID
 			var report TeamReport
 			if err := rows.Scan(
 				&report.BookingID, &report.GuestID, &report.HostID, &report.ListingTitle, &report.Details,
-				&report.AmountCents, &report.PaymentIntentID, &report.Status, &report.RefundCents,
-				&report.RefundStatus, &report.Note, &report.CreatedAt,
-				&report.GuestName, &report.HostName, &report.CanDecide, &report.ResolvedAt, &report.CleaningFeeCents,
+				&report.Status, &report.Note, &report.CreatedAt,
+				&report.GuestName, &report.HostName, &report.CanDecide, &report.ResolvedAt,
 			); err != nil {
 				return err
 			}
@@ -246,18 +225,15 @@ func (store *PostgresCancellationStore) SuspendedBooking(ctx context.Context, ad
 	err := db.WithUserTx(ctx, store.DB, adminID.String(), func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
 			`SELECT b.id, b.listing_id, b.guest_id, l.host_id, b.status, b.starts_on,
-			        to_char(l.check_in_time, 'HH24:MI'), l.time_zone,
-			        COALESCE(p.amount_cents, 0), COALESCE(p.status, ''), COALESCE(p.stripe_payment_intent_id, '')
+			        to_char(l.check_in_time, 'HH24:MI'), l.time_zone
 			 FROM app.bookings b
 			 JOIN app.listings l ON l.id = b.listing_id
-			 LEFT JOIN app.payments p ON p.booking_id = b.id
 			 WHERE b.id = $1 AND b.status IN ('requested', 'pending', 'confirmed')
 			   AND (app.is_banned(b.guest_id) OR app.is_banned(l.host_id))`,
 			bookingID,
 		).Scan(
 			&booking.BookingID, &booking.ListingID, &booking.GuestID, &booking.HostID, &booking.Status,
 			&booking.StartsOn, &booking.CheckInTime, &booking.TimeZone,
-			&booking.AmountCents, &booking.PaymentStatus, &booking.PaymentIntentID,
 		)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -297,17 +273,12 @@ func (store *PostgresCancellationStore) Resolve(ctx context.Context, adminID, bo
 		if current.Status != ReportOpen {
 			return ErrAlreadyDecided
 		}
-		if decision.RefundCents > current.AmountCents {
-			return fmt.Errorf("%w: the refund is more than the guest paid", ErrInvalidReport)
-		}
 		report, err = scanReport(tx.QueryRow(ctx,
 			`UPDATE app.stay_reports
-			 SET status = 'resolved', refund_cents = $2,
-			     refund_status = CASE WHEN $2 > 0 THEN 'pending' ELSE 'none' END,
-			     resolution_note = NULLIF($3, ''), resolved_by = $4, resolved_at = $5
+			 SET status = 'resolved', resolution_note = NULLIF($2, ''), resolved_by = $3, resolved_at = $4
 			 WHERE booking_id = $1 AND status = 'open'
 			 RETURNING `+reportColumns,
-			bookingID, decision.RefundCents, decision.Note, adminID, at))
+			bookingID, decision.Note, adminID, at))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrAlreadyDecided
 		}
@@ -320,44 +291,6 @@ func (store *PostgresCancellationStore) Resolve(ctx context.Context, adminID, bo
 		return Report{}, err
 	}
 	return report, nil
-}
-
-func (store *PostgresCancellationStore) PendingRefunds(ctx context.Context, limit int) ([]PendingRefund, error) {
-	rows, err := store.DB.Query(ctx,
-		`SELECT booking_id, guest_id, source, payment_intent_id, amount_cents FROM app.pending_booking_refunds($1)`, limit)
-	if err != nil {
-		return nil, fmt.Errorf("query pending refunds: %w", err)
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (PendingRefund, error) {
-		var refund PendingRefund
-		err := row.Scan(&refund.BookingID, &refund.GuestID, &refund.Source, &refund.PaymentIntentID, &refund.AmountCents)
-		return refund, err
-	})
-}
-
-func (store *PostgresCancellationStore) MarkRefunded(ctx context.Context, refund PendingRefund, refundID string) error {
-	query := `UPDATE app.booking_cancellations SET refund_status = 'succeeded', stripe_refund_id = $2
-		WHERE booking_id = $1 AND refund_status = 'pending'`
-	if refund.Source == SourceReport {
-		query = `UPDATE app.stay_reports SET refund_status = 'succeeded', stripe_refund_id = $2
-			WHERE booking_id = $1 AND refund_status = 'pending'`
-	}
-	return db.WithUserTx(ctx, store.DB, refund.GuestID.String(), func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, query, refund.BookingID, refundID); err != nil {
-			return fmt.Errorf("record refund: %w", err)
-		}
-		return nil
-	})
-}
-
-func (store *PostgresCancellationStore) MarkRefundFailed(ctx context.Context, refund PendingRefund, refundID string) error {
-	if _, err := store.DB.Exec(ctx,
-		`SELECT app.record_refund_event($1, $2, $3, $4, $5)`,
-		refundID, refund.PaymentIntentID, string(RefundFailed), refund.AmountCents, string(refund.Source),
-	); err != nil {
-		return fmt.Errorf("record failed refund: %w", err)
-	}
-	return nil
 }
 
 func (store *PostgresCancellationStore) AdminListings(ctx context.Context, adminID uuid.UUID, cancellationsSince time.Time, limit int) ([]AdminListing, error) {

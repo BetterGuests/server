@@ -60,7 +60,6 @@ func (store *PostgresStore) Account(ctx context.Context, accountID uuid.UUID) (A
 type ListingFacts struct {
 	RequiresID        bool
 	NightlyPriceCents int
-	CleaningFeeCents  int
 	TimeZone          string
 }
 
@@ -68,9 +67,9 @@ func (store *PostgresStore) Listing(ctx context.Context, accountID, listingID uu
 	var facts ListingFacts
 	err := db.WithUserTx(ctx, store.DB, accountID.String(), func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
-			SELECT require_guest_id, COALESCE(nightly_price_cents, 0), COALESCE(cleaning_fee_cents, 0), COALESCE(time_zone, 'UTC')
+			SELECT require_guest_id, COALESCE(nightly_price_cents, 0), COALESCE(time_zone, 'UTC')
 			FROM app.listings WHERE id = $1 AND status = 'published'`, listingID,
-		).Scan(&facts.RequiresID, &facts.NightlyPriceCents, &facts.CleaningFeeCents, &facts.TimeZone)
+		).Scan(&facts.RequiresID, &facts.NightlyPriceCents, &facts.TimeZone)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ListingFacts{}, ErrListingNotFound

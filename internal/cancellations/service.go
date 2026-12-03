@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -17,7 +16,6 @@ import (
 var (
 	ErrBookingNotFound = errors.New("booking not found")
 	ErrNotCancellable  = errors.New("this booking can no longer be cancelled here")
-	ErrRefundChanged   = errors.New("the refund amount changed, so check it and confirm again")
 	ErrReportClosed    = errors.New("problems can be reported from check-in until 24 hours after")
 	ErrAlreadyReported = errors.New("you already reported a problem with this stay")
 	ErrInvalidReport   = errors.New("invalid report")
@@ -34,16 +32,32 @@ var (
 
 type CancellationService struct {
 	store     Store
-	gateway   Gateway
-	holds     HoldReleaser
 	publisher Publisher
 	photos    PhotoSigner
+	hostFees  HostFeeReverser
 	now       func() time.Time
-	sending   sync.Map
 }
 
-func NewCancellationService(store Store, gateway Gateway, holds HoldReleaser, publisher Publisher) *CancellationService {
-	return &CancellationService{store: store, gateway: gateway, holds: holds, publisher: publisher, now: time.Now}
+func NewCancellationService(store Store, publisher Publisher) *CancellationService {
+	return &CancellationService{store: store, publisher: publisher, now: time.Now}
+}
+
+type HostFeeReverser interface {
+	Reverse(ctx context.Context, hostID, bookingID uuid.UUID) error
+}
+
+func (service *CancellationService) WithHostFees(fees HostFeeReverser) *CancellationService {
+	service.hostFees = fees
+	return service
+}
+
+func (service *CancellationService) reverseHostFee(ctx context.Context, hostID, bookingID uuid.UUID) {
+	if service.hostFees == nil {
+		return
+	}
+	if err := service.hostFees.Reverse(ctx, hostID, bookingID); err != nil {
+		slog.Error("Reverse host fee", "error", err, "booking_id", bookingID)
+	}
 }
 
 func (service *CancellationService) WithListingPhotos(photos PhotoSigner) *CancellationService {
@@ -59,7 +73,7 @@ func (service *CancellationService) Options(ctx context.Context, actorID, bookin
 	return optionsFor(booking, actorID, service.now().UTC())
 }
 
-func (service *CancellationService) Cancel(ctx context.Context, actorID, bookingID uuid.UUID, expectedRefundCents int) (Options, error) {
+func (service *CancellationService) Cancel(ctx context.Context, actorID, bookingID uuid.UUID) (Options, error) {
 	booking, err := service.store.Booking(ctx, actorID, bookingID)
 	if err != nil {
 		return Options{}, err
@@ -72,37 +86,22 @@ func (service *CancellationService) Cancel(ctx context.Context, actorID, booking
 	if !options.CanCancel {
 		return Options{}, ErrNotCancellable
 	}
-	if options.RefundCents != expectedRefundCents {
-		return Options{}, ErrRefundChanged
-	}
 	cancellation := Cancellation{
-		BookingID:       booking.BookingID,
-		GuestID:         booking.GuestID,
-		HostID:          booking.HostID,
-		ListingID:       booking.ListingID,
-		CancelledBy:     ByGuest,
-		AmountCents:     booking.AmountCents,
-		RefundCents:     options.RefundCents,
-		PaymentIntentID: booking.PaymentIntentID,
-		RefundStatus:    RefundNone,
+		BookingID:   booking.BookingID,
+		GuestID:     booking.GuestID,
+		HostID:      booking.HostID,
+		ListingID:   booking.ListingID,
+		CancelledBy: ByGuest,
 	}
 	other := booking.HostID
 	if options.Role == RoleHost {
 		cancellation.CancelledBy = ByHost
 		other = booking.GuestID
 	}
-	if cancellation.RefundCents > 0 {
-		cancellation.RefundStatus = RefundPending
-	}
 	if err := service.store.Cancel(ctx, actorID, cancellation, now.Add(-HostCancellationPeriod)); err != nil {
 		return Options{}, err
 	}
-	if cancellation.RefundCents > 0 {
-		service.refund(ctx, PendingRefund{
-			BookingID: booking.BookingID, GuestID: booking.GuestID, Source: SourceCancellation,
-			PaymentIntentID: booking.PaymentIntentID, AmountCents: cancellation.RefundCents,
-		})
-	}
+	service.reverseHostFee(ctx, booking.HostID, booking.BookingID)
 	service.publisher.Publish(other, bookingEventKind, BookingEvent{BookingID: bookingID, Status: statusCancelled})
 	return service.Options(ctx, actorID, bookingID)
 }
@@ -129,7 +128,7 @@ func (service *CancellationService) Report(ctx context.Context, guestID, booking
 	}
 	err = service.store.CreateReport(ctx, Report{
 		BookingID: bookingID, GuestID: guestID, HostID: booking.HostID, ListingTitle: booking.ListingTitle,
-		Details: details, AmountCents: booking.AmountCents, PaymentIntentID: booking.PaymentIntentID,
+		Details: details,
 	})
 	if err != nil {
 		return Options{}, err
@@ -163,31 +162,17 @@ func (service *CancellationService) TeamCancel(ctx context.Context, adminID, boo
 		}
 	}
 	cancellation := Cancellation{
-		BookingID:    booking.BookingID,
-		GuestID:      booking.GuestID,
-		HostID:       booking.HostID,
-		ListingID:    booking.ListingID,
-		CancelledBy:  ByTeam,
-		RefundStatus: RefundNone,
-	}
-	if booking.PaymentStatus == paymentSucceeded && booking.AmountCents > 0 {
-		cancellation.AmountCents = booking.AmountCents
-		cancellation.RefundCents = booking.AmountCents
-		cancellation.PaymentIntentID = booking.PaymentIntentID
-		cancellation.RefundStatus = RefundPending
-	} else if err := service.holds.Release(ctx, booking.GuestID, bookingID); err != nil {
-		return fmt.Errorf("release hold: %w", err)
+		BookingID:   booking.BookingID,
+		GuestID:     booking.GuestID,
+		HostID:      booking.HostID,
+		ListingID:   booking.ListingID,
+		CancelledBy: ByTeam,
 	}
 	if err := service.store.TeamCancel(ctx, adminID, cancellation, booking.Status); err != nil {
 		return err
 	}
 	slog.Info("Booking cancelled by the team", "booking_id", bookingID, "admin_id", adminID)
-	if cancellation.RefundCents > 0 {
-		service.refund(ctx, PendingRefund{
-			BookingID: booking.BookingID, GuestID: booking.GuestID, Source: SourceCancellation,
-			PaymentIntentID: booking.PaymentIntentID, AmountCents: cancellation.RefundCents,
-		})
-	}
+	service.reverseHostFee(ctx, booking.HostID, booking.BookingID)
 	for _, account := range []uuid.UUID{booking.GuestID, booking.HostID} {
 		service.publisher.Publish(account, bookingEventKind, BookingEvent{BookingID: bookingID, Status: statusCancelled})
 	}
@@ -199,18 +184,12 @@ func (service *CancellationService) Resolve(ctx context.Context, adminID, bookin
 		return Report{}, err
 	}
 	decision.Note = strings.TrimSpace(decision.Note)
-	if decision.RefundCents < 0 || utf8.RuneCountInString(decision.Note) > maxNoteRunes {
-		return Report{}, fmt.Errorf("%w: check the refund and the note", ErrInvalidReport)
+	if utf8.RuneCountInString(decision.Note) > maxNoteRunes {
+		return Report{}, fmt.Errorf("%w: check the note", ErrInvalidReport)
 	}
 	report, err := service.store.Resolve(ctx, adminID, bookingID, decision, service.now().UTC())
 	if err != nil {
 		return Report{}, err
-	}
-	if report.RefundCents > 0 {
-		service.refund(ctx, PendingRefund{
-			BookingID: report.BookingID, GuestID: report.GuestID, Source: SourceReport,
-			PaymentIntentID: report.PaymentIntentID, AmountCents: report.RefundCents,
-		})
 	}
 	service.publisher.Publish(report.GuestID, bookingEventKind, BookingEvent{BookingID: bookingID, Status: string(report.Status)})
 	return report, nil
@@ -313,10 +292,6 @@ func (service *CancellationService) ExpireRequests(ctx context.Context) (int, er
 	expired := 0
 	var failures []error
 	for _, request := range requests {
-		if err := service.holds.Release(ctx, request.GuestID, request.BookingID); err != nil {
-			failures = append(failures, fmt.Errorf("release hold for booking %s: %w", request.BookingID, err))
-			continue
-		}
 		if err := service.store.Expire(ctx, request); err != nil {
 			if !errors.Is(err, ErrNotCancellable) {
 				failures = append(failures, fmt.Errorf("expire booking %s: %w", request.BookingID, err))
@@ -326,65 +301,6 @@ func (service *CancellationService) ExpireRequests(ctx context.Context) (int, er
 		expired++
 	}
 	return expired, errors.Join(failures...)
-}
-
-func (service *CancellationService) ReleaseStrandedHolds(ctx context.Context) (int, error) {
-	stranded, err := service.store.StrandedHolds(ctx, jobBatchSize)
-	if err != nil {
-		return 0, fmt.Errorf("list stranded holds: %w", err)
-	}
-	released := 0
-	var failures []error
-	for _, hold := range stranded {
-		if err := service.holds.Release(ctx, hold.GuestID, hold.BookingID); err != nil {
-			failures = append(failures, fmt.Errorf("release hold for booking %s: %w", hold.BookingID, err))
-			continue
-		}
-		released++
-	}
-	return released, errors.Join(failures...)
-}
-
-func (service *CancellationService) SendPendingRefunds(ctx context.Context) (int, error) {
-	refunds, err := service.store.PendingRefunds(ctx, jobBatchSize)
-	if err != nil {
-		return 0, fmt.Errorf("list pending refunds: %w", err)
-	}
-	sent := 0
-	for _, refund := range refunds {
-		if service.refund(ctx, refund) {
-			sent++
-		}
-	}
-	return sent, nil
-}
-
-func (service *CancellationService) refund(ctx context.Context, refund PendingRefund) bool {
-	attempt := string(refund.Source) + refund.BookingID.String()
-	if _, busy := service.sending.LoadOrStore(attempt, struct{}{}); busy {
-		return false
-	}
-	defer service.sending.Delete(attempt)
-	result, err := service.gateway.Refund(ctx, refund)
-	if err == nil {
-		err = service.recordRefund(ctx, refund, result)
-	}
-	if err != nil {
-		slog.Error("Refund booking", "booking_id", refund.BookingID, "source", refund.Source, "error", err)
-		return false
-	}
-	return result.Status == RefundSucceeded
-}
-
-func (service *CancellationService) recordRefund(ctx context.Context, refund PendingRefund, result RefundResult) error {
-	switch result.Status {
-	case RefundSucceeded:
-		return service.store.MarkRefunded(ctx, refund, result.ID)
-	case RefundFailed:
-		slog.Error("Refund failed at Stripe", "booking_id", refund.BookingID, "source", refund.Source, "refund_id", result.ID)
-		return service.store.MarkRefundFailed(ctx, refund, result.ID)
-	}
-	return nil
 }
 
 func (service *CancellationService) requireAdmin(ctx context.Context, accountID uuid.UUID) error {
@@ -404,48 +320,22 @@ func optionsFor(booking Booking, actorID uuid.UUID, now time.Time) (Options, err
 		return Options{}, err
 	}
 	options := Options{
-		BookingID:        booking.BookingID,
-		Role:             RoleGuest,
-		AmountCents:      booking.AmountCents,
-		CleaningFeeCents: booking.CleaningFeeCents,
-		Currency:         booking.Currency,
-		Cancellation:     booking.Cancellation,
-		Report:           booking.Report,
+		BookingID:    booking.BookingID,
+		Role:         RoleGuest,
+		Cancellation: booking.Cancellation,
+		Report:       booking.Report,
 	}
 	if booking.HostID == actorID {
 		options.Role = RoleHost
 	}
-	paid := booking.PaymentStatus == paymentSucceeded && booking.AmountCents > 0
-	if booking.Status == statusConfirmed && paid && now.Before(checkInAt) {
+	if booking.Status == statusConfirmed && now.Before(checkInAt) {
 		options.CanCancel = true
-		options.RefundCents = booking.AmountCents
-		if options.Role == RoleGuest {
-			options.RefundCents, options.FreeUntil = guestRefund(booking, checkInAt, now)
-		}
 	}
 	closes := checkInAt.Add(ReportWindow)
 	underway := booking.Status == statusConfirmed || booking.Status == statusCompleted
-	if options.Role == RoleGuest && underway && paid && booking.Report == nil && !now.Before(checkInAt) && now.Before(closes) {
+	if options.Role == RoleGuest && underway && booking.Report == nil && !now.Before(checkInAt) && now.Before(closes) {
 		options.CanReport = true
 		options.ReportClosesAt = &closes
 	}
 	return options, nil
-}
-
-func guestRefund(booking Booking, checkInAt, now time.Time) (int, *time.Time) {
-	freeUntil := checkInAt.Add(-FullRefundNotice)
-	if booking.ApprovedAt != nil {
-		grace := booking.ApprovedAt.Add(FreeAfterApproval)
-		if grace.After(checkInAt) {
-			grace = checkInAt
-		}
-		if grace.After(freeUntil) {
-			freeUntil = grace
-		}
-	}
-	if now.Before(freeUntil) {
-		return booking.AmountCents, &freeUntil
-	}
-	nights := booking.AmountCents - booking.GuestFeeCents - booking.CleaningFeeCents
-	return nights - nights/lateRefundDivisor + booking.CleaningFeeCents, nil
 }

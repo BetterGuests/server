@@ -78,19 +78,6 @@
 </td></tr>
 {{end}}
 
-{{if .Money}}
-<tr><td style="padding:24px 0;border-bottom:1px solid #e8e4dd;">
-<div style="font-size:19px;font-weight:600;padding-bottom:8px;">Payment</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-{{range .Money}}<tr>
-<td style="padding:6px 0;font-size:15px;{{if .Strong}}font-weight:700;{{else}}color:#5e574d;{{end}}">{{.Label}}</td>
-<td align="right" style="padding:6px 0;font-size:15px;white-space:nowrap;{{if .Strong}}font-weight:700;{{else}}color:#5e574d;{{end}}">{{.Amount}}</td>
-</tr>{{end}}
-</table>
-{{if .MoneyNote}}<p style="margin:12px 0 0;font-size:13px;line-height:1.5;color:#736b5f;">{{.MoneyNote}}</p>{{end}}
-</td></tr>
-{{end}}
-
 {{if .Steps}}
 <tr><td style="padding-top:24px;">
 <div style="font-size:19px;font-weight:600;">{{.StepsTitle}}</div>

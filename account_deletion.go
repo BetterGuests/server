@@ -2,11 +2,9 @@ package main
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/accountdeletion"
 	"github.com/BetterGuests/BetterGuests-Server/internal/auth"
-	"github.com/BetterGuests/BetterGuests-Server/internal/settlements"
 	"github.com/BetterGuests/BetterGuests-Server/internal/verification"
 	"github.com/google/uuid"
 )
@@ -23,23 +21,6 @@ func (signIns clerkSignIns) SignIn(ctx context.Context, clerkUserID string) (acc
 
 func (signIns clerkSignIns) RemoveSignIn(ctx context.Context, clerkUserID string) error {
 	return signIns.remover.Remove(ctx, clerkUserID)
-}
-
-type hostPayouts struct {
-	accounts settlements.AccountStore
-	gateway  settlements.Gateway
-}
-
-func (payouts hostPayouts) CanBePaid(ctx context.Context, hostID uuid.UUID) (bool, error) {
-	accountID, found, err := payouts.accounts.HostAccount(ctx, hostID)
-	if err != nil || !found {
-		return false, err
-	}
-	active, err := payouts.gateway.TransfersActive(ctx, accountID)
-	if err != nil {
-		return false, fmt.Errorf("check host account: %w", err)
-	}
-	return active, nil
 }
 
 type idData struct{ service *verification.DeletionService }

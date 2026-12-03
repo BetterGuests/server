@@ -28,15 +28,7 @@ func (o *outside) RemoveSignIn(_ context.Context, clerkUserID string) error {
 	return nil
 }
 
-func (o *outside) CanBePaid(context.Context, uuid.UUID) (bool, error) { return false, nil }
-
 func (o *outside) DeleteIDData(context.Context, uuid.UUID) error { return nil }
-
-func (o *outside) Refund(context.Context, cancellations.PendingRefund) (cancellations.RefundResult, error) {
-	return cancellations.RefundResult{ID: "re_" + uuid.NewString(), Status: cancellations.RefundSucceeded}, nil
-}
-
-func (o *outside) Release(context.Context, uuid.UUID, uuid.UUID) error { return nil }
 
 func (o *outside) Publish(uuid.UUID, string, any) {}
 
@@ -109,8 +101,8 @@ func newWorld(t *testing.T) *world {
 	w.service = accountdeletion.NewAccountDeletionService(accountdeletion.Dependencies{
 		Store:     w.store,
 		SignIns:   w.outside,
-		Canceller: cancellations.NewCancellationService(cancellations.NewPostgresCancellationStore(pool), w.outside, w.outside, w.outside),
-		Payouts:   w.outside, IDData: w.outside, Disconnector: w.outside,
+		Canceller: cancellations.NewCancellationService(cancellations.NewPostgresCancellationStore(pool), w.outside),
+		IDData:    w.outside, Disconnector: w.outside,
 	})
 	return w
 }
@@ -124,44 +116,19 @@ func (w *world) request(startsIn int) (uuid.UUID, uuid.UUID, error) {
 	return booking.ID, guest, err
 }
 
-func (w *world) book(startsIn int, status, payment string) (uuid.UUID, uuid.UUID) {
+func (w *world) book(startsIn int, status string) (uuid.UUID, uuid.UUID) {
 	w.t.Helper()
 	booking, guest, err := w.request(startsIn)
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	w.sql(`UPDATE app.bookings SET status = $2 WHERE id = $1`, booking, status)
-	w.sql(`INSERT INTO app.payments (id, booking_id, guest_id, host_id, stripe_payment_intent_id, amount_cents, currency, status)
-	       VALUES ($1, $2, $3, $4, $5, 40000, 'usd', $6)`, uuid.New(), booking, guest, w.host, "pi_"+uuid.NewString(), payment)
 	return booking, guest
 }
 
-func TestAGuestWithAnUnfinishedPaymentCannotDelete(t *testing.T) {
+func TestDeletingAHostCancelsStaysAheadAndRemovesPersonalData(t *testing.T) {
 	w := newWorld(t)
-	_, guest := w.book(20, "requested", "pending")
-	preview, err := w.service.Delete(w.ctx, guest)
-	if !errors.Is(err, accountdeletion.ErrBlocked) || len(preview.Blockers) != 1 || preview.Blockers[0].Reason != accountdeletion.ReasonPaymentOpen {
-		t.Fatalf("preview = %+v err = %v", preview, err)
-	}
-	if err := w.store.DeleteData(w.ctx, guest, nil); !errors.Is(err, accountdeletion.ErrBlocked) {
-		t.Fatalf("the database must refuse too: %v", err)
-	}
-}
-
-func TestAHostOwedForAStayWithNoPayoutSetupCannotDelete(t *testing.T) {
-	w := newWorld(t)
-	booking, _ := w.book(20, "confirmed", "succeeded")
-	w.sql(`UPDATE app.bookings SET starts_on = CURRENT_DATE - 9, ends_on = CURRENT_DATE - 7 WHERE id = $1`, booking)
-	preview, err := w.service.Delete(w.ctx, w.host)
-	if !errors.Is(err, accountdeletion.ErrBlocked) || len(preview.Blockers) != 1 || preview.Blockers[0].Reason != accountdeletion.ReasonPayoutOwed {
-		t.Fatalf("preview = %+v err = %v", preview, err)
-	}
-}
-
-func TestDeletingAHostRefundsStaysAheadRemovesPersonalDataAndKeepsMoneyRecords(t *testing.T) {
-	w := newWorld(t)
-	ahead, _ := w.book(20, "confirmed", "succeeded")
-	w.sql(`INSERT INTO app.host_payout_accounts (account_id, stripe_account_id) VALUES ($1, $2)`, w.host, "acct_"+uuid.NewString())
+	ahead, _ := w.book(20, "confirmed")
 	w.sql(`INSERT INTO app.listing_photos (id, listing_id, object_key, position) VALUES ($1, $2, $3, 0)`, uuid.New(), w.listing, "listings/"+uuid.NewString())
 	w.sql(`UPDATE app.accounts SET banner_key = $2 WHERE id = $1`, w.host, "banners/"+uuid.NewString())
 	w.sql(`INSERT INTO app.age_confirmations (account_id, date_of_birth) VALUES ($1, '1990-01-01')`, w.host)
@@ -175,17 +142,15 @@ func TestDeletingAHostRefundsStaysAheadRemovesPersonalDataAndKeepsMoneyRecords(t
 	}
 
 	checks := map[string]string{
-		`SELECT status || ' ' || (SELECT refund_cents::text FROM app.booking_cancellations WHERE booking_id = b.id) FROM app.bookings b WHERE id = '` + ahead.String() + `'`: "cancelled 40000",
-		`SELECT display_name FROM app.account_names WHERE account_id = '` + w.host.String() + `'`:                                                                            "Deleted user",
-		`SELECT host_name || '/' || (address_line1 <> '')::text FROM app.listings WHERE id = '` + w.listing.String() + `'`:                                                   "Deleted user/true",
-		`SELECT app.listing_taken_down('` + w.listing.String() + `')::text`:                                                                                                  "true",
-		`SELECT count(*)::text FROM app.listing_photos WHERE listing_id = '` + w.listing.String() + `'`:                                                                      "0",
-		`SELECT count(*)::text FROM app.released_documents WHERE host_id = '` + w.host.String() + `'`:                                                                        "2",
-		`SELECT count(*)::text FROM app.age_confirmations WHERE account_id = '` + w.host.String() + `'`:                                                                      "0",
-		`SELECT count(*)::text FROM app.waitlist_signups WHERE lower(email::text) = 'gone@example.test'`:                                                                     "0",
-		`SELECT count(*)::text FROM app.payments WHERE host_id = '` + w.host.String() + `'`:                                                                                  "1",
-		`SELECT count(*)::text FROM app.host_payout_accounts WHERE account_id = '` + w.host.String() + `'`:                                                                   "1",
-		`SELECT (signin_removed_at IS NOT NULL)::text FROM app.account_deletions WHERE account_id = '` + w.host.String() + `'`:                                               "true",
+		`SELECT status FROM app.bookings b WHERE id = '` + ahead.String() + `'`:                                                "cancelled",
+		`SELECT display_name FROM app.account_names WHERE account_id = '` + w.host.String() + `'`:                              "Deleted user",
+		`SELECT host_name || '/' || (address_line1 <> '')::text FROM app.listings WHERE id = '` + w.listing.String() + `'`:     "Deleted user/true",
+		`SELECT app.listing_taken_down('` + w.listing.String() + `')::text`:                                                    "true",
+		`SELECT count(*)::text FROM app.listing_photos WHERE listing_id = '` + w.listing.String() + `'`:                        "0",
+		`SELECT count(*)::text FROM app.released_documents WHERE host_id = '` + w.host.String() + `'`:                          "2",
+		`SELECT count(*)::text FROM app.age_confirmations WHERE account_id = '` + w.host.String() + `'`:                        "0",
+		`SELECT count(*)::text FROM app.waitlist_signups WHERE lower(email::text) = 'gone@example.test'`:                       "0",
+		`SELECT (signin_removed_at IS NOT NULL)::text FROM app.account_deletions WHERE account_id = '` + w.host.String() + `'`: "true",
 	}
 	for query, want := range checks {
 		if got := w.text(query); got != want {
@@ -209,9 +174,9 @@ func TestDeletingAHostRefundsStaysAheadRemovesPersonalDataAndKeepsMoneyRecords(t
 	}
 }
 
-func TestDeletingAGuestLeavesAPaidStayAndRemovesAHostlessListingAddress(t *testing.T) {
+func TestDeletingAGuestLeavesAConfirmedStayAndRemovesAHostlessListingAddress(t *testing.T) {
 	w := newWorld(t)
-	booking, guest := w.book(20, "confirmed", "succeeded")
+	booking, guest := w.book(20, "confirmed")
 	preview, err := w.service.Delete(w.ctx, guest)
 	if err != nil || preview.TripsAhead != 1 {
 		t.Fatalf("preview = %+v err = %v", preview, err)

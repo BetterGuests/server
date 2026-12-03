@@ -39,7 +39,7 @@ func authenticatedRequest(body string) *http.Request {
 }
 
 func TestCreateBookingReturnsCreatedBooking(t *testing.T) {
-	created := Booking{ID: uuid.New(), Status: StatusPending}
+	created := Booking{ID: uuid.New(), Status: StatusConfirmed}
 	handler := NewHTTPHandler(creatorStub{booking: created})
 
 	request := authenticatedRequest(`{"listing_id":"` + uuid.New().String() + `","starts_on":"2026-06-10","ends_on":"2026-06-15"}`)

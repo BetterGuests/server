@@ -188,7 +188,7 @@ func (store *PostgresAutoMessageStore) Sealed(ctx context.Context, viewerID uuid
 	var sealed []Sealed
 	err := db.WithUserTx(ctx, store.DB, viewerID.String(), func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
-			`SELECT p.message_id, p.body, c.host_id = $1, b.status, COALESCE(pay.status, ''), b.starts_on, b.ends_on,
+			`SELECT p.message_id, p.body, c.host_id = $1, b.status, b.starts_on, b.ends_on,
 			        to_char(l.check_in_time, 'HH24:MI'), to_char(l.check_out_time, 'HH24:MI'), l.time_zone,
 			        s.checked_out_at, b.decided_at, COALESCE(n.display_name, ''), l.title,
 			        COALESCE(a.entry_instructions, ''), COALESCE(a.entry_code, ''), COALESCE(a.wifi_name, ''),
@@ -198,7 +198,6 @@ func (store *PostgresAutoMessageStore) Sealed(ctx context.Context, viewerID uuid
 			 JOIN app.conversations c ON c.id = m.conversation_id
 			 JOIN app.bookings b ON b.id = p.booking_id AND b.guest_id = c.guest_id AND b.listing_id = c.listing_id
 			 JOIN app.listings l ON l.id = b.listing_id
-			 LEFT JOIN app.payments pay ON pay.booking_id = b.id AND c.guest_id = $1
 			 LEFT JOIN app.booking_stays s ON s.booking_id = b.id
 			 LEFT JOIN app.account_names n ON n.account_id = b.guest_id
 			 LEFT JOIN app.listing_arrival_guides a ON a.listing_id = l.id
@@ -209,7 +208,7 @@ func (store *PostgresAutoMessageStore) Sealed(ctx context.Context, viewerID uuid
 		}
 		sealed, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Sealed, error) {
 			var item Sealed
-			err := row.Scan(&item.MessageID, &item.Template, &item.ViewerIsHost, &item.BookingStatus, &item.PaymentStatus,
+			err := row.Scan(&item.MessageID, &item.Template, &item.ViewerIsHost, &item.BookingStatus,
 				&item.StartsOn, &item.EndsOn,
 				&item.Schedule.CheckInTime, &item.Schedule.CheckOutTime, &item.Schedule.TimeZone,
 				&item.CheckedOutAt, &item.ApprovedAt, &item.GuestName, &item.ListingTitle,

@@ -26,9 +26,9 @@ reverted without touching the others. None depends on another.
 
 ## F-2: check uploaded files by their contents (#5)
 
-`S3ObjectStore.Stat` (`internal/cashback/storage.go`) reads the first 16 bytes
+`S3ObjectStore.Stat` (`internal/objectstore/s3.go`) reads the first 16 bytes
 of the stored object and compares them with the declared `Content-Type`
-(`internal/cashback/sniff.go`, `contentMatches`). It recognises JPEG, PNG,
+(`internal/objectstore/sniff.go`, `contentMatches`). It recognises JPEG, PNG,
 WebP, HEIC/HEIF and PDF. If the bytes don't match, `Stat` reports
 `application/octet-stream`.
 
@@ -37,18 +37,15 @@ stored as long as it was *labelled* as an image or PDF. Every upload path
 already calls `Stat` and checks the type against its own allow-list, so doing
 the check in `Stat` covers all of them with no interface changes.
 
-**Tests.** `internal/cashback/sniff_test.go` (12 cases).
+**Tests.** `internal/objectstore/sniff_test.go` (12 cases).
 
 ## F-3: upload size, cleanup and limits (#6, #7, #8)
 
 - **#6:** `PresignUpload` takes the approved `sizeBytes` and signs
   `Content-Length` into the presigned PUT link with `Content-Type`. The four
-  object-store interfaces (`cashback`, `listings`, `profiles`, `proofs`), their
+  object-store interfaces (`listings`, `profiles`, `proofs`), their
   `wiring.go` adapters and the test fakes pass the size through. The website
   already sends the exact declared size, so uploads are unchanged.
-- **#7:** `CashbackService.discard` deletes a chore photo or chore example
-  photo that fails its checks, as the listing, banner and proof paths already
-  did.
 - **#8:** the banner upload-link route and the chore photo upload-link route
   use `perAccountFunc(photoUploadBudget, …)`.
 

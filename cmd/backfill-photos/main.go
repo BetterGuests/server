@@ -9,8 +9,8 @@ import (
 	"os/signal"
 
 	"github.com/BetterGuests/BetterGuests-Server/db"
-	"github.com/BetterGuests/BetterGuests-Server/internal/cashback"
 	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
+	"github.com/BetterGuests/BetterGuests-Server/internal/objectstore"
 )
 
 func main() {
@@ -36,7 +36,7 @@ func run(apply bool) error {
 	}
 	defer pool.Close()
 
-	objects, err := cashback.NewObjectStoreFromEnv()
+	objects, err := objectstore.NewFromEnv()
 	if err != nil {
 		return fmt.Errorf("photo storage config: %w", err)
 	}

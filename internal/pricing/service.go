@@ -68,7 +68,7 @@ func (quote Quote) discounted(tier string, percent int) Quote {
 	quote.DiscountPercent = min(max(percent, 0), maxDiscountPercent)
 	quote.DiscountCents = DiscountCents(quote.StayBeforeDiscountCents, quote.DiscountPercent)
 	quote.StayCents = quote.StayBeforeDiscountCents - quote.DiscountCents
-	quote.TotalCents = quote.StayCents + quote.CleaningFeeCents
+	quote.TotalCents = quote.StayCents
 	return quote
 }
 

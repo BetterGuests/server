@@ -31,7 +31,6 @@ type Booking struct {
 	StartsOn     string    `json:"starts_on"`
 	EndsOn       string    `json:"ends_on"`
 	Status       string    `json:"status"`
-	PaidCents    int       `json:"paid_cents"`
 }
 
 type Request struct {

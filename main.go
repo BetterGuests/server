@@ -49,10 +49,6 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	settlement, err := buildSettlementService(pool)
-	if err != nil {
-		return err
-	}
 	documents, err := buildDocumentRetention(pool)
 	if err != nil {
 		return err
@@ -71,7 +67,7 @@ func run() error {
 			go superviseJob(jobs, "document scan", scan.Run)
 		}
 		go superviseJob(jobs, "verification pauses", pauses.Run)
-		go superviseJob(jobs, "settlement", settlement.Run)
+		go superviseJob(jobs, "host fee retries", deps.hostBillingJob.Run)
 		go superviseJob(jobs, "trip updates", deps.tripUpdates.Run)
 		go superviseJob(jobs, "calendar sync", deps.calendarSync.Run)
 		go superviseJob(jobs, "account deletion", deps.accountDeletionJobs.Run)

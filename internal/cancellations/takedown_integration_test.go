@@ -75,7 +75,7 @@ func TestAnAutomaticPauseStaysVisibleAndTheTeamCanStillTakeItDown(t *testing.T) 
 	team := w.team()
 	for _, startsIn := range []int{10, 20, 30} {
 		booking, _ := w.book(startsIn, "confirmed")
-		if _, err := w.service.Cancel(w.ctx, w.host, booking, 40000); err != nil {
+		if _, err := w.service.Cancel(w.ctx, w.host, booking); err != nil {
 			t.Fatal(err)
 		}
 	}

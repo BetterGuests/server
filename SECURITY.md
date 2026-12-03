@@ -305,8 +305,7 @@ equally deep. A few are worth reading before you trust them blindly:
 
 - A check counts only while it passed, is not revoked, is not waiting for or
   refused at review, and is under 365 days old. Booking, publishing, approving a
-  booking need such a check. Earning cashback needs
-  one that passed and was not revoked, at any age.
+  booking need such a check.
 - ID checks run on the identity service and every pass is an admin approval
   (`docs/identity/`). Admins cannot review themselves.
 - The ID check keeps no name or birth date, so it does not detect one person on

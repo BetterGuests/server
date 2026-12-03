@@ -15,7 +15,6 @@ type stub struct {
 	blockers    []Blocker
 	hosted      []uuid.UUID
 	signIn      SignIn
-	payable     bool
 	cancellable bool
 	idError     error
 	removeError error
@@ -50,15 +49,13 @@ func (s *stub) RemoveSignIn(context.Context, string) error {
 }
 
 func (s *stub) Options(context.Context, uuid.UUID, uuid.UUID) (cancellations.Options, error) {
-	return cancellations.Options{CanCancel: s.cancellable, RefundCents: 5000}, nil
+	return cancellations.Options{CanCancel: s.cancellable}, nil
 }
 
-func (s *stub) Cancel(context.Context, uuid.UUID, uuid.UUID, int) (cancellations.Options, error) {
+func (s *stub) Cancel(context.Context, uuid.UUID, uuid.UUID) (cancellations.Options, error) {
 	s.steps = append(s.steps, "cancel")
 	return cancellations.Options{}, nil
 }
-
-func (s *stub) CanBePaid(context.Context, uuid.UUID) (bool, error) { return s.payable, nil }
 
 func (s *stub) DeleteIDData(context.Context, uuid.UUID) error {
 	s.steps = append(s.steps, "id")
@@ -68,13 +65,11 @@ func (s *stub) DeleteIDData(context.Context, uuid.UUID) error {
 func (s *stub) Disconnect(uuid.UUID) {}
 
 func serviceOver(s *stub) *AccountDeletionService {
-	return NewAccountDeletionService(Dependencies{Store: s, SignIns: s, Canceller: s, Payouts: s, IDData: s, Disconnector: s})
+	return NewAccountDeletionService(Dependencies{Store: s, SignIns: s, Canceller: s, IDData: s, Disconnector: s})
 }
 
 func TestDelete(t *testing.T) {
-	stay := uuid.New()
 	allowed := SignIn{CanDelete: true}
-	owed := []Blocker{{Reason: ReasonPayoutOwed, BookingID: stay}}
 	failure := errors.New("provider down")
 	cases := []struct {
 		name  string
@@ -83,12 +78,7 @@ func TestDelete(t *testing.T) {
 		steps []string
 	}{
 		{"nothing open", stub{signIn: allowed}, nil, []string{"id", "data", "sign-in", "marked"}},
-		{"an unfinished payment blocks", stub{signIn: allowed, blockers: []Blocker{{Reason: ReasonPaymentOpen}}}, ErrBlocked, nil},
-		{"a failed refund blocks", stub{signIn: allowed, blockers: []Blocker{{Reason: ReasonRefundFailed}}}, ErrBlocked, nil},
-		{"a payout with no way to pay it blocks", stub{signIn: allowed, blockers: owed}, ErrBlocked, nil},
-		{"a payout that can be paid does not block", stub{signIn: allowed, blockers: owed, payable: true}, nil, []string{"id", "data", "sign-in", "marked"}},
-		{"a stay that is cancelled and refunded owes no payout", stub{signIn: allowed, blockers: owed, hosted: []uuid.UUID{stay}, cancellable: true}, nil, []string{"cancel", "id", "data", "sign-in", "marked"}},
-		{"a stay already under way keeps its payout", stub{signIn: allowed, blockers: owed, hosted: []uuid.UUID{stay}}, ErrBlocked, nil},
+		{"an open item blocks", stub{signIn: allowed, blockers: []Blocker{{Reason: Reason("open_item")}}}, ErrBlocked, nil},
 		{"deleting turned off", stub{}, ErrTurnedOff, nil},
 		{"data stays when ID deletion cannot be recorded", stub{signIn: allowed, idError: failure}, failure, []string{"id"}},
 		{"a failed sign-in removal is left to retry", stub{signIn: allowed, removeError: failure}, nil, []string{"id", "data", "sign-in"}},

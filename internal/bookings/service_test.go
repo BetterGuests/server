@@ -20,7 +20,7 @@ type storeStub struct {
 }
 
 func (stub *storeStub) ListingRules(_ context.Context, _ string, _ uuid.UUID, _ time.Time) (ListingRules, error) {
-	return ListingRules{TimeZone: stub.timeZone, MinimumNights: stub.minimumNights, UnpaidRequests: stub.unpaid}, stub.zoneErr
+	return ListingRules{TimeZone: stub.timeZone, MinimumNights: stub.minimumNights, OpenRequests: stub.unpaid}, stub.zoneErr
 }
 
 func (stub *storeStub) Create(_ context.Context, _ string, booking Booking) error {
@@ -272,7 +272,7 @@ func TestAStayShorterThanTheHostAllowsIsRefused(t *testing.T) {
 	}
 }
 
-func TestABookingCannotHoldDatesFarAheadOrStackUnpaidRequests(t *testing.T) {
+func TestABookingCannotHoldDatesFarAheadOrStackOpenRequests(t *testing.T) {
 	today := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	request := func(daysAhead, unpaid int) error {
 		store := &storeStub{timeZone: "UTC", unpaid: unpaid}
@@ -284,13 +284,13 @@ func TestABookingCannotHoldDatesFarAheadOrStackUnpaidRequests(t *testing.T) {
 		}
 		return newTestService(store).refuseAgainstListingRules(context.Background(), uuid.New(), input)
 	}
-	if err := request(MaxDaysAhead, MaxUnpaidRequests-1); err != nil {
+	if err := request(MaxDaysAhead, MaxOpenRequests-1); err != nil {
 		t.Errorf("the furthest allowed date with room for one more request: %v", err)
 	}
 	if err := request(MaxDaysAhead+1, 0); !errors.Is(err, ErrInvalidBooking) {
 		t.Errorf("too far ahead: %v", err)
 	}
-	if err := request(10, MaxUnpaidRequests); !errors.Is(err, ErrTooManyUnpaidRequests) {
-		t.Errorf("too many unpaid requests: %v", err)
+	if err := request(10, MaxOpenRequests); !errors.Is(err, ErrTooManyOpenRequests) {
+		t.Errorf("too many open requests: %v", err)
 	}
 }

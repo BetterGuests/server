@@ -238,9 +238,8 @@ type PublicLocation struct {
 }
 
 type ListingPrice struct {
-	NightlyCents     int    `json:"nightly_cents"`
-	CleaningFeeCents int    `json:"cleaning_fee_cents"`
-	Currency         string `json:"currency"`
+	NightlyCents int    `json:"nightly_cents"`
+	Currency     string `json:"currency"`
 }
 
 type ListingRating struct {
@@ -273,16 +272,8 @@ type PublicListing struct {
 	Photos        []ListingPhoto `json:"photos"`
 	Rules         []HouseRule    `json:"rules"`
 	RulesSet      bool           `json:"rules_set"`
-	CashBack      []CashBack     `json:"cash_back"`
 	CreatedAt     time.Time      `json:"created_at"`
 	PublishedAt   *time.Time     `json:"published_at,omitempty"`
-}
-
-type CashBack struct {
-	Key         string   `json:"key"`
-	Label       string   `json:"label"`
-	AmountCents int      `json:"amount_cents"`
-	Chores      []string `json:"chores"`
 }
 
 type PublishedListingReader interface {
@@ -368,7 +359,6 @@ type Setup struct {
 	RuleOptions       []HouseRuleOption `json:"rule_options"`
 	Status            ListingStatus     `json:"status"`
 	NightlyPriceCents int               `json:"nightly_price_cents"`
-	CleaningFeeCents  int               `json:"cleaning_fee_cents"`
 	MinimumNights     int               `json:"minimum_nights"`
 	Photos            []ListingPhoto    `json:"photos"`
 }
@@ -426,7 +416,6 @@ type MediaStore interface {
 	ReorderPhotos(ctx context.Context, userID string, listingID uuid.UUID, photoIDs []uuid.UUID) error
 	RecordScreening(ctx context.Context, userID string, listingID uuid.UUID, verdict ScreeningVerdict) (bool, error)
 	SetPrice(ctx context.Context, userID string, listingID uuid.UUID, nightlyCents int) error
-	SetCleaningFee(ctx context.Context, userID string, listingID uuid.UUID, feeCents int) error
 	SetMinimumNights(ctx context.Context, userID string, listingID uuid.UUID, nights int) error
 	SetRules(ctx context.Context, userID string, listingID uuid.UUID, rules []HouseRule) error
 }

@@ -16,22 +16,10 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/cancellations"
 	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
 	"github.com/BetterGuests/BetterGuests-Server/internal/notifications"
-	"github.com/BetterGuests/BetterGuests-Server/internal/settlements"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-type refunds struct{ sent []cancellations.PendingRefund }
-
-func (stub *refunds) Refund(_ context.Context, pending cancellations.PendingRefund) (cancellations.RefundResult, error) {
-	stub.sent = append(stub.sent, pending)
-	return cancellations.RefundResult{ID: "re_" + uuid.NewString(), Status: cancellations.RefundSucceeded}, nil
-}
-
-type noHold struct{}
-
-func (noHold) Release(context.Context, uuid.UUID, uuid.UUID) error { return nil }
 
 type silent struct{}
 
@@ -44,7 +32,6 @@ type world struct {
 	admin     *pgx.Conn
 	host      uuid.UUID
 	listingID uuid.UUID
-	refunds   *refunds
 	service   *cancellations.CancellationService
 	bookings  *bookings.BookingService
 }
@@ -73,51 +60,8 @@ func (w *world) book(startsIn int, status string) (uuid.UUID, uuid.UUID) {
 	}
 	if status == "confirmed" {
 		w.sql(`UPDATE app.bookings SET status = 'confirmed', decided_at = now() - interval '1 day' WHERE id = $1`, booking.ID)
-		w.sql(`INSERT INTO app.payments (id, booking_id, guest_id, host_id, stripe_payment_intent_id, amount_cents, currency, status)
-		       VALUES ($1, $2, $3, $4, $5, 40000, 'usd', 'succeeded')`, uuid.New(), booking.ID, guest, w.host, "pi_"+uuid.NewString())
 	}
 	return booking.ID, guest
-}
-
-func TestOnlyHoldsOnDeadBookingsAreStranded(t *testing.T) {
-	w := newWorld(t)
-	cases := map[string]bool{"declined": true, "cancelled": true, "requested": false}
-	want := map[uuid.UUID]uuid.UUID{}
-	unwanted := map[uuid.UUID]string{}
-	startsIn := 10
-	for status, stranded := range cases {
-		booking, guest := w.book(startsIn, "requested")
-		startsIn += 10
-		w.sql(`INSERT INTO app.payments (id, booking_id, guest_id, host_id, stripe_payment_intent_id, amount_cents, currency, status)
-		       VALUES ($1, $2, $3, $4, $5, 40000, 'usd', 'authorized')`, uuid.New(), booking, guest, w.host, "pi_"+uuid.NewString())
-		w.sql(`UPDATE app.bookings SET status = $2 WHERE id = $1`, booking, status)
-		if stranded {
-			want[booking] = guest
-		} else {
-			unwanted[booking] = status
-		}
-	}
-	released, guest := w.book(startsIn, "requested")
-	w.sql(`INSERT INTO app.payments (id, booking_id, guest_id, host_id, stripe_payment_intent_id, amount_cents, currency, status)
-	       VALUES ($1, $2, $3, $4, $5, 40000, 'usd', 'canceled')`, uuid.New(), released, guest, w.host, "pi_"+uuid.NewString())
-	w.sql(`UPDATE app.bookings SET status = 'declined' WHERE id = $1`, released)
-	unwanted[released] = "already released"
-
-	found, err := cancellations.NewPostgresCancellationStore(w.pool).StrandedHolds(w.ctx, 500)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, hold := range found {
-		if reason, bad := unwanted[hold.BookingID]; bad {
-			t.Fatalf("a %s booking was listed", reason)
-		}
-		if guest, ok := want[hold.BookingID]; ok && guest == hold.GuestID {
-			delete(want, hold.BookingID)
-		}
-	}
-	if len(want) != 0 {
-		t.Fatalf("missing stranded holds: %v", want)
-	}
 }
 
 func newWorld(t *testing.T) *world {
@@ -138,8 +82,8 @@ func newWorld(t *testing.T) *world {
 	}
 	t.Cleanup(func() { _ = admin.Close(context.Background()) })
 
-	w := &world{t: t, ctx: ctx, pool: pool, admin: admin, host: dbtest.SignedUpAccount(t, ctx, pool), refunds: &refunds{}}
-	w.service = cancellations.NewCancellationService(cancellations.NewPostgresCancellationStore(pool), w.refunds, noHold{}, silent{})
+	w := &world{t: t, ctx: ctx, pool: pool, admin: admin, host: dbtest.SignedUpAccount(t, ctx, pool)}
+	w.service = cancellations.NewCancellationService(cancellations.NewPostgresCancellationStore(pool), silent{})
 	w.bookings = bookings.NewBookingService(bookings.NewPostgresBookingStore(pool))
 	listing, err := listings.NewListingService(listings.NewPostgresListingStore(pool)).CreateListing(ctx, w.host, listings.CreateListingInput{
 		Title: "Cancel House", Description: "A complete listing used by the cancellation integration test.",
@@ -156,37 +100,20 @@ func newWorld(t *testing.T) *world {
 	return w
 }
 
-func TestALateGuestCancellationRefundsHalfAndStillPaysTheHost(t *testing.T) {
+func TestAGuestCancelsAConfirmedStayOnce(t *testing.T) {
 	w := newWorld(t)
 	booking, guest := w.book(2, "confirmed")
 
-	if _, err := w.service.Cancel(w.ctx, uuid.New(), booking, 20000); !errors.Is(err, cancellations.ErrBookingNotFound) {
+	if _, err := w.service.Cancel(w.ctx, uuid.New(), booking); !errors.Is(err, cancellations.ErrBookingNotFound) {
 		t.Fatalf("a stranger cancelled: %v", err)
 	}
-	options, err := w.service.Cancel(w.ctx, guest, booking, 20000)
-	if err != nil || options.Cancellation == nil || options.Cancellation.RefundStatus != cancellations.RefundSucceeded {
+	options, err := w.service.Cancel(w.ctx, guest, booking)
+	if err != nil || options.Cancellation == nil || options.Cancellation.CancelledBy != cancellations.ByGuest {
 		t.Fatalf("cancel: %+v %v", options, err)
 	}
-	if len(w.refunds.sent) != 1 || w.refunds.sent[0].AmountCents != 20000 {
-		t.Fatalf("refunds = %+v", w.refunds.sent)
-	}
-	if _, err := w.service.Cancel(w.ctx, guest, booking, 20000); !errors.Is(err, cancellations.ErrNotCancellable) {
+	if _, err := w.service.Cancel(w.ctx, guest, booking); !errors.Is(err, cancellations.ErrNotCancellable) {
 		t.Fatalf("cancelled twice: %v", err)
 	}
-	w.sql(`UPDATE app.bookings SET starts_on = CURRENT_DATE - 12, ends_on = CURRENT_DATE - 10 WHERE id = $1`, booking)
-	due, err := settlements.NewPostgresSettlementStore(w.pool).ListDue(w.ctx, time.Now().AddDate(0, 0, -30), time.Now(), 500)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, item := range due {
-		if item.BookingID == booking {
-			if item.AdjustmentCents != 20000 {
-				t.Fatalf("adjustment = %d", item.AdjustmentCents)
-			}
-			return
-		}
-	}
-	t.Fatal("the host's half is never paid out")
 }
 
 func TestThreeHostCancellationsPauseTheListingAndKeepTheDatesBlocked(t *testing.T) {
@@ -197,7 +124,7 @@ func TestThreeHostCancellationsPauseTheListingAndKeepTheDatesBlocked(t *testing.
 		if index == 0 {
 			first = booking
 		}
-		if _, err := w.service.Cancel(w.ctx, w.host, booking, 40000); err != nil {
+		if _, err := w.service.Cancel(w.ctx, w.host, booking); err != nil {
 			t.Fatal(err)
 		}
 		if index == 0 {
@@ -248,13 +175,13 @@ func TestOnlyTheTeamDecidesAProblemReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, account := range []uuid.UUID{guest, w.host} {
-		if _, err := w.service.Resolve(w.ctx, account, booking, cancellations.Decision{RefundCents: 40000}); !errors.Is(err, cancellations.ErrNotAdmin) {
+		if _, err := w.service.Resolve(w.ctx, account, booking, cancellations.Decision{}); !errors.Is(err, cancellations.ErrNotAdmin) {
 			t.Fatalf("a participant decided: %v", err)
 		}
 	}
 	err := db.WithUserTx(w.ctx, w.pool, guest.String(), func(tx pgx.Tx) error {
-		tag, err := tx.Exec(w.ctx, `UPDATE app.stay_reports SET status = 'resolved', refund_cents = amount_cents,
-		    refund_status = 'pending', resolved_by = $2, resolved_at = now() WHERE booking_id = $1`, booking, guest)
+		tag, err := tx.Exec(w.ctx, `UPDATE app.stay_reports SET status = 'resolved',
+		    resolved_by = $2, resolved_at = now() WHERE booking_id = $1`, booking, guest)
 		if err == nil && tag.RowsAffected() != 0 {
 			return errors.New("guest changed the report")
 		}
@@ -266,13 +193,13 @@ func TestOnlyTheTeamDecidesAProblemReport(t *testing.T) {
 
 	team := w.account()
 	w.sql(`INSERT INTO app.admin_accounts (account_id, email) VALUES ($1, $2)`, team, team.String()+"@example.test")
-	report, err := w.service.Resolve(w.ctx, team, booking, cancellations.Decision{RefundCents: 10000, Note: "Locked out for two hours"})
-	if err != nil || report.RefundCents != 10000 {
+	report, err := w.service.Resolve(w.ctx, team, booking, cancellations.Decision{Note: "Locked out for two hours"})
+	if err != nil || report.Status != cancellations.ReportResolved {
 		t.Fatalf("resolve: %+v %v", report, err)
 	}
 	options, err := w.service.Options(w.ctx, guest, booking)
-	if err != nil || options.Report == nil || options.Report.RefundStatus != cancellations.RefundSucceeded {
-		t.Fatalf("refund not recorded: %+v %v", options.Report, err)
+	if err != nil || options.Report == nil || options.Report.Note != "Locked out for two hours" {
+		t.Fatalf("decision not recorded: %+v %v", options.Report, err)
 	}
 }
 
@@ -384,7 +311,7 @@ func TestTheTeamPausesAndReopensAListingAndEveryoneIsTold(t *testing.T) {
 
 	for _, startsIn := range []int{10, 20, 30} {
 		booking, _ := w.book(startsIn, "confirmed")
-		if _, err := w.service.Cancel(w.ctx, w.host, booking, 40000); err != nil {
+		if _, err := w.service.Cancel(w.ctx, w.host, booking); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -96,7 +96,7 @@ func TestSaveBannerRejectsAnotherUsersKey(t *testing.T) {
 	cases := []string{
 		"banners/" + uuid.New().String() + "/a.jpg",
 		"banners/",
-		"cashback/x/y.jpg",
+		"listings/x/y.jpg",
 		"banners/%s/../other.jpg",
 		"banners/%s/nested/a.jpg",
 	}

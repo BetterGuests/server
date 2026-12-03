@@ -11,9 +11,6 @@ type Kind string
 
 const (
 	BookingRequested Kind = "booking_requested"
-	PaymentHeld      Kind = "payment_held"
-	PaymentSucceeded Kind = "payment_succeeded"
-	PaymentFailed    Kind = "payment_failed"
 	BookingCancelled Kind = "booking_cancelled"
 	StayReported     Kind = "stay_reported"
 	ReviewPosted     Kind = "review_posted"

@@ -15,26 +15,22 @@ import (
 )
 
 var (
-	ErrInvalidBooking        = errors.New("invalid booking")
-	ErrBookingOverlaps       = errors.New("listing is already booked for part of that date range")
-	ErrVerificationRequired  = errors.New("a current ID verification is required to book")
-	ErrHostIDRequired        = errors.New("verify your ID again to approve bookings")
-	ErrBookingNotFound       = errors.New("booking not found")
-	ErrNotAwaitingApproval   = errors.New("booking is not awaiting approval")
-	ErrDeclineReasonTooLong  = errors.New("a decline reason must be 500 characters or fewer")
-	ErrDeclineReasonContact  = errors.New(contactinfo.Notice)
-	ErrNotCancellable        = errors.New("booking can no longer be cancelled")
-	ErrPaymentNotAuthorized  = errors.New("the guest has not put a card on hold for this booking")
-	ErrCaptureFailed         = errors.New("the payment could not be completed")
-	ErrHoldReleased          = errors.New("the card hold was released, most likely because the guest cancelled")
-	ErrOwnListing            = errors.New("this is your own place, so block the dates instead of booking them")
-	ErrStayAlreadyStarted    = errors.New("the check-in date has passed, so this booking can no longer be approved")
-	ErrGuestBanned           = errors.New("this guest is suspended, so the booking cannot be approved")
-	ErrReleaseFailed         = errors.New("we could not release the card, so the booking was not cancelled")
-	ErrListingPaused         = errors.New("this listing is not taking bookings right now")
-	ErrTripOverlaps          = errors.New("you already have a trip on these dates")
-	ErrStayTooShort          = errors.New("this place needs a longer stay")
-	ErrTooManyUnpaidRequests = errors.New("finish paying for your other booking requests, or let them expire, before making another")
+	ErrInvalidBooking       = errors.New("invalid booking")
+	ErrBookingOverlaps      = errors.New("listing is already booked for part of that date range")
+	ErrVerificationRequired = errors.New("a current ID verification is required to book")
+	ErrHostIDRequired       = errors.New("verify your ID again to approve bookings")
+	ErrBookingNotFound      = errors.New("booking not found")
+	ErrNotAwaitingApproval  = errors.New("booking is not awaiting approval")
+	ErrDeclineReasonTooLong = errors.New("a decline reason must be 500 characters or fewer")
+	ErrDeclineReasonContact = errors.New(contactinfo.Notice)
+	ErrNotCancellable       = errors.New("booking can no longer be cancelled")
+	ErrOwnListing           = errors.New("this is your own place, so block the dates instead of booking them")
+	ErrStayAlreadyStarted   = errors.New("the check-in date has passed, so this booking can no longer be approved")
+	ErrGuestBanned          = errors.New("this guest is suspended, so the booking cannot be approved")
+	ErrListingPaused        = errors.New("this listing is not taking bookings right now")
+	ErrTripOverlaps         = errors.New("you already have a trip on these dates")
+	ErrStayTooShort         = errors.New("this place needs a longer stay")
+	ErrTooManyOpenRequests  = errors.New("wait for hosts to answer your other requests before making another")
 	// ErrBookingRefused is deliberately vague: it covers an account linked to
 	// a banned one, and says nothing about whose.
 	ErrBookingRefused = errors.New("we couldn't approve this booking automatically; contact support and a person will review it")
@@ -90,10 +86,10 @@ type BookingService struct {
 	gate      GuestGate
 	links     LinkChecker
 	publisher Publisher
-	payments  PaymentHold
 	bans      BanChecker
 	discounts GuestDiscounts
 	tiers     GuestTierResolver
+	hostFees  HostFees
 	now       func() time.Time
 	newID     func() uuid.UUID
 }
@@ -140,8 +136,12 @@ func (service *BookingService) WithDetails(details DetailStore) *BookingService 
 	return service
 }
 
-func (service *BookingService) WithPayments(payments PaymentHold) *BookingService {
-	service.payments = payments
+type HostFees interface {
+	Charge(ctx context.Context, hostID, bookingID uuid.UUID, baseCents int, currency string) error
+}
+
+func (service *BookingService) WithHostFees(fees HostFees) *BookingService {
+	service.hostFees = fees
 	return service
 }
 
@@ -213,7 +213,7 @@ func (service *BookingService) CreateBooking(
 		booking.DiscountPercent = percent
 	}
 
-	if err := service.clearAbandonedCheckouts(ctx, guestID, input); err != nil {
+	if err := service.refuseOverlappingTrips(ctx, guestID, input); err != nil {
 		return Booking{}, err
 	}
 
@@ -245,7 +245,7 @@ func (service *BookingService) requireHostID(ctx context.Context, hostID uuid.UU
 	return nil
 }
 
-func (service *BookingService) clearAbandonedCheckouts(ctx context.Context, guestID uuid.UUID, input CreateBookingInput) error {
+func (service *BookingService) refuseOverlappingTrips(ctx context.Context, guestID uuid.UUID, input CreateBookingInput) error {
 	if service.details == nil {
 		return nil
 	}
@@ -253,23 +253,10 @@ func (service *BookingService) clearAbandonedCheckouts(ctx context.Context, gues
 	if err != nil {
 		return fmt.Errorf("find overlapping trips: %w", err)
 	}
-	for _, other := range others {
-		if !abandonedCheckout(other) {
-			return &TripOverlapError{Trip: other}
-		}
-	}
-	for _, other := range others {
-		if _, err := service.Cancel(ctx, guestID, other.ID); err != nil {
-			return fmt.Errorf("cancel abandoned checkout: %w", err)
-		}
+	if len(others) > 0 {
+		return &TripOverlapError{Trip: others[0]}
 	}
 	return nil
-}
-
-func abandonedCheckout(detail Detail) bool {
-	return detail.Status == StatusRequested &&
-		detail.PaymentStatus != paymentAuthorized &&
-		detail.PaymentStatus != paymentSucceeded
 }
 
 func (service *BookingService) Get(ctx context.Context, actorID, bookingID uuid.UUID) (Detail, error) {
@@ -339,12 +326,6 @@ func (service *BookingService) Approve(ctx context.Context, hostID, bookingID uu
 	if detail.Role != RoleHost {
 		return Detail{}, ErrBookingNotFound
 	}
-	if service.payments != nil && detail.PaymentStatus != paymentAuthorized {
-		if detail.Status == StatusPending && detail.PaymentStatus == paymentSucceeded {
-			return detail, nil
-		}
-		return Detail{}, ErrPaymentNotAuthorized
-	}
 	if detail.ListingPaused {
 		return Detail{}, ErrListingPaused
 	}
@@ -372,40 +353,23 @@ func (service *BookingService) Approve(ctx context.Context, hostID, bookingID uu
 	}
 	switch detail.Status {
 	case StatusRequested:
-		if err := service.details.Decide(ctx, hostID, bookingID, StatusPending, "", service.now().UTC()); err != nil {
+		if err := service.details.Decide(ctx, hostID, bookingID, StatusConfirmed, "", service.now().UTC()); err != nil {
 			return Detail{}, err
 		}
-	case StatusPending:
 	default:
 		return Detail{}, ErrNotAwaitingApproval
 	}
-	if service.payments != nil {
-		if err := service.payments.Capture(ctx, hostID, bookingID); err != nil {
-			if service.holdReleased(ctx, hostID, bookingID) {
-				return Detail{}, ErrHoldReleased
-			}
-			slog.Error("Capture held payment", "error", err)
-			return Detail{}, ErrCaptureFailed
-		}
-	}
+	service.chargeHostFee(ctx, detail)
 	return service.finish(ctx, hostID, bookingID, detail.GuestID)
 }
 
-type releaseChecker interface {
-	Released(ctx context.Context, actorID, bookingID uuid.UUID) (bool, error)
-}
-
-func (service *BookingService) holdReleased(ctx context.Context, hostID, bookingID uuid.UUID) bool {
-	checker, ok := service.payments.(releaseChecker)
-	if !ok {
-		return false
+func (service *BookingService) chargeHostFee(ctx context.Context, detail Detail) {
+	if service.hostFees == nil {
+		return
 	}
-	released, err := checker.Released(ctx, hostID, bookingID)
-	if err != nil {
-		slog.Warn("Check whether the card hold was released", "error", err, "booking_id", bookingID)
-		return false
+	if err := service.hostFees.Charge(ctx, detail.HostID, detail.ID, detail.TotalCents, detail.Currency); err != nil {
+		slog.Error("Charge host fee", "error", err, "booking_id", detail.ID)
 	}
-	return released
 }
 
 func (service *BookingService) refuseBannedGuest(ctx context.Context, guestID uuid.UUID) error {
@@ -433,7 +397,6 @@ func (service *BookingService) Decline(ctx context.Context, hostID, bookingID uu
 	if err := service.details.Decide(ctx, hostID, bookingID, StatusDeclined, reason, service.now().UTC()); err != nil {
 		return Detail{}, err
 	}
-	service.release(ctx, hostID, bookingID)
 	detail, err := service.details.Get(ctx, hostID, bookingID)
 	if err != nil {
 		return Detail{}, err
@@ -453,12 +416,6 @@ func (service *BookingService) Cancel(ctx context.Context, guestID, bookingID uu
 	if !cancellable(current) {
 		return Detail{}, ErrNotCancellable
 	}
-	if service.payments != nil {
-		if err := service.payments.Release(ctx, guestID, bookingID); err != nil {
-			slog.Error("Release held payment", "error", err, "booking_id", bookingID)
-			return Detail{}, ErrReleaseFailed
-		}
-	}
 	if err := service.details.CancelByGuest(ctx, guestID, bookingID); err != nil {
 		return Detail{}, err
 	}
@@ -471,8 +428,7 @@ func (service *BookingService) Cancel(ctx context.Context, guestID, bookingID uu
 }
 
 func cancellable(detail Detail) bool {
-	open := detail.Status == StatusRequested || detail.Status == StatusPending
-	return open && detail.PaymentStatus != paymentSucceeded
+	return detail.Status == StatusRequested
 }
 
 func (service *BookingService) finish(ctx context.Context, actorID, bookingID, notify uuid.UUID) (Detail, error) {
@@ -482,15 +438,6 @@ func (service *BookingService) finish(ctx context.Context, actorID, bookingID, n
 	}
 	service.publish(notify, detail)
 	return service.withGuestTier(ctx, detail), nil
-}
-
-func (service *BookingService) release(ctx context.Context, actorID, bookingID uuid.UUID) {
-	if service.payments == nil {
-		return
-	}
-	if err := service.payments.Release(ctx, actorID, bookingID); err != nil {
-		slog.Error("Release held payment", "error", err, "booking_id", bookingID)
-	}
 }
 
 func (service *BookingService) publish(userID uuid.UUID, detail Detail) {
@@ -532,8 +479,11 @@ func (service *BookingService) refuseAgainstListingRules(ctx context.Context, gu
 	if input.StartsOn.After(today.AddDate(0, 0, MaxDaysAhead)) {
 		return fmt.Errorf("%w: starts_on cannot be more than %d days ahead", ErrInvalidBooking, MaxDaysAhead)
 	}
-	if rules.UnpaidRequests >= MaxUnpaidRequests {
-		return ErrTooManyUnpaidRequests
+	if rules.HostBillingHold {
+		return ErrListingPaused
+	}
+	if rules.OpenRequests >= MaxOpenRequests {
+		return ErrTooManyOpenRequests
 	}
 	if nights := int(input.EndsOn.Sub(input.StartsOn) / (24 * time.Hour)); nights < rules.MinimumNights {
 		return fmt.Errorf("%w: at least %d nights", ErrStayTooShort, rules.MinimumNights)

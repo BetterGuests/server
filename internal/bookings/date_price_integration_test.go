@@ -10,9 +10,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/db"
 	"github.com/BetterGuests/BetterGuests-Server/db/dbtest"
 	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
-	"github.com/BetterGuests/BetterGuests-Server/internal/payments"
 	"github.com/BetterGuests/BetterGuests-Server/internal/pricing"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -94,27 +92,9 @@ func TestDatePricesAreQuotedLockedAndCharged(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	locked, err := payments.NewPostgresPaymentStore(pool).QuoteBooking(ctx, guestID, booking.ID)
-	if err != nil || locked.StayCents != 75000 {
-		t.Fatalf("locked %+v, error %v", locked, err)
-	}
 	detail, err := store.Get(ctx, guestID, booking.ID)
 	if err != nil || detail.StayCents != 75000 || detail.TotalCents != 75000 {
 		t.Fatalf("detail %+v, error %v", detail, err)
-	}
-
-	paymentStore := payments.NewPostgresPaymentStore(pool)
-	payment := payments.Payment{
-		ID: uuid.New(), BookingID: booking.ID, GuestID: guestID, HostID: hostID,
-		StripePaymentIntentID: "pi_" + uuid.NewString(), AmountCents: 60000, Currency: "usd",
-		Status: payments.StatusPending, CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
-	if err := paymentStore.CreatePayment(ctx, payment); err == nil {
-		t.Fatal("a payment for the flat price was accepted")
-	}
-	payment.AmountCents = 75000
-	if err := paymentStore.CreatePayment(ctx, payment); err != nil {
-		t.Fatal(err)
 	}
 
 	arrival := day.AddDate(0, 0, 10)

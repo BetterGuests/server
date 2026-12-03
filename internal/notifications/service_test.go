@@ -48,11 +48,8 @@ func TestWhoHearsWhatDuringAStay(t *testing.T) {
 		now     time.Time
 		want    []string
 	}{
-		"a request without a card hold stays quiet": {
-			func() Journey { return stay(statusRequested) }, checkInUTC.Add(-72 * time.Hour), []string{},
-		},
-		"a held request reaches the host": {
-			func() Journey { j := stay(statusRequested); j.PaymentStatus = paymentAuthorized; return j },
+		"a request reaches the host": {
+			func() Journey { return stay(statusRequested) },
 			checkInUTC.Add(-72 * time.Hour), []string{"host:booking_requested"},
 		},
 		"declined": {func() Journey { return stay(statusDeclined) }, checkInUTC.Add(-72 * time.Hour), []string{"guest:booking_declined"}},

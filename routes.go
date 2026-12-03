@@ -11,9 +11,9 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/bookings"
 	"github.com/BetterGuests/BetterGuests-Server/internal/calendars"
 	"github.com/BetterGuests/BetterGuests-Server/internal/cancellations"
-	"github.com/BetterGuests/BetterGuests-Server/internal/cashback"
 	"github.com/BetterGuests/BetterGuests-Server/internal/compliance"
 	"github.com/BetterGuests/BetterGuests-Server/internal/feedback"
+	"github.com/BetterGuests/BetterGuests-Server/internal/hostbilling"
 	"github.com/BetterGuests/BetterGuests-Server/internal/hostdiscounts"
 	"github.com/BetterGuests/BetterGuests-Server/internal/identityproxy"
 	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
@@ -21,7 +21,6 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/middleware"
 	"github.com/BetterGuests/BetterGuests-Server/internal/nearby"
 	"github.com/BetterGuests/BetterGuests-Server/internal/notifications"
-	"github.com/BetterGuests/BetterGuests-Server/internal/payments"
 	"github.com/BetterGuests/BetterGuests-Server/internal/pms"
 	"github.com/BetterGuests/BetterGuests-Server/internal/pricing"
 	"github.com/BetterGuests/BetterGuests-Server/internal/profiles"
@@ -30,7 +29,6 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/reports"
 	"github.com/BetterGuests/BetterGuests-Server/internal/reviews"
 	"github.com/BetterGuests/BetterGuests-Server/internal/searchassist"
-	"github.com/BetterGuests/BetterGuests-Server/internal/settlements"
 	"github.com/BetterGuests/BetterGuests-Server/internal/stays"
 	"github.com/BetterGuests/BetterGuests-Server/internal/teamevents"
 	"github.com/BetterGuests/BetterGuests-Server/internal/testskip"
@@ -55,12 +53,9 @@ type routeDeps struct {
 	nearby               *nearby.HTTPHandler
 	reviews              *reviews.HTTPHandler
 	bookings             *bookings.HTTPHandler
-	cashback             *cashback.HTTPHandler
 	verification         *verification.HTTPHandler
 	identity             *identityproxy.HTTPHandler
 	trust                *trust.HTTPHandler
-	payments             *payments.HTTPHandler
-	payouts              *settlements.HTTPHandler
 	compliance           *compliance.HTTPHandler
 	profiles             *profiles.HTTPHandler
 	messages             *messages.HTTPHandler
@@ -83,6 +78,8 @@ type routeDeps struct {
 	skipTesters          testskip.Testers
 	bans                 *bans.HTTPHandler
 	pms                  *pms.HTTPHandler
+	hostBilling          *hostbilling.HTTPHandler
+	hostBillingJob       *hostbilling.Service
 	calendars            *calendars.HTTPHandler
 	calendarSync         backgroundJob
 	searchAssist         *searchassist.HTTPHandler
@@ -98,7 +95,6 @@ func routes(deps routeDeps) http.Handler {
 	mux.HandleFunc("GET /health", health)
 	mux.HandleFunc("GET /ready", ready(deps.database))
 	deps.mountVerification(mux)
-	deps.mountPayments(mux)
 	deps.mountPublicListings(mux)
 	deps.mountFeatures(mux)
 	deps.mountSearchAssist(mux)
@@ -120,16 +116,6 @@ func (deps routeDeps) mountVerification(mux *http.ServeMux) {
 		return
 	}
 	mux.Handle("DELETE /api/v1/verification/data", deps.authenticate(http.HandlerFunc(deps.verification.DeleteIDData)))
-}
-
-func (deps routeDeps) mountPayments(mux *http.ServeMux) {
-	if deps.payments == nil {
-		return
-	}
-	mux.HandleFunc("POST /api/v1/webhooks/stripe", deps.payments.StripeWebhook)
-	if deps.authenticate != nil {
-		mux.Handle("POST /api/v1/payments/checkout", deps.authenticate(perAccount(checkoutBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.payments.StartCheckout)))))
-	}
 }
 
 func (deps routeDeps) mountPublicListings(mux *http.ServeMux) {
@@ -277,6 +263,9 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 		api.Handle("POST /api/v1/hosting/pms/preview", perAccount(pmsPreviewBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.pms.Preview))))
 		api.Handle("POST /api/v1/hosting/pms/import", perAccount(pmsImportBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.pms.Import))))
 	}
+	api.HandleFunc("GET /api/v1/hosting/billing", deps.hostBilling.Summary)
+	api.Handle("POST /api/v1/hosting/billing/setup", perAccount(accountWritesBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.hostBilling.StartSetup))))
+	api.Handle("POST /api/v1/hosting/billing/card", perAccount(accountWritesBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.hostBilling.FinishSetup))))
 	api.Handle("POST /api/v1/listings/{listing_id}/publish", perAccount(listingPublishBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.listings.PublishListing))))
 	api.Handle("POST /api/v1/listings/{listing_id}/proof/uploads", perAccount(proofUploadBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.proofs.RequestUpload))))
 	api.Handle("POST /api/v1/listings/{listing_id}/proof", perAccount(proofUploadBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.proofs.Submit))))
@@ -288,7 +277,6 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.Handle("PUT /api/v1/listings/{listing_id}/photos/order", deps.compliance.RequireAdult(http.HandlerFunc(deps.listings.ReorderPhotos)))
 	api.Handle("PUT /api/v1/listings/{listing_id}/rules", deps.compliance.RequireAdult(http.HandlerFunc(deps.listings.SetRules)))
 	api.Handle("PUT /api/v1/listings/{listing_id}/price", deps.compliance.RequireAdult(http.HandlerFunc(deps.listings.SetPrice)))
-	api.Handle("PUT /api/v1/listings/{listing_id}/cleaning-fee", deps.compliance.RequireAdult(http.HandlerFunc(deps.listings.SetCleaningFee)))
 	api.Handle("PUT /api/v1/listings/{listing_id}/minimum-nights", deps.compliance.RequireAdult(http.HandlerFunc(deps.listings.SetMinimumNights)))
 	if deps.pricing != nil {
 		api.HandleFunc("GET /api/v1/listings/{listing_id}/night-rates", deps.pricing.Rates)
@@ -340,12 +328,6 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.HandleFunc("DELETE /api/v1/admin/listings/{listing_id}/pause", deps.cancellations.UnpauseListing)
 	api.HandleFunc("POST /api/v1/admin/stay-reports/{booking_id}/decision", deps.cancellations.Resolve)
 	api.Handle("POST /api/v1/reports", perAccountFunc(userReportBudget, deps.reports.File))
-	api.HandleFunc("GET /api/v1/admin/settlements/blocked", deps.payouts.ListBlocked)
-	api.HandleFunc("POST /api/v1/admin/settlements/{booking_id}/retry", deps.payouts.RetryBlocked)
-	api.HandleFunc("GET /api/v1/admin/failed-refunds", deps.payouts.ListFailedRefunds)
-	api.HandleFunc("POST /api/v1/admin/failed-refunds/{refund_id}/resolution", deps.payouts.ResolveFailedRefund)
-	api.HandleFunc("GET /api/v1/admin/payment-disputes", deps.payouts.ListDisputes)
-	api.HandleFunc("POST /api/v1/admin/payment-disputes/{dispute_id}/reversal", deps.payouts.ReversePayout)
 	api.HandleFunc("GET /api/v1/admin/user-reports", deps.reports.List)
 	api.HandleFunc("POST /api/v1/admin/user-reports/{report_id}/decision", deps.reports.Resolve)
 	api.Handle("POST /api/v1/feedback", perAccountFunc(feedbackBudget, deps.feedback.Send))
@@ -386,18 +368,6 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.HandleFunc("POST /api/v1/conversations/{conversation_id}/typing", deps.messages.Typing)
 	api.HandleFunc("DELETE /api/v1/conversations/{conversation_id}/messages/{message_id}", deps.messages.DeleteMessage)
 	api.HandleFunc("POST /api/v1/conversations/{conversation_id}/messages/{message_id}/reactions", deps.messages.ReactToMessage)
-	api.HandleFunc("GET /api/v1/listings/{listing_id}/chores", deps.cashback.GetPlan)
-	api.Handle("PUT /api/v1/listings/{listing_id}/chores", deps.compliance.RequireAdult(http.HandlerFunc(deps.cashback.SavePlan)))
-	api.Handle("POST /api/v1/listings/{listing_id}/chores/photo-upload", perAccount(photoUploadBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.cashback.RequestExampleUpload))))
-	api.HandleFunc("GET /api/v1/bookings/{booking_id}/cashback", deps.cashback.GetTrip)
-	api.Handle("POST /api/v1/bookings/{booking_id}/cashback/tasks/{task_key}/photo-upload", perAccountFunc(photoUploadBudget, deps.cashback.RequestUpload))
-	api.HandleFunc("POST /api/v1/bookings/{booking_id}/cashback/tasks/{task_key}/photo", deps.cashback.SubmitPhoto)
-	api.HandleFunc("GET /api/v1/hosting/bookings/{booking_id}/cashback", deps.cashback.GetHostTrip)
-	api.HandleFunc("GET /api/v1/hosting/cashback/pending", deps.cashback.ListPending)
-	api.HandleFunc("GET /api/v1/hosting/payouts", deps.payouts.GetPayouts)
-	api.Handle("GET /api/v1/hosting/payouts/activity", perAccountFunc(payoutActivityBudget, deps.payouts.GetActivity))
-	api.Handle("GET /api/v1/hosting/payouts/bookings/{booking_id}", perAccountFunc(stayPayoutBudget, deps.payouts.GetStayPayout))
-	api.Handle("POST /api/v1/hosting/payouts/onboarding", deps.compliance.RequireAdult(http.HandlerFunc(deps.payouts.StartOnboarding)))
 	api.HandleFunc("GET /api/v1/profile", deps.profiles.GetOwnProfile)
 	api.HandleFunc("GET /api/v1/profile/banner", deps.profiles.GetBanner)
 	if deps.accountDeletion != nil {
@@ -408,7 +378,6 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.HandleFunc("PUT /api/v1/profile/banner", deps.profiles.SaveBanner)
 	api.HandleFunc("DELETE /api/v1/profile/banner", deps.profiles.RemoveBanner)
 	api.HandleFunc("GET /api/v1/verification/status", deps.verification.GetStatus)
-	api.HandleFunc("POST /api/v1/cashback/submissions/{submission_id}/review", deps.cashback.ReviewSubmission)
 	deps.mountWishlists(api)
 	mux.Handle("/api/v1/", deps.authenticate(limitAccountWrites(api)))
 }

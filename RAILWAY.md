@@ -136,11 +136,10 @@ The dashboard cannot override a value the config file sets.
     `ID_PURGE_ENABLED` (default true): the job that erases the ID names and
     duplicate marks this database kept from earlier checks.
   - `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`
-  - Settlement (cashback refunds and host payouts), off by default:
+  - Settlement (host payouts), off by default:
     `SETTLEMENT_ENABLED`, `SETTLEMENT_STARTS_ON` (required when enabled; stays
     that ended earlier are never settled),
-    `SETTLEMENT_INTERVAL` (default 1h), `SETTLEMENT_BATCH` (default 50) and
-    `PAYOUTS_WEB_URL` (the web origin hosts return to after Stripe onboarding).
+    `SETTLEMENT_INTERVAL` (default 1h) and `SETTLEMENT_BATCH` (default 50).
     The platform fee is not configurable: it is 8% of the stay plus 30¢, taken
     from the host's payout; guests pay only the stay price (`internal/fees`).
     `PLATFORM_FEE_PERCENT` is no longer read.
@@ -160,7 +159,7 @@ The dashboard cannot override a value the config file sets.
     a pair the web shows that system as not available. Changing a secret ends
     sign ins in progress.
   - `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`,
-    `S3_SECRET_ACCESS_KEY` — listing photos and cashback photos; optional
+    `S3_SECRET_ACCESS_KEY` — listing photos; optional
     `S3_URL_STYLE=path` for path-style buckets. Profile banners upload from the
     browser straight to the bucket, so run `scripts/bucket-cors.sh` once per
     bucket (it needs the `S3_*` variables, `ALLOWED_ORIGINS`, `jq` and the AWS
@@ -325,18 +324,17 @@ then ship it through the migrate service like any other change.
 ## Settlement
 
 A stay settles 72 hours after checkout, taken as 18:00 UTC on `ends_on`. The job
-refunds the guest's cashback, then transfers the charge minus the platform fee
-and cashback to the host. Fee and amounts are fixed the first time a booking is
+transfers the charge minus the platform fee to the host. Fee and amounts are fixed the first time a booking is
 processed.
 
 Before turning it on:
 
-- Enable Connect in the Stripe Dashboard and test the whole flow in a sandbox.
+- Test the whole flow in a Stripe sandbox.
 - Keep enough platform balance for refunds, for example by using manual payouts.
 - Ask Stripe how long the platform may hold funds for bookings made far ahead.
 
-A booking with status `awaiting_host` has refunded the guest and is waiting for
-the host to finish Stripe onboarding. It is retried on every run.
+A booking left in status `awaiting_host` from before Stripe Connect was removed
+is picked up again on the next run and closed.
 
 A booking with status `blocked` needs a person: the payment is disputed, was
 refunded by hand, or its refund failed. `reason` says which. Nothing retries it

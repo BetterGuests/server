@@ -35,12 +35,11 @@ type Night struct {
 }
 
 type Quote struct {
-	Nights           []Night `json:"nights"`
-	StayCents        int     `json:"stay_cents"`
-	CleaningFeeCents int     `json:"cleaning_fee_cents"`
-	TotalCents       int     `json:"total_cents"`
-	MinimumNights    int     `json:"minimum_nights"`
-	Currency         string  `json:"currency"`
+	Nights        []Night `json:"nights"`
+	StayCents     int     `json:"stay_cents"`
+	TotalCents    int     `json:"total_cents"`
+	MinimumNights int     `json:"minimum_nights"`
+	Currency      string  `json:"currency"`
 
 	StayBeforeDiscountCents int    `json:"stay_before_discount_cents"`
 	GuestTier               string `json:"guest_tier"`

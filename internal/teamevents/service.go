@@ -20,7 +20,7 @@ const (
 )
 
 var AllKinds = []Kind{
-	BookingRequested, PaymentHeld, PaymentSucceeded, PaymentFailed, BookingCancelled, StayReported,
+	BookingRequested, BookingCancelled, StayReported,
 	ReviewPosted, ListingPublished, ListingPaused, DocumentSent,
 }
 

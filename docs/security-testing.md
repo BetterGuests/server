@@ -97,7 +97,7 @@ succeeds and the attacker's fails with `403`/`404`, the check is real.
 
 ## 5. Uploads
 
-Unit tests cover the content check (`internal/cashback/sniff_test.go`). With a
+Unit tests cover the content check (`internal/objectstore/sniff_test.go`). With a
 **test** storage bucket, also confirm that:
 
 - an upload whose size differs from the declared `size_bytes` is refused by

@@ -258,11 +258,6 @@ func TestRemovedListingKeepsOnlyWhatThePaymentsNeed(t *testing.T) {
 		if _, err := admin.Exec(ctx, `UPDATE app.listing_photos SET object_key = object_key || '.sized.jpg' WHERE listing_id = $1`, old.ID); err != nil {
 			t.Fatal(err)
 		}
-		exampleKey := "chores/" + old.ID.String() + "/example.jpg"
-		plan := `[{"key":"kitchen","amount_cents":5000,"chores":[{"key":"dishes","label":"Dishes","photo_key":"` + exampleKey + `"}]}]`
-		if _, err := admin.Exec(ctx, `UPDATE app.listings SET chore_plan = $2::jsonb WHERE id = $1`, old.ID, plan); err != nil {
-			t.Fatal(err)
-		}
 		var photoKeys []string
 		rows, err := admin.Query(ctx, `SELECT object_key FROM app.listing_photos WHERE listing_id = $1`, old.ID)
 		if err != nil {
@@ -293,16 +288,15 @@ func TestRemovedListingKeepsOnlyWhatThePaymentsNeed(t *testing.T) {
 		if queued != len(photoKeys) {
 			t.Fatalf("photo files queued for deletion = %d of %d", queued, len(photoKeys))
 		}
-		var cards, examples int
+		var cards int
 		err = admin.QueryRow(ctx, `
-			SELECT count(*) FILTER (WHERE object_key LIKE '%.card.jpg' AND object_key = ANY ($2)),
-			       count(*) FILTER (WHERE object_key = $1)
-			FROM app.released_documents WHERE deleted_at IS NULL`, exampleKey, cardKeysOf(photoKeys)).Scan(&cards, &examples)
+			SELECT count(*) FILTER (WHERE object_key LIKE '%.card.jpg' AND object_key = ANY ($1))
+			FROM app.released_documents WHERE deleted_at IS NULL`, cardKeysOf(photoKeys)).Scan(&cards)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cards != len(photoKeys) || examples != 1 {
-			t.Fatalf("card copies queued = %d of %d, chore example photos queued = %d", cards, len(photoKeys), examples)
+		if cards != len(photoKeys) {
+			t.Fatalf("card copies queued = %d of %d", cards, len(photoKeys))
 		}
 	})
 

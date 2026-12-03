@@ -1,6 +1,7 @@
 package pms
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,10 +17,20 @@ const maxRequestBytes = 32 << 10
 type HTTPHandler struct {
 	importer Importer
 	signIns  SignIns
+	linked   ConnectionChecker
 }
 
 func (handler *HTTPHandler) WithSignIns(signIns SignIns) *HTTPHandler {
 	handler.signIns = signIns
+	return handler
+}
+
+type ConnectionChecker interface {
+	Connected(ctx context.Context, hostID uuid.UUID) (bool, error)
+}
+
+func (handler *HTTPHandler) WithConnectionCheck(checker ConnectionChecker) *HTTPHandler {
+	handler.linked = checker
 	return handler
 }
 
@@ -38,7 +49,15 @@ func (handler *HTTPHandler) Providers(w http.ResponseWriter, r *http.Request) {
 	if handler.signIns != nil {
 		ready = handler.signIns.Providers()
 	}
-	respond(w, map[string]any{"sign_in": ready}, nil)
+	connected := false
+	if hostID, ok := accounts.UserID(r.Context()); ok && handler.linked != nil {
+		found, err := handler.linked.Connected(r.Context(), hostID)
+		if err != nil {
+			slog.Error("Check property system connection", "error", err)
+		}
+		connected = found
+	}
+	respond(w, map[string]any{"sign_in": ready, "connected": connected}, nil)
 }
 
 func (handler *HTTPHandler) Authorize(w http.ResponseWriter, r *http.Request) {

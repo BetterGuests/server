@@ -60,12 +60,11 @@ func (stub discountsStub) GuestDiscount(context.Context, uuid.UUID, uuid.UUID) (
 
 func baseQuote() Quote {
 	return Quote{
-		Nights:           []Night{{Date: "2026-06-01", PriceCents: 10000}, {Date: "2026-06-02", PriceCents: 20000}},
-		StayCents:        30000,
-		CleaningFeeCents: 5000,
-		TotalCents:       35000,
-		MinimumNights:    1,
-		Currency:         "usd",
+		Nights:        []Night{{Date: "2026-06-01", PriceCents: 10000}, {Date: "2026-06-02", PriceCents: 20000}},
+		StayCents:     30000,
+		TotalCents:    30000,
+		MinimumNights: 1,
+		Currency:      "usd",
 	}
 }
 
@@ -78,12 +77,12 @@ func TestAnonymousQuoteHasNoDiscount(t *testing.T) {
 		t.Fatal(err)
 	}
 	if quote.GuestTier != "" || quote.DiscountPercent != 0 || quote.DiscountCents != 0 ||
-		quote.StayCents != 30000 || quote.StayBeforeDiscountCents != 30000 || quote.TotalCents != 35000 {
+		quote.StayCents != 30000 || quote.StayBeforeDiscountCents != 30000 || quote.TotalCents != 30000 {
 		t.Fatalf("got %+v", quote)
 	}
 }
 
-func TestGuestQuoteDiscountsTheStayButNotTheCleaningFee(t *testing.T) {
+func TestGuestQuoteDiscountsTheStay(t *testing.T) {
 	service := NewPricingService(quoteStoreStub{quote: baseQuote()}).WithDiscounts(discountsStub{tier: "great", percent: 10})
 	quote, err := service.QuoteForGuest(context.Background(), uuid.New(), uuid.New(), stayDates())
 	if err != nil {
@@ -91,7 +90,7 @@ func TestGuestQuoteDiscountsTheStayButNotTheCleaningFee(t *testing.T) {
 	}
 	if quote.GuestTier != "great" || quote.DiscountPercent != 10 || quote.DiscountCents != 3000 ||
 		quote.StayBeforeDiscountCents != 30000 || quote.StayCents != 27000 ||
-		quote.CleaningFeeCents != 5000 || quote.TotalCents != 32000 || len(quote.Nights) != 2 {
+		quote.TotalCents != 27000 || len(quote.Nights) != 2 {
 		t.Fatalf("got %+v", quote)
 	}
 }
@@ -99,7 +98,7 @@ func TestGuestQuoteDiscountsTheStayButNotTheCleaningFee(t *testing.T) {
 func TestGuestQuoteForANewGuestReportsTheTierWithNoDiscount(t *testing.T) {
 	service := NewPricingService(quoteStoreStub{quote: baseQuote()}).WithDiscounts(discountsStub{tier: "new"})
 	quote, _ := service.QuoteForGuest(context.Background(), uuid.New(), uuid.New(), stayDates())
-	if quote.GuestTier != "new" || quote.DiscountCents != 0 || quote.TotalCents != 35000 {
+	if quote.GuestTier != "new" || quote.DiscountCents != 0 || quote.TotalCents != 30000 {
 		t.Fatalf("got %+v", quote)
 	}
 }
@@ -107,7 +106,7 @@ func TestGuestQuoteForANewGuestReportsTheTierWithNoDiscount(t *testing.T) {
 func TestGuestQuoteWithoutDiscountsConfiguredIsUndiscounted(t *testing.T) {
 	service := NewPricingService(quoteStoreStub{quote: baseQuote()})
 	quote, _ := service.QuoteForGuest(context.Background(), uuid.New(), uuid.New(), stayDates())
-	if quote.DiscountCents != 0 || quote.TotalCents != 35000 {
+	if quote.DiscountCents != 0 || quote.TotalCents != 30000 {
 		t.Fatalf("got %+v", quote)
 	}
 }

@@ -17,13 +17,12 @@ type overlapHarness struct {
 	service *BookingService
 	store   *storeStub
 	details *detailStub
-	holds   *holdStub
 	guestID uuid.UUID
 	input   CreateBookingInput
 }
 
 func newOverlapHarness(others ...Detail) overlapHarness {
-	store, details, holds := &storeStub{}, &detailStub{}, &holdStub{}
+	store, details := &storeStub{}, &detailStub{}
 	guestID := uuid.New()
 	starts := time.Now().UTC().AddDate(0, 0, 20)
 	for index := range others {
@@ -35,21 +34,20 @@ func newOverlapHarness(others ...Detail) overlapHarness {
 		details.detail = others[0]
 	}
 	return overlapHarness{
-		service: newTestService(store).WithDetails(details).WithPayments(holds),
-		store:   store, details: details, holds: holds, guestID: guestID,
+		service: newTestService(store).WithDetails(details),
+		store:   store, details: details, guestID: guestID,
 		input: CreateBookingInput{ListingID: uuid.New(), StartsOn: starts, EndsOn: starts.AddDate(0, 0, 3)},
 	}
 }
 
-func trip(status Status, payment string) Detail {
-	return Detail{Booking: Booking{Status: status}, PaymentStatus: payment}
+func trip(status Status) Detail {
+	return Detail{Booking: Booking{Status: status}}
 }
 
 func TestASecondTripOnTheSameDatesIsRefusedAndNamesTheFirst(t *testing.T) {
 	for name, other := range map[string]Detail{
-		"waiting for a host": trip(StatusRequested, paymentAuthorized),
-		"approved":           trip(StatusPending, paymentAuthorized),
-		"confirmed and paid": trip(StatusConfirmed, paymentSucceeded),
+		"waiting for a host": trip(StatusRequested),
+		"confirmed":          trip(StatusConfirmed),
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newOverlapHarness(other)
@@ -59,40 +57,9 @@ func TestASecondTripOnTheSameDatesIsRefusedAndNamesTheFirst(t *testing.T) {
 				t.Fatalf("error = %v", err)
 			}
 			if h.store.created.GuestID != uuid.Nil || h.details.cancelled {
-				t.Fatal("nothing may be created or cancelled before the guest chooses")
+				t.Fatal("nothing may be created or cancelled while a trip overlaps")
 			}
 		})
-	}
-}
-
-func TestAnAbandonedCheckoutIsCancelledAndDoesNotBlock(t *testing.T) {
-	for name, payment := range map[string]string{"never reached payment": "", "card form left open": "pending", "card declined": "failed"} {
-		t.Run(name, func(t *testing.T) {
-			h := newOverlapHarness(trip(StatusRequested, payment))
-			if _, err := h.service.CreateBooking(context.Background(), h.guestID, h.input); err != nil {
-				t.Fatalf("error = %v", err)
-			}
-			if !h.details.cancelled || h.store.created.GuestID != h.guestID {
-				t.Fatalf("cancelled = %v, created = %v", h.details.cancelled, h.store.created.GuestID)
-			}
-		})
-	}
-}
-
-func TestARealTripBlocksBeforeAnyAbandonedCheckoutIsTouched(t *testing.T) {
-	h := newOverlapHarness(trip(StatusRequested, ""), trip(StatusConfirmed, paymentSucceeded))
-	_, err := h.service.CreateBooking(context.Background(), h.guestID, h.input)
-	if !errors.Is(err, ErrTripOverlaps) || h.details.cancelled {
-		t.Fatalf("error = %v, cancelled = %v", err, h.details.cancelled)
-	}
-}
-
-func TestNothingIsCreatedWhenTheOldCardHoldCannotBeReleased(t *testing.T) {
-	h := newOverlapHarness(trip(StatusRequested, "pending"))
-	h.holds.releaseErr = errors.New("stripe is down")
-	_, err := h.service.CreateBooking(context.Background(), h.guestID, h.input)
-	if !errors.Is(err, ErrReleaseFailed) || h.store.created.GuestID != uuid.Nil {
-		t.Fatalf("error = %v", err)
 	}
 }
 

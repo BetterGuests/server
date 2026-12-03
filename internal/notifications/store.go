@@ -84,12 +84,12 @@ func (store *PostgresNotificationStore) MarkAllRead(ctx context.Context, actorID
 
 func (store *PostgresNotificationStore) Journeys(ctx context.Context, after uuid.UUID, limit int) ([]Journey, error) {
 	rows, err := store.DB.Query(ctx,
-		`SELECT booking_id, listing_title, status, payment_status, guest_id, host_id, guest_name,
+		`SELECT booking_id, listing_title, status, guest_id, host_id, guest_name,
 		        starts_on, ends_on, check_in_time, check_out_time, time_zone,
 		        completed_at, checked_in_at, checked_out_at, has_arrival_guide,
 		        guest_reviewed, host_reviewed, guest_review_published, host_review_published,
 		        sent_notifications, posted_events,
-		        cancelled_by, cancellation_refund_cents, report_status, report_refund_cents,
+		        cancelled_by, report_status,
 		        app.booking_approved_at(booking_id)
 		 FROM app.stay_journey($1, $2)`, after, limit)
 	if err != nil {
@@ -100,12 +100,12 @@ func (store *PostgresNotificationStore) Journeys(ctx context.Context, after uuid
 	for rows.Next() {
 		var j Journey
 		if err := rows.Scan(
-			&j.BookingID, &j.ListingTitle, &j.Status, &j.PaymentStatus, &j.GuestID, &j.HostID, &j.GuestName,
+			&j.BookingID, &j.ListingTitle, &j.Status, &j.GuestID, &j.HostID, &j.GuestName,
 			&j.StartsOn, &j.EndsOn, &j.CheckInTime, &j.CheckOutTime, &j.TimeZone,
 			&j.CompletedAt, &j.CheckedInAt, &j.CheckedOutAt, &j.HasArrivalGuide,
 			&j.GuestReviewed, &j.HostReviewed, &j.GuestReviewPublished, &j.HostReviewPublished,
 			&j.SentNotifications, &j.PostedEvents,
-			&j.CancelledBy, &j.CancelRefundCents, &j.ReportStatus, &j.ReportRefundCents,
+			&j.CancelledBy, &j.ReportStatus,
 			&j.ApprovedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan journey: %w", err)
@@ -223,13 +223,12 @@ func (store *PostgresNotificationStore) EmailBooking(ctx context.Context, bookin
 	err := store.DB.QueryRow(ctx,
 		`SELECT listing_id, listing_title, city, region, address_line1, address_line2, postal_code,
 		        starts_on, ends_on, check_in_time, check_out_time, guest_name, host_name, is_host, status,
-		        nightly_price_cents, amount_cents, guest_fee_cents, currency,
-		        COALESCE(conversation_id, '00000000-0000-0000-0000-000000000000'::uuid), has_photo, cleaning_fee_cents
+		        nightly_price_cents,
+		        COALESCE(conversation_id, '00000000-0000-0000-0000-000000000000'::uuid), has_photo
 		 FROM app.email_booking($1, $2)`, bookingID, accountID).Scan(
 		&b.ListingID, &b.ListingTitle, &b.City, &b.Region, &b.AddressLine1, &b.AddressLine2, &b.PostalCode,
 		&b.StartsOn, &b.EndsOn, &b.CheckInTime, &b.CheckOutTime, &b.GuestName, &b.HostName, &b.IsHost, &b.Status,
-		&b.NightlyCents, &b.AmountCents, &b.GuestFeeCents, &b.Currency, &b.ConversationID, &b.HasPhoto,
-		&b.CleaningFeeCents)
+		&b.NightlyCents, &b.ConversationID, &b.HasPhoto)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return BookingDetails{}, false, nil
 	}

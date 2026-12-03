@@ -141,12 +141,11 @@ func attachUpcomingBookings(ctx context.Context, tx pgx.Tx, found []Ban) error {
 	}
 	rows, err := tx.Query(ctx,
 		`SELECT b.id, l.title, b.guest_id, l.host_id, to_char(b.starts_on, 'YYYY-MM-DD'), to_char(b.ends_on, 'YYYY-MM-DD'),
-		        b.status, CASE WHEN p.status = 'succeeded' THEN p.amount_cents ELSE 0 END
+		        b.status
 		 FROM app.bookings b
 		 JOIN app.listings l ON l.id = b.listing_id
-		 LEFT JOIN app.payments p ON p.booking_id = b.id
 		 WHERE (b.guest_id = ANY($1) OR l.host_id = ANY($1))
-		   AND b.status IN ('requested', 'pending', 'confirmed')
+		   AND b.status IN ('requested', 'confirmed')
 		   AND b.ends_on >= current_date
 		 ORDER BY b.starts_on, b.id`, banned)
 	if err != nil {
@@ -157,7 +156,7 @@ func attachUpcomingBookings(ctx context.Context, tx pgx.Tx, found []Ban) error {
 		var booking Booking
 		var guestID, hostID uuid.UUID
 		if err := rows.Scan(&booking.ID, &booking.ListingTitle, &guestID, &hostID,
-			&booking.StartsOn, &booking.EndsOn, &booking.Status, &booking.PaidCents); err != nil {
+			&booking.StartsOn, &booking.EndsOn, &booking.Status); err != nil {
 			return fmt.Errorf("scan upcoming booking: %w", err)
 		}
 		if index, ok := positions[guestID]; ok {

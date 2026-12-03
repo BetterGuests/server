@@ -79,7 +79,6 @@ func TestOnlyTheGuestOrHostCanSkipABookingAhead(t *testing.T) {
 		{testskip.StageArrival, stays.PhaseCheckInOpen},
 		{testskip.StageCheckout, stays.PhaseCheckInOpen},
 		{testskip.StageReviews, stays.PhaseCompleted},
-		{testskip.StagePayout, stays.PhaseCompleted},
 	} {
 		actor := guest
 		if step.stage == testskip.StageReviews {

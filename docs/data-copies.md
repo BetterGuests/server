@@ -61,8 +61,7 @@ A copy is safe when **both** of these hold:
 "#14" and "#15" are the pull requests that added the check. Before them,
 those rows could be written or moved onto a booking, listing or verification
 the user didn't own. The API never did this, but RLS is the backstop for API
-bugs. `TestMoneyBackWorkflowAgainstPostgres` (cashback) and
-`TestUpdatesCannotRepointCopiedColumns` (db) attack these cases directly.
+bugs. `TestUpdatesCannotRepointCopiedColumns` (db) attacks these cases directly.
 
 Rows written only by the migrator role (settlement, erasure and recheck jobs)
 aren't in this table: those jobs read the source in the same statement.

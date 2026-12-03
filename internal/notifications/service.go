@@ -41,7 +41,6 @@ func (service *NotificationService) MarkAllRead(ctx context.Context, actorID uui
 }
 
 type JourneyService struct {
-	payments  PaymentRecheck
 	store     JourneyStore
 	stays     StayCompleter
 	reviews   ReviewPublisher
@@ -73,11 +72,6 @@ func (service *JourneyService) WithLifecycle(stays StayCompleter, reviews Review
 
 func (service *JourneyService) WithUpkeep(upkeep BookingUpkeep) *JourneyService {
 	service.upkeep = upkeep
-	return service
-}
-
-func (service *JourneyService) WithPaymentRecheck(payments PaymentRecheck) *JourneyService {
-	service.payments = payments
 	return service
 }
 
@@ -123,22 +117,8 @@ func (service *JourneyService) Run(ctx context.Context) {
 
 func (service *JourneyService) Sweep(ctx context.Context) error {
 	var failures []error
-	if service.payments != nil {
-		if _, err := service.payments.RecheckUnconfirmed(ctx); err != nil {
-			failures = append(failures, err)
-		}
-		if _, err := service.payments.RecheckRefunds(ctx); err != nil {
-			failures = append(failures, err)
-		}
-	}
 	if service.upkeep != nil {
 		if _, err := service.upkeep.ExpireRequests(ctx); err != nil {
-			failures = append(failures, err)
-		}
-		if _, err := service.upkeep.ReleaseStrandedHolds(ctx); err != nil {
-			failures = append(failures, err)
-		}
-		if _, err := service.upkeep.SendPendingRefunds(ctx); err != nil {
 			failures = append(failures, err)
 		}
 	}
@@ -360,8 +340,6 @@ func emailPath(item PendingEmail) string {
 		return reportsPath
 	case kindUserReportFiled:
 		return userReportsPath
-	case kindPaymentDisputed:
-		return payoutsPath
 	case kindListingPaused, kindListingUnpaused:
 		if item.ForTeam {
 			return adminListingsPath
@@ -375,14 +353,8 @@ func emailPath(item PendingEmail) string {
 		return nativeReviewsPath
 	case KindBookingRequested:
 		return hostRequestsPath
-	case kindPhotosWaiting:
-		return photosWaitingPath
 	case KindReviewInvite:
 		return reviewPathPrefix + item.BookingID.String()
-	case kindPhotoRetake:
-		return tripPathPrefix + item.BookingID.String() + tasksPathSuffix
-	case KindPayoutSent, KindPayoutSetupNeeded, KindPayoutOnHold:
-		return hostPayoutsPath
 	case kindNewMessage:
 		if item.AsHost {
 			return hostMessagesPrefix + item.ConversationID.String()
@@ -484,16 +456,13 @@ func (p *planner) guestName() string {
 }
 
 func (p *planner) requested() {
-	if p.journey.PaymentStatus != paymentAuthorized {
-		return
-	}
 	p.alert(KindBookingRequested, p.journey.HostID, "New booking request",
 		fmt.Sprintf("%s wants to stay at %s, %s.", p.guestName(), p.journey.ListingTitle, p.dates()))
 }
 
 func (p *planner) declined() {
 	p.alert(KindBookingDeclined, p.journey.GuestID, "Request declined",
-		fmt.Sprintf("The host could not take your stay at %s, %s. You were not charged.", p.journey.ListingTitle, p.dates()))
+		fmt.Sprintf("The host could not take your stay at %s, %s.", p.journey.ListingTitle, p.dates()))
 }
 
 func (p *planner) cancelled() {
@@ -503,23 +472,19 @@ func (p *planner) cancelled() {
 		return
 	case cancelledByHost:
 		p.alert(KindBookingCancelled, p.journey.GuestID, "Your host cancelled",
-			fmt.Sprintf("The stay at %s, %s, is off. You are being refunded %s.", p.journey.ListingTitle, p.dates(), dollars(p.journey.CancelRefundCents)))
+			fmt.Sprintf("The stay at %s, %s, is off.", p.journey.ListingTitle, p.dates()))
 		p.note(KindBookingCancelled, "The host cancelled this booking.")
 		return
 	case cancelledByTeam:
-		money := "You were not charged."
-		if p.journey.CancelRefundCents > 0 {
-			money = fmt.Sprintf("You are being refunded %s.", dollars(p.journey.CancelRefundCents))
-		}
 		p.alert(KindBookingCancelled, p.journey.GuestID, "Booking cancelled",
-			fmt.Sprintf("Better Guests cancelled the stay at %s, %s. %s", p.journey.ListingTitle, p.dates(), money))
+			fmt.Sprintf("Better Guests cancelled the stay at %s, %s.", p.journey.ListingTitle, p.dates()))
 		p.alert(KindBookingCancelled, p.journey.HostID, "Booking cancelled",
 			fmt.Sprintf("Better Guests cancelled the stay at %s, %s.", p.journey.ListingTitle, p.dates()))
 		p.note(KindBookingCancelled, "Better Guests cancelled this booking.")
 		return
 	case cancelledByGuest:
 		p.alert(KindBookingCancelled, p.journey.GuestID, "Booking cancelled",
-			fmt.Sprintf("You cancelled %s, %s. Your refund is %s.", p.journey.ListingTitle, p.dates(), dollars(p.journey.CancelRefundCents)))
+			fmt.Sprintf("You cancelled %s, %s. ", p.journey.ListingTitle, p.dates()))
 		p.alert(KindBookingCancelled, p.journey.HostID, "Booking cancelled",
 			fmt.Sprintf("%s cancelled the stay at %s, %s.", p.guestName(), p.journey.ListingTitle, p.dates()))
 		p.note(KindBookingCancelled, "The guest cancelled this booking.")
@@ -534,7 +499,7 @@ func (p *planner) cancelled() {
 
 func (p *planner) expired() {
 	p.alert(KindBookingExpired, p.journey.GuestID, "Request expired",
-		fmt.Sprintf("The host did not answer in time for %s, %s. You were not charged.", p.journey.ListingTitle, p.dates()))
+		fmt.Sprintf("The host did not answer in time for %s, %s.", p.journey.ListingTitle, p.dates()))
 	if slices.Contains(p.journey.SentNotifications, sentKey(KindBookingRequested, p.journey.HostID)) {
 		p.alert(KindBookingExpired, p.journey.HostID, "Request expired",
 			fmt.Sprintf("The request from %s for %s, %s, ran out of time.", p.guestName(), p.journey.ListingTitle, p.dates()))
@@ -546,12 +511,12 @@ func (p *planner) problem() {
 	switch journey.ReportStatus {
 	case reportOpen:
 		p.alert(KindProblemReported, journey.HostID, "A problem was reported",
-			fmt.Sprintf("%s reported a problem at %s. Our team will review it, and your payout waits until then.", p.guestName(), journey.ListingTitle))
+			fmt.Sprintf("%s reported a problem at %s. Our team will review it.", p.guestName(), journey.ListingTitle))
 	case reportResolved:
 		p.alert(KindProblemResolved, journey.GuestID, "Your report was reviewed",
-			fmt.Sprintf("Refund for %s: %s.", journey.ListingTitle, dollars(journey.ReportRefundCents)))
+			fmt.Sprintf("Our team reviewed your report about %s.", journey.ListingTitle))
 		p.alert(KindProblemResolved, journey.HostID, "A report was reviewed",
-			fmt.Sprintf("Guest refund for %s: %s.", journey.ListingTitle, dollars(journey.ReportRefundCents)))
+			fmt.Sprintf("Our team reviewed a report about %s.", journey.ListingTitle))
 	}
 }
 

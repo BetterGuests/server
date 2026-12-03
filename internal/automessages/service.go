@@ -296,7 +296,7 @@ func readable(sealed Sealed, now time.Time) (bool, error) {
 	if sealed.ViewerIsHost {
 		return true, nil
 	}
-	if sealed.BookingStatus != statusConfirmed || sealed.PaymentStatus != paymentSucceeded || sealed.CheckedOutAt != nil {
+	if sealed.BookingStatus != statusConfirmed || sealed.CheckedOutAt != nil {
 		return false, nil
 	}
 	checkInAt, err := stays.Moment(sealed.StartsOn, sealed.Schedule.CheckInTime, sealed.Schedule.TimeZone)

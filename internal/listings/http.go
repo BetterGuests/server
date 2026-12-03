@@ -32,7 +32,6 @@ type MediaManager interface {
 	ReorderPhotos(ctx context.Context, hostID, listingID uuid.UUID, photoIDs []uuid.UUID) (Setup, error)
 	SetPrice(ctx context.Context, hostID, listingID uuid.UUID, nightlyCents int) (Setup, error)
 	SetRules(ctx context.Context, hostID, listingID uuid.UUID, rules []HouseRule) (Setup, error)
-	SetCleaningFee(ctx context.Context, hostID, listingID uuid.UUID, feeCents int) (Setup, error)
 	SetMinimumNights(ctx context.Context, hostID, listingID uuid.UUID, nights int) (Setup, error)
 }
 
@@ -69,7 +68,7 @@ func (handler *HTTPHandler) PublishListing(w http.ResponseWriter, r *http.Reques
 	case errors.Is(err, ErrListingNotFound):
 		writeListingError(w, http.StatusNotFound, "listing not found")
 	case errors.Is(err, ErrNotListingOwner), errors.Is(err, ErrVerificationRequired),
-		errors.Is(err, ErrPriceRequired), errors.Is(err, ErrPhotoRequired):
+		errors.Is(err, ErrPriceRequired), errors.Is(err, ErrPhotoRequired), errors.Is(err, ErrPmsRequired):
 		writeListingError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, ErrDuplicateListing):
 		writeListingError(w, http.StatusConflict, err.Error())
@@ -340,25 +339,6 @@ func (handler *HTTPHandler) SetPrice(w http.ResponseWriter, r *http.Request) {
 	writeMediaResult(w, http.StatusOK, setup, err)
 }
 
-func (handler *HTTPHandler) SetCleaningFee(w http.ResponseWriter, r *http.Request) {
-	hostID, listingID, ok := hostAndListing(w, r)
-	if !ok {
-		return
-	}
-	var request struct {
-		CleaningFeeCents *int `json:"cleaning_fee_cents"`
-	}
-	if !decodeMediaBody(w, r, &request) {
-		return
-	}
-	if request.CleaningFeeCents == nil {
-		writeListingError(w, http.StatusBadRequest, ErrInvalidCleaningFee.Error())
-		return
-	}
-	setup, err := handler.manager.SetCleaningFee(r.Context(), hostID, listingID, *request.CleaningFeeCents)
-	writeMediaResult(w, http.StatusOK, setup, err)
-}
-
 func (handler *HTTPHandler) SetMinimumNights(w http.ResponseWriter, r *http.Request) {
 	hostID, listingID, ok := hostAndListing(w, r)
 	if !ok {
@@ -423,12 +403,10 @@ func mediaErrorStatus(err error) int {
 		return http.StatusNotFound
 	case errors.Is(err, ErrNotListingOwner):
 		return http.StatusForbidden
-	case errors.Is(err, ErrPhotoAlreadyAdded), errors.Is(err, ErrTooManyPhotos), errors.Is(err, ErrLastPhoto),
-		errors.Is(err, ErrCleaningFeeNeedsChore):
+	case errors.Is(err, ErrPhotoAlreadyAdded), errors.Is(err, ErrTooManyPhotos), errors.Is(err, ErrLastPhoto):
 		return http.StatusConflict
 	case errors.Is(err, ErrPhotoRejected), errors.Is(err, ErrInvalidPhotoKey), errors.Is(err, ErrPhotoNotUploaded),
 		errors.Is(err, ErrInvalidPrice), errors.Is(err, ErrInvalidListing), errors.Is(err, ErrPhotoOrderMismatch),
-		errors.Is(err, ErrInvalidCleaningFee),
 		errors.Is(err, ErrInvalidMinimumNights):
 		return http.StatusBadRequest
 	case errors.Is(err, ErrPhotoNotAllowed), errors.Is(err, ErrPhotoTooLargeToCheck), errors.Is(err, ErrDuplicatePhoto):

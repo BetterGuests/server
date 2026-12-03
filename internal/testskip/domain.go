@@ -13,7 +13,6 @@ const (
 	StageArrival  Stage = "arrival"
 	StageCheckout Stage = "checkout"
 	StageReviews  Stage = "reviews"
-	StagePayout   Stage = "payout"
 )
 
 const (
@@ -22,7 +21,6 @@ const (
 	statusCompleted     = "completed"
 	defaultCheckOutTime = "11:00"
 	checkOutNotice      = 2 * time.Hour
-	daysUntilPayout     = 6
 	maxRequestBodyBytes = 1 << 10
 )
 

@@ -26,25 +26,14 @@ WITH feed AS (
 	 FROM app.bookings b JOIN app.listings l ON l.id = b.listing_id
 	 WHERE b.created_at > $1 ORDER BY b.created_at DESC LIMIT $3)
 	UNION ALL
-	(SELECT CASE p.status WHEN 'succeeded' THEN 'payment_succeeded'
-	                      WHEN 'authorized' THEN 'payment_held' ELSE 'payment_failed' END,
-	        COALESCE(p.last_event_at, p.updated_at), p.id, l.id,
-	        l.title, l.city, l.latitude, l.longitude, p.amount_cents, p.currency,
-	        p.guest_id, p.host_id, ''
-	 FROM app.payments p
-	 JOIN app.bookings b ON b.id = p.booking_id
-	 JOIN app.listings l ON l.id = b.listing_id
-	 WHERE p.status IN ('authorized', 'succeeded', 'failed') AND p.updated_at > $1
-	 ORDER BY p.updated_at DESC LIMIT $3)
-	UNION ALL
 	(SELECT 'booking_cancelled', c.created_at, c.booking_id, l.id,
-	        l.title, l.city, l.latitude, l.longitude, c.amount_cents, '',
+	        l.title, l.city, l.latitude, l.longitude, 0, '',
 	        c.guest_id, c.host_id, c.cancelled_by
 	 FROM app.booking_cancellations c JOIN app.listings l ON l.id = c.listing_id
 	 WHERE c.created_at > $1 ORDER BY c.created_at DESC LIMIT $3)
 	UNION ALL
 	(SELECT 'stay_reported', r.created_at, r.booking_id, l.id,
-	        l.title, l.city, l.latitude, l.longitude, r.amount_cents, '',
+	        l.title, l.city, l.latitude, l.longitude, 0, '',
 	        r.guest_id, r.host_id, r.status
 	 FROM app.stay_reports r
 	 JOIN app.bookings b ON b.id = r.booking_id

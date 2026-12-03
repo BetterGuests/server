@@ -22,12 +22,12 @@ func (store *PostgresPricingStore) Quote(ctx context.Context, listingID uuid.UUI
 	quote := Quote{Nights: []Night{}}
 	err := db.WithPublicTx(ctx, store.DB, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `
-			SELECT l.refundable_cleaning_fee_cents, l.currency,
+			SELECT l.currency,
 			       COALESCE((SELECT r.minimum_nights FROM app.listing_night_rates r WHERE r.listing_id = l.id AND r.night = $2), l.minimum_nights)
 			FROM app.listings l
 			WHERE l.id = $1 AND l.status = 'published' AND NOT app.listing_taken_down(l.id)`,
 			listingID, stay.From,
-		).Scan(&quote.CleaningFeeCents, &quote.Currency, &quote.MinimumNights)
+		).Scan(&quote.Currency, &quote.MinimumNights)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrListingNotFound
 		}
@@ -56,7 +56,7 @@ func (store *PostgresPricingStore) Quote(ctx context.Context, listingID uuid.UUI
 	if err != nil {
 		return Quote{}, err
 	}
-	quote.TotalCents = quote.StayCents + quote.CleaningFeeCents
+	quote.TotalCents = quote.StayCents
 	return quote, nil
 }
 

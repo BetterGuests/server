@@ -27,7 +27,7 @@ func TestAGuestLinkedToABannedAccountIsRefusedVaguelyAtApproval(t *testing.T) {
 func TestAnUnlinkedGuestIsApprovedAsBefore(t *testing.T) {
 	service, details, _, detail := approvalFixture()
 	service.WithLinkCheck(linkStub{})
-	if _, err := service.Approve(context.Background(), detail.HostID, detail.ID); err != nil || details.decidedTo != StatusPending {
+	if _, err := service.Approve(context.Background(), detail.HostID, detail.ID); err != nil || details.decidedTo != StatusConfirmed {
 		t.Fatalf("err = %v, decided %q", err, details.decidedTo)
 	}
 }

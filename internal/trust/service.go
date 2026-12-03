@@ -190,10 +190,7 @@ func (service *Service) evaluate(ctx context.Context, guestID, listingID uuid.UU
 		IDVerified: verification != nil, CompletedStays: account.CompletedStays, TeamRequiresID: account.TeamRequiresID,
 		SharedIdentifier: account.SharedIdentifier, LinkedToBan: account.LinkedToBan,
 		HostRequiresID: listing.RequiresID, Nights: nights,
-		// The guest pays exactly this: the nights, priced night by night as
-		// the booking will lock them, plus the cleaning fee. The host pays
-		// the platform fee; there are no guest fees or taxes.
-		TotalCents:     stayCents + listing.CleaningFeeCents,
+		TotalCents:     stayCents,
 		DaysUntilStart: daysBetween(today(service.now(), listing.TimeZone), startsOn),
 	}
 	return Evaluate(facts, service.limits), verification, nil

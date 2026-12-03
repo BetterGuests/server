@@ -9,7 +9,6 @@ import (
 
 	"github.com/BetterGuests/BetterGuests-Server/db/dbtest"
 	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
-	"github.com/BetterGuests/BetterGuests-Server/internal/payments"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -69,18 +68,11 @@ func TestAPriceChangeAfterTheRequestDoesNotChangeWhatTheGuestPays(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	quote, err := payments.NewPostgresPaymentStore(pool).QuoteBooking(ctx, guestID, booking.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if quote.NightlyPriceCents != 20000 {
-		t.Fatalf("quoted nightly price = %d, want the 20000 seen at request time", quote.NightlyPriceCents)
-	}
 	detail, err := store.Get(ctx, guestID, booking.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if detail.TotalCents != 40000 {
-		t.Fatalf("total = %d, want 40000", detail.TotalCents)
+	if detail.NightlyPriceCents != 20000 || detail.TotalCents != 40000 {
+		t.Fatalf("nightly = %d, total = %d, want the 20000 and 40000 seen at request time", detail.NightlyPriceCents, detail.TotalCents)
 	}
 }

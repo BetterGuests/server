@@ -32,11 +32,6 @@ const (
 	KindBookingExpired     Kind = "booking_expired"
 	KindProblemReported    Kind = "problem_reported"
 	KindProblemResolved    Kind = "problem_resolved"
-	KindPayoutSent         Kind = "payout_sent"
-	KindPayoutSetupNeeded  Kind = "payout_setup_needed"
-	KindPayoutOnHold       Kind = "payout_on_hold"
-	KindCashbackPaid       Kind = "cashback_paid"
-	KindCashbackEarned     Kind = "cashback_earned"
 )
 
 const (
@@ -47,18 +42,17 @@ const (
 )
 
 const (
-	statusRequested   = "requested"
-	statusDeclined    = "declined"
-	statusConfirmed   = "confirmed"
-	statusCancelled   = "cancelled"
-	statusCompleted   = "completed"
-	paymentAuthorized = "authorized"
-	cancelledByGuest  = "guest"
-	cancelledByHost   = "host"
-	cancelledByTeam   = "team"
-	cancelledExpired  = "expired"
-	reportOpen        = "open"
-	reportResolved    = "resolved"
+	statusRequested  = "requested"
+	statusDeclined   = "declined"
+	statusConfirmed  = "confirmed"
+	statusCancelled  = "cancelled"
+	statusCompleted  = "completed"
+	cancelledByGuest = "guest"
+	cancelledByHost  = "host"
+	cancelledByTeam  = "team"
+	cancelledExpired = "expired"
+	reportOpen       = "open"
+	reportResolved   = "resolved"
 )
 
 const (
@@ -70,8 +64,6 @@ const (
 	emailBatchSize       = 50
 	reportsPath          = "/admin/stay-reports"
 	userReportsPath      = "/admin/user-reports"
-	payoutsPath          = "/admin/payouts"
-	kindPaymentDisputed  = "payment_disputed"
 	adminListingsPath    = "/admin/listings"
 	hostingPath          = "/hosting"
 	verifyPath           = "/verify"
@@ -89,13 +81,10 @@ const (
 	kindListingUnpaused  = "listing_unpaused"
 	missingGuestName     = "Your guest"
 	dayLayout            = "Jan 2"
-	kindPhotosWaiting    = "photos_waiting"
-	kindPhotoRetake      = "photo_retake"
 	kindNewMessage       = "new_message"
 	categoryReminders    = "reminders"
 	categoryMessages     = "messages"
 	categoryPicks        = "picks"
-	hostPayoutsPath      = "/hosting/payouts"
 	browsePath           = "/map"
 	listingPathPrefix    = "/stays/"
 	picksBatchSize       = 20
@@ -114,11 +103,9 @@ const (
 	usdCurrency          = "usd"
 	deadLinkPage         = "<h1>This link does not work.</h1><p>Open the newest email and try again.</p>"
 	hostRequestsPath     = "/hosting/requests"
-	photosWaitingPath    = "/hosting/reviews-waiting"
 	guestMessagesPrefix  = "/messages/"
 	hostMessagesPrefix   = "/hosting/messages/"
 	reviewPathPrefix     = "/reviews/"
-	tasksPathSuffix      = "/tasks"
 )
 
 type Notification struct {
@@ -141,7 +128,6 @@ type Journey struct {
 	BookingID            uuid.UUID
 	ListingTitle         string
 	Status               string
-	PaymentStatus        string
 	GuestID              uuid.UUID
 	HostID               uuid.UUID
 	GuestName            string
@@ -162,9 +148,7 @@ type Journey struct {
 	SentNotifications    []string
 	PostedEvents         []string
 	CancelledBy          string
-	CancelRefundCents    int
 	ReportStatus         string
-	ReportRefundCents    int
 }
 
 type Alert struct {
@@ -271,35 +255,25 @@ type Email struct {
 	UnsubscribeURL string
 }
 
-const (
-	cleaningFeeLabel     = "Cleaning fee"
-	guestCleaningFeeNote = "Get the cleaning fee back by sending a photo of each chore after checkout. Your host can reject a photo and keep that share."
-	hostCleaningFeeNote  = "Your guest gets the cleaning fee back for each chore photo you do not reject. You keep the rest, less our fee on what you keep."
-)
-
 type BookingDetails struct {
-	ListingID        uuid.UUID
-	ListingTitle     string
-	City             string
-	Region           string
-	AddressLine1     string
-	AddressLine2     string
-	PostalCode       string
-	StartsOn         time.Time
-	EndsOn           time.Time
-	CheckInTime      string
-	CheckOutTime     string
-	GuestName        string
-	HostName         string
-	IsHost           bool
-	Status           string
-	NightlyCents     int
-	AmountCents      int
-	GuestFeeCents    int
-	CleaningFeeCents int
-	Currency         string
-	ConversationID   uuid.UUID
-	HasPhoto         bool
+	ListingID      uuid.UUID
+	ListingTitle   string
+	City           string
+	Region         string
+	AddressLine1   string
+	AddressLine2   string
+	PostalCode     string
+	StartsOn       time.Time
+	EndsOn         time.Time
+	CheckInTime    string
+	CheckOutTime   string
+	GuestName      string
+	HostName       string
+	IsHost         bool
+	Status         string
+	NightlyCents   int
+	ConversationID uuid.UUID
+	HasPhoto       bool
 }
 
 type BookingReader interface {
@@ -317,8 +291,6 @@ type letter struct {
 	Primary        letterLink
 	Secondary      letterLink
 	Facts          []letterFact
-	Money          []letterLine
-	MoneyNote      string
 	StepsTitle     string
 	Steps          []letterStep
 	Cards          []letterCard
@@ -356,12 +328,6 @@ type letterFact struct {
 	Label string
 	Value string
 	Link  letterLink
-}
-
-type letterLine struct {
-	Label  string
-	Amount string
-	Strong bool
 }
 
 type letterStep struct {
@@ -440,15 +406,8 @@ type AutomaticMessages interface {
 	SendDue(ctx context.Context) (int, error)
 }
 
-type PaymentRecheck interface {
-	RecheckUnconfirmed(ctx context.Context) (int, error)
-	RecheckRefunds(ctx context.Context) (int, error)
-}
-
 type BookingUpkeep interface {
 	ExpireRequests(ctx context.Context) (int, error)
-	ReleaseStrandedHolds(ctx context.Context) (int, error)
-	SendPendingRefunds(ctx context.Context) (int, error)
 }
 
 type Publisher interface {

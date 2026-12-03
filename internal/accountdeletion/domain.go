@@ -11,12 +11,6 @@ import (
 type Reason string
 
 const (
-	ReasonPaymentOpen  Reason = "payment_open"
-	ReasonRefundFailed Reason = "refund_failed"
-	ReasonPayoutOwed   Reason = "payout_owed"
-)
-
-const (
 	closureBatch    = 50
 	closureInterval = 10 * time.Minute
 	blockedCode     = "account_deletion_blocked"
@@ -46,8 +40,7 @@ type Closure struct {
 }
 
 type hostedStay struct {
-	bookingID   uuid.UUID
-	refundCents int
+	bookingID uuid.UUID
 }
 
 type plan struct {
@@ -73,11 +66,7 @@ type SignIns interface {
 
 type Canceller interface {
 	Options(ctx context.Context, actorID, bookingID uuid.UUID) (cancellations.Options, error)
-	Cancel(ctx context.Context, actorID, bookingID uuid.UUID, expectedRefundCents int) (cancellations.Options, error)
-}
-
-type Payouts interface {
-	CanBePaid(ctx context.Context, hostID uuid.UUID) (bool, error)
+	Cancel(ctx context.Context, actorID, bookingID uuid.UUID) (cancellations.Options, error)
 }
 
 type IDData interface {
@@ -92,7 +81,6 @@ type Dependencies struct {
 	Store        Store
 	SignIns      SignIns
 	Canceller    Canceller
-	Payouts      Payouts
 	IDData       IDData
 	Disconnector Disconnector
 }

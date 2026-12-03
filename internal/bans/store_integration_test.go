@@ -14,28 +14,11 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/bookings"
 	"github.com/BetterGuests/BetterGuests-Server/internal/cancellations"
 	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
-	"github.com/BetterGuests/BetterGuests-Server/internal/notifications"
 	"github.com/BetterGuests/BetterGuests-Server/internal/proofs"
-	"github.com/BetterGuests/BetterGuests-Server/internal/settlements"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-type money struct {
-	refunded []cancellations.PendingRefund
-	released []uuid.UUID
-}
-
-func (log *money) Refund(_ context.Context, pending cancellations.PendingRefund) (cancellations.RefundResult, error) {
-	log.refunded = append(log.refunded, pending)
-	return cancellations.RefundResult{ID: "re_" + uuid.NewString(), Status: cancellations.RefundSucceeded}, nil
-}
-
-func (log *money) Release(_ context.Context, _, bookingID uuid.UUID) error {
-	log.released = append(log.released, bookingID)
-	return nil
-}
 
 type silent struct{}
 
@@ -52,7 +35,6 @@ type world struct {
 	service   *bans.BanService
 	cancel    *cancellations.CancellationService
 	bookings  *bookings.BookingService
-	money     *money
 	admin     uuid.UUID
 	host      uuid.UUID
 	listing   uuid.UUID
@@ -104,12 +86,12 @@ func newWorld(t *testing.T) *world {
 	}
 	t.Cleanup(func() { _ = superuser.Close(context.Background()) })
 
-	w := &world{t: t, ctx: ctx, pool: pool, superuser: superuser, money: &money{}}
+	w := &world{t: t, ctx: ctx, pool: pool, superuser: superuser}
 	w.admin, w.host = w.account(), w.account()
 	w.grantAdmin(w.admin)
 	w.store = bans.NewPostgresBanStore(pool)
 	w.service = bans.NewBanService(w.store, proofs.NewProofService(proofs.NewPostgresProofStore(pool), nil), silent{})
-	w.cancel = cancellations.NewCancellationService(cancellations.NewPostgresCancellationStore(pool), w.money, w.money, silent{})
+	w.cancel = cancellations.NewCancellationService(cancellations.NewPostgresCancellationStore(pool), silent{})
 	w.bookings = bookings.NewBookingService(bookings.NewPostgresBookingStore(pool))
 	listing, err := listings.NewListingService(listings.NewPostgresListingStore(pool)).CreateListing(ctx, w.host, listings.CreateListingInput{
 		Title: "Ban House", Description: "A complete listing used by the ban integration test.",
@@ -135,15 +117,13 @@ func (w *world) request(startsIn int) (uuid.UUID, uuid.UUID, error) {
 	return booking.ID, guest, err
 }
 
-func (w *world) book(startsIn int, status, payment string) (uuid.UUID, uuid.UUID) {
+func (w *world) book(startsIn int, status string) (uuid.UUID, uuid.UUID) {
 	w.t.Helper()
 	booking, guest, err := w.request(startsIn)
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	w.sql(`UPDATE app.bookings SET status = $2 WHERE id = $1`, booking, status)
-	w.sql(`INSERT INTO app.payments (id, booking_id, guest_id, host_id, stripe_payment_intent_id, amount_cents, currency, status)
-	       VALUES ($1, $2, $3, $4, $5, 40000, 'usd', $6)`, uuid.New(), booking, guest, w.host, "pi_"+uuid.NewString(), payment)
 	return booking, guest
 }
 
@@ -158,20 +138,6 @@ func (w *world) ban(accountID uuid.UUID) uuid.UUID {
 
 func (w *world) pausedBy() string {
 	return w.text(`SELECT COALESCE((SELECT paused_by FROM app.listing_suspensions WHERE listing_id = $1 AND lifted_at IS NULL), '')`, w.listing)
-}
-
-func (w *world) payoutAccountFor(booking uuid.UUID) (string, bool) {
-	w.t.Helper()
-	due, err := settlements.NewPostgresSettlementStore(w.pool).ListDue(w.ctx, time.Now().AddDate(0, 0, -60), time.Now(), 500)
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	for _, item := range due {
-		if item.BookingID == booking {
-			return item.HostAccountID, true
-		}
-	}
-	return "", false
 }
 
 func TestBanningAHostPausesListingsAndStopsBookingsUntilTheBanIsLifted(t *testing.T) {
@@ -230,20 +196,17 @@ func TestLiftingABanKeepsAPauseTheTeamMadeForAnotherReason(t *testing.T) {
 	}
 }
 
-func TestABanMovesNoMoneyUntilTheTeamCancelsABooking(t *testing.T) {
+func TestABanCancelsNothingUntilTheTeamCancelsABooking(t *testing.T) {
 	w := newWorld(t)
-	paid, paidGuest := w.book(20, "confirmed", "succeeded")
-	held, _ := w.book(30, "requested", "authorized")
-	underway, _ := w.book(40, "confirmed", "succeeded")
+	paid, paidGuest := w.book(20, "confirmed")
+	held, _ := w.book(30, "requested")
+	underway, _ := w.book(40, "confirmed")
 	w.sql(`UPDATE app.bookings SET starts_on = CURRENT_DATE - 1, ends_on = CURRENT_DATE + 2 WHERE id = $1`, underway)
 	if err := w.cancel.TeamCancel(w.ctx, w.admin, paid); !errors.Is(err, cancellations.ErrBookingNotFound) {
 		t.Fatalf("cancelled a booking with nobody banned: %v", err)
 	}
 
 	w.ban(w.host)
-	if len(w.money.refunded) != 0 || len(w.money.released) != 0 {
-		t.Fatalf("the ban moved money: %+v", w.money)
-	}
 	list, err := w.service.List(w.ctx, w.admin)
 	if err != nil {
 		t.Fatal(err)
@@ -259,17 +222,11 @@ func TestABanMovesNoMoneyUntilTheTeamCancelsABooking(t *testing.T) {
 	if err := w.cancel.TeamCancel(w.ctx, w.admin, paid); err != nil {
 		t.Fatalf("cancel the paid booking: %v", err)
 	}
-	if len(w.money.refunded) != 1 || w.money.refunded[0].AmountCents != 40000 || w.money.refunded[0].GuestID != paidGuest {
-		t.Fatalf("refunds = %+v", w.money.refunded)
-	}
-	if got := w.text(`SELECT cancelled_by || ' ' || refund_cents || ' ' || refund_status FROM app.booking_cancellations WHERE booking_id = $1`, paid); got != "team 40000 succeeded" {
+	if got := w.text(`SELECT cancelled_by FROM app.booking_cancellations WHERE booking_id = $1`, paid); got != "team" {
 		t.Fatalf("cancellation = %q", got)
 	}
 	if err := w.cancel.TeamCancel(w.ctx, w.admin, held); err != nil {
 		t.Fatalf("cancel the held request: %v", err)
-	}
-	if len(w.money.released) != 1 || w.money.released[0] != held || len(w.money.refunded) != 1 {
-		t.Fatalf("money = %+v", w.money)
 	}
 	for _, booking := range []uuid.UUID{paid, held} {
 		if got := w.text(`SELECT status FROM app.bookings WHERE id = $1`, booking); got != "cancelled" {
@@ -284,40 +241,9 @@ func TestABanMovesNoMoneyUntilTheTeamCancelsABooking(t *testing.T) {
 	}
 }
 
-func TestABannedHostsPayoutWaitsAndResumesAfterTheBanIsLifted(t *testing.T) {
-	w := newWorld(t)
-	booking, _ := w.book(10, "confirmed", "succeeded")
-	w.sql(`UPDATE app.bookings SET status = 'completed', completed_at = now() - interval '6 days', starts_on = CURRENT_DATE - 8, ends_on = CURRENT_DATE - 6 WHERE id = $1`, booking)
-	payoutAccount := "acct_" + uuid.NewString()
-	w.sql(`INSERT INTO app.host_payout_accounts (account_id, stripe_account_id) VALUES ($1, $2)`, w.host, payoutAccount)
-	if got, due := w.payoutAccountFor(booking); !due || got != payoutAccount {
-		t.Fatalf("before: %q %v", got, due)
-	}
-
-	banID := w.ban(w.host)
-	if got, due := w.payoutAccountFor(booking); !due || got != "" {
-		t.Fatalf("while banned the guest is still settled and the host has nowhere to be paid: %q %v", got, due)
-	}
-	w.sql(`INSERT INTO app.booking_settlements (id, booking_id, guest_id, host_id, fee_cents, cashback_cents, refund_due_cents, payout_cents, status)
-	       SELECT $1, $2, guest_id, host_id, 3230, 0, 0, 36770, 'awaiting_host' FROM app.payments WHERE booking_id = $2`, uuid.New(), booking)
-	if _, err := notifications.NewPostgresNotificationStore(w.pool).QueueTeamAlerts(w.ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got := w.text(`SELECT count(*)::text FROM app.notifications WHERE account_id = $1 AND kind = 'payout_setup_needed'`, w.host); got != "0" {
-		t.Fatalf("asked a banned host to set up payouts %s times", got)
-	}
-
-	if err := w.service.Lift(w.ctx, w.admin, banID); err != nil {
-		t.Fatal(err)
-	}
-	if got, due := w.payoutAccountFor(booking); !due || got != payoutAccount {
-		t.Fatalf("after lifting: %q %v", got, due)
-	}
-}
-
 func TestTheDatabaseKeepsABannedGuestFromBeingApprovedOrBooking(t *testing.T) {
 	w := newWorld(t)
-	booking, guest := w.book(20, "requested", "authorized")
+	booking, guest := w.book(20, "requested")
 	w.ban(guest)
 	store := bookings.NewPostgresBookingStore(w.pool)
 	if err := store.Decide(w.ctx, w.host, booking, bookings.StatusPending, "", time.Now()); err == nil {
@@ -363,7 +289,7 @@ func TestTheDatabaseOnlyLetsAdminsBanMembers(t *testing.T) {
 
 func TestTheTeamSeesOpenAndResolvedDisputesAndAPartyCannotDecide(t *testing.T) {
 	w := newWorld(t)
-	booking, guest := w.book(1, "confirmed", "succeeded")
+	booking, guest := w.book(1, "confirmed")
 	w.sql(`INSERT INTO app.account_names (account_id, display_name) VALUES ($1, 'Gil Guest')
 	       ON CONFLICT (account_id) DO UPDATE SET display_name = excluded.display_name`, guest)
 	w.sql(`UPDATE app.listings SET check_in_time = '00:00' WHERE id = $1`, w.listing)
@@ -394,14 +320,14 @@ func TestTheTeamSeesOpenAndResolvedDisputesAndAPartyCannotDecide(t *testing.T) {
 	if _, err := w.cancel.Resolve(w.ctx, w.host, booking, cancellations.Decision{}); !errors.Is(err, cancellations.ErrPartyToReport) {
 		t.Fatalf("party decision: %v", err)
 	}
-	if _, err := w.cancel.Resolve(w.ctx, w.admin, booking, cancellations.Decision{RefundCents: 10000, Note: "Sorry."}); err != nil {
+	if _, err := w.cancel.Resolve(w.ctx, w.admin, booking, cancellations.Decision{Note: "Sorry."}); err != nil {
 		t.Fatal(err)
 	}
 	if find(w.admin, cancellations.ReportOpen) != nil {
 		t.Fatal("still open")
 	}
 	closed := find(w.admin, cancellations.ReportResolved)
-	if closed == nil || closed.RefundCents != 10000 || closed.Note != "Sorry." || closed.ResolvedAt == nil {
+	if closed == nil || closed.Note != "Sorry." || closed.ResolvedAt == nil {
 		t.Fatalf("resolved = %+v", closed)
 	}
 }

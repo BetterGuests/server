@@ -18,11 +18,11 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/bookings"
 	"github.com/BetterGuests/BetterGuests-Server/internal/calendars"
 	"github.com/BetterGuests/BetterGuests-Server/internal/cancellations"
-	"github.com/BetterGuests/BetterGuests-Server/internal/cashback"
 	"github.com/BetterGuests/BetterGuests-Server/internal/compliance"
 	"github.com/BetterGuests/BetterGuests-Server/internal/email"
 	"github.com/BetterGuests/BetterGuests-Server/internal/feedback"
 	"github.com/BetterGuests/BetterGuests-Server/internal/guesttier"
+	"github.com/BetterGuests/BetterGuests-Server/internal/hostbilling"
 	"github.com/BetterGuests/BetterGuests-Server/internal/hostdiscounts"
 	"github.com/BetterGuests/BetterGuests-Server/internal/identityproxy"
 	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
@@ -30,7 +30,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/monitoring"
 	"github.com/BetterGuests/BetterGuests-Server/internal/nearby"
 	"github.com/BetterGuests/BetterGuests-Server/internal/notifications"
-	"github.com/BetterGuests/BetterGuests-Server/internal/payments"
+	"github.com/BetterGuests/BetterGuests-Server/internal/objectstore"
 	"github.com/BetterGuests/BetterGuests-Server/internal/pms"
 	"github.com/BetterGuests/BetterGuests-Server/internal/pricing"
 	"github.com/BetterGuests/BetterGuests-Server/internal/profiles"
@@ -43,7 +43,6 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/reviews"
 	"github.com/BetterGuests/BetterGuests-Server/internal/screening"
 	"github.com/BetterGuests/BetterGuests-Server/internal/searchassist"
-	"github.com/BetterGuests/BetterGuests-Server/internal/settlements"
 	"github.com/BetterGuests/BetterGuests-Server/internal/stays"
 	"github.com/BetterGuests/BetterGuests-Server/internal/teamevents"
 	"github.com/BetterGuests/BetterGuests-Server/internal/testskip"
@@ -128,11 +127,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		WithFocus(realtimeService)
 	realtimeService.WithFocusListener(messageService)
 
-	paymentConfig, err := payments.ConfigFromEnv()
-	if err != nil {
-		return routeDeps{}, fmt.Errorf("stripe configuration: %w", err)
-	}
-	timeSkip, err := buildTimeSkip(pool, stayService, paymentConfig.SecretKey)
+	timeSkip, err := buildTimeSkip(pool, stayService, hostbilling.SecretKeyFromEnv())
 	if err != nil {
 		return routeDeps{}, fmt.Errorf("time skip configuration: %w", err)
 	}
@@ -143,19 +138,11 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 	if timeSkip != nil {
 		slog.Warn("test shortcuts are limited by "+testskip.TestersVariable, "who", skipTesters.Describe())
 	}
-	stripeGateway := payments.NewStripeGateway(paymentConfig)
-	paymentStore := payments.NewPostgresPaymentStore(pool)
-	paymentService := payments.NewPaymentService(paymentStore, stripeGateway, stripeGateway, paymentConfig).
-		WithController(stripeGateway).
-		WithRefundReader(stripeGateway).
-		WithPublisher(tripPublisher)
 	cancellationService := cancellations.NewCancellationService(
 		cancellations.NewPostgresCancellationStore(pool),
-		cancellations.NewStripeGateway(paymentConfig.SecretKey),
-		paymentService,
 		tripPublisher,
 	)
-	journeyService.WithUpkeep(cancellationService).WithPaymentRecheck(paymentService).WithTeamAlerts(notificationStore)
+	journeyService.WithUpkeep(cancellationService).WithTeamAlerts(notificationStore)
 	mailConfig, mailEnabled, err := email.ConfigFromEnv()
 	if err != nil {
 		return routeDeps{}, fmt.Errorf("email configuration: %w", err)
@@ -176,14 +163,17 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 
 	guestTiers := guesttier.NewGuestTierService(guesttier.NewPostgresGuestTierStore(pool), currentVerifier)
 	guestDiscounts := hostdiscounts.NewHostDiscountService(hostdiscounts.NewPostgresHostDiscountStore(pool), guestTiers)
+	hostBillingService := hostbilling.NewService(hostbilling.NewPostgresStore(pool), hostbilling.NewStripeGateway(hostbilling.SecretKeyFromEnv()))
+	pmsConnections := pms.NewPostgresConnectionStore(pool)
+	cancellationService.WithHostFees(hostBillingService)
 	bookingStore := bookings.NewPostgresBookingStore(pool)
 	bookingService := bookings.NewBookingService(bookingStore).
 		WithDiscounts(guestDiscounts).
 		WithGuestTiers(guestTiers).
 		WithVerification(currentVerifier).
 		WithDetails(bookingStore).
+		WithHostFees(hostBillingService).
 		WithPublisher(tripPublisher).
-		WithPayments(paymentService).
 		WithBans(banStore)
 	trustService, err := buildTrust(pool, clerkPhones{accounts: accountStore, fetcher: nameFetcher}, currentVerifier)
 	if err != nil {
@@ -192,11 +182,10 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 	var trustHandler *trust.HTTPHandler
 	if trustService != nil {
 		bookingService.WithGate(trustService).WithLinkCheck(trustService)
-		paymentService.WithCardRecorder(trustService)
 		trustHandler = trust.NewHTTPHandler(trustService)
 	}
 
-	objectStore, err := cashback.NewObjectStoreFromEnv()
+	objectStore, err := objectstore.NewFromEnv()
 	if err != nil {
 		return routeDeps{}, fmt.Errorf("photo storage configuration: %w", err)
 	}
@@ -204,23 +193,6 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 	if listingPhotos != nil {
 		cancellationService.WithListingPhotos(listingPhotos)
 	}
-	cashbackService := cashback.NewCashbackService(
-		cashback.NewPostgresCashbackStore(pool),
-		verificationStore,
-		objectStore,
-	)
-
-	settlementConfig, err := settlements.ConfigFromEnv()
-	if err != nil {
-		return routeDeps{}, fmt.Errorf("settlement configuration: %w", err)
-	}
-	payoutService := settlements.NewPayoutService(
-		settlements.NewPostgresSettlementStore(pool),
-		settlements.NewStripeGateway(paymentConfig.SecretKey),
-		accountEmails{accounts: accountStore, fetcher: nameFetcher},
-		settlementConfig,
-	).WithMoney(settlements.NewStripeGateway(paymentConfig.SecretKey)).
-		WithStays(settlements.NewPostgresSettlementStore(pool))
 
 	listingStore := listings.NewPostgresListingStore(pool)
 	purgeDays, err := listings.PurgeDaysFrom(os.Getenv)
@@ -235,6 +207,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 	listingService := listings.NewListingService(listingStore).
 		WithTimeZones(timeZoneService).
 		WithPublishing(listingStore, currentVerifier).
+		WithPmsRequirement(pmsConnections).
 		WithMedia(listingStore, listingPhotos)
 	if config, enabled := screening.ConfigFromLookup(os.Getenv); enabled {
 		listingService.WithScreening(screening.NewScreeningService(config))
@@ -242,7 +215,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		slog.Warn("listing photos are not screened: ANTHROPIC_API_KEY is not set")
 	}
 
-	importService, signInService, err := buildPropertyImport(listingStore, listingService)
+	importService, signInService, err := buildPropertyImport(listingStore, listingService, pmsConnections)
 	if err != nil {
 		return routeDeps{}, fmt.Errorf("property system configuration: %w", err)
 	}
@@ -272,13 +245,9 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		return routeDeps{}, fmt.Errorf("clerk configuration: %w", err)
 	}
 	accountDeletionService := accountdeletion.NewAccountDeletionService(accountdeletion.Dependencies{
-		Store:     deletionStore,
-		SignIns:   clerkSignIns{accountRemover},
-		Canceller: cancellationService,
-		Payouts: hostPayouts{
-			accounts: settlements.NewPostgresSettlementStore(pool),
-			gateway:  settlements.NewStripeGateway(paymentConfig.SecretKey),
-		},
+		Store:        deletionStore,
+		SignIns:      clerkSignIns{accountRemover},
+		Canceller:    cancellationService,
 		IDData:       idData{deletionService},
 		Disconnector: realtimeService,
 	})
@@ -310,18 +279,8 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		messages: messages.NewHTTPHandler(messageService, messageService, messageService),
 		realtime: realtime.NewHTTPHandler(realtimeService, authService, origins).
 			WithReceiver(messages.TypingEventKind, messages.NewTypingReceiver(messageService)),
-		cashback: cashback.NewHTTPHandler(cashbackService, cashbackService, cashbackService, cashbackService, cashbackService).
-			WithPlans(cashbackService),
 		verification: verification.NewHTTPHandler(verificationStore, deletionService),
-		payments:     payments.NewHTTPHandler(paymentService, paymentService),
-		payouts: settlements.NewHTTPHandler(payoutService, payoutService).
-			WithActivity(payoutService).
-			WithStayPayouts(payoutService).
-			WithBlockedReviewer(settlements.NewSettlementReviewService(
-				settlements.NewPostgresSettlementStore(pool),
-				settlements.NewStripeGateway(paymentConfig.SecretKey),
-			)),
-		compliance: compliance.NewHTTPHandler(complianceService, complianceService, complianceService),
+		compliance:   compliance.NewHTTPHandler(complianceService, complianceService, complianceService),
 		profiles: profiles.NewHTTPHandler(profileService, profileService, profileService, profileService).
 			WithPublicProfiles(profiles.NewPublicProfileService(profileStore, currentVerifier)),
 		waitlist:      waitlist.NewHTTPHandler(waitlist.NewWaitlistService(waitlist.NewPostgresWaitlistStore(pool))),
@@ -336,18 +295,20 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		cancellations: cancellations.NewHTTPHandler(cancellationService, cancellationService).
 			WithListingDesk(cancellationService).
 			WithTeamCanceller(cancellationService),
-		userMap:      usermap.NewHTTPHandler(usermap.NewUserMapService(userDirectory, proofService)),
-		teamEvents:   teamevents.NewHTTPHandler(teamevents.NewTeamEventsService(teamevents.NewPostgresTeamEventsStore(pool), proofService)),
-		reports:      reports.NewHTTPHandler(reportService, reportService),
-		calendars:    calendars.NewHTTPHandler(calendarService),
-		calendarSync: calendarService,
-		pms:          pms.NewHTTPHandler(importService).WithSignIns(signInService),
-		feedback:     feedback.NewHTTPHandler(feedbackService, feedbackService),
-		wishlists:    wishlists.NewHTTPHandler(wishlists.NewWishlistService(wishlists.NewPostgresWishlistStore(pool))),
-		timeSkip:     timeSkip,
-		idSkip:       buildIDSkip(pool, verificationStore, timeSkip != nil),
-		skipTesters:  skipTesters,
-		bans:         bans.NewHTTPHandler(bans.NewBanService(banStore, proofService, realtimeService)),
+		userMap:        usermap.NewHTTPHandler(usermap.NewUserMapService(userDirectory, proofService)),
+		teamEvents:     teamevents.NewHTTPHandler(teamevents.NewTeamEventsService(teamevents.NewPostgresTeamEventsStore(pool), proofService)),
+		reports:        reports.NewHTTPHandler(reportService, reportService),
+		calendars:      calendars.NewHTTPHandler(calendarService),
+		calendarSync:   calendarService,
+		pms:            pms.NewHTTPHandler(importService).WithSignIns(signInService).WithConnectionCheck(pmsConnections),
+		hostBilling:    hostbilling.NewHTTPHandler(hostBillingService),
+		hostBillingJob: hostBillingService,
+		feedback:       feedback.NewHTTPHandler(feedbackService, feedbackService),
+		wishlists:      wishlists.NewHTTPHandler(wishlists.NewWishlistService(wishlists.NewPostgresWishlistStore(pool))),
+		timeSkip:       timeSkip,
+		idSkip:         buildIDSkip(pool, verificationStore, timeSkip != nil),
+		skipTesters:    skipTesters,
+		bans:           bans.NewHTTPHandler(bans.NewBanService(banStore, proofService, realtimeService)),
 	}, nil
 }
 
@@ -368,7 +329,7 @@ func buildIDSkip(pool *pgxpool.Pool, passes testskip.PassRecorder, enabled bool)
 	return testskip.NewIDSkipHTTPHandler(testskip.NewIDSkipService(passes))
 }
 
-func buildPropertyImport(listingStore *listings.PostgresListingStore, listingService *listings.ListingService) (*pms.ImportService, *pms.SignInService, error) {
+func buildPropertyImport(listingStore *listings.PostgresListingStore, listingService *listings.ListingService, connections pms.ConnectionRecorder) (*pms.ImportService, *pms.SignInService, error) {
 	apps, err := pms.AppsFromLookup(os.Getenv)
 	if err != nil {
 		return nil, nil, err
@@ -384,7 +345,7 @@ func buildPropertyImport(listingStore *listings.PostgresListingStore, listingSer
 	for _, app := range apps {
 		sources[app.Provider] = app.Source
 	}
-	importer := pms.NewImportService(sources, listingStore, listingService, pms.NewWebPhotoFetcher(publicweb.NewClient(photoDownloadDeadline))).WithSignIns(signIns)
+	importer := pms.NewImportService(sources, listingStore, listingService, pms.NewWebPhotoFetcher(publicweb.NewClient(photoDownloadDeadline))).WithSignIns(signIns).WithConnections(connections)
 	return importer, signIns, nil
 }
 
@@ -469,9 +430,9 @@ type objectRemover interface {
 	Remove(ctx context.Context, key string) error
 }
 
-type bannerObjects struct{ store cashback.ObjectStore }
+type bannerObjects struct{ store objectstore.Store }
 
-func bannerObjectsFrom(store cashback.ObjectStore) profiles.ObjectStore {
+func bannerObjectsFrom(store objectstore.Store) profiles.ObjectStore {
 	if store == nil {
 		return nil
 	}
@@ -502,9 +463,9 @@ func (objects bannerObjects) Remove(ctx context.Context, key string) error {
 	return remover.Remove(ctx, key)
 }
 
-type proofObjects struct{ store cashback.ObjectStore }
+type proofObjects struct{ store objectstore.Store }
 
-func proofObjectsFrom(store cashback.ObjectStore) proofs.ObjectStore {
+func proofObjectsFrom(store objectstore.Store) proofs.ObjectStore {
 	if store == nil {
 		return nil
 	}
@@ -544,7 +505,7 @@ type cacheableDownloader interface {
 	PresignCacheableDownload(ctx context.Context, key string, expires time.Duration) (string, error)
 }
 
-type cacheableDownloads struct{ store cashback.ObjectStore }
+type cacheableDownloads struct{ store objectstore.Store }
 
 func (downloads cacheableDownloads) PresignDownload(ctx context.Context, key string, expires time.Duration) (string, error) {
 	if cacheable, ok := downloads.store.(cacheableDownloader); ok {
@@ -554,11 +515,11 @@ func (downloads cacheableDownloads) PresignDownload(ctx context.Context, key str
 }
 
 type listingObjects struct {
-	store     cashback.ObjectStore
+	store     objectstore.Store
 	downloads *listings.ReusedPhotoSigner
 }
 
-func listingObjectsFrom(store cashback.ObjectStore) listings.PhotoObjects {
+func listingObjectsFrom(store objectstore.Store) listings.PhotoObjects {
 	if store == nil {
 		return nil
 	}
@@ -605,24 +566,8 @@ func (objects listingObjects) Remove(ctx context.Context, key string) error {
 	return remover.Remove(ctx, key)
 }
 
-func buildSettlementService(pool *pgxpool.Pool) (*settlements.SettlementService, error) {
-	paymentConfig, err := payments.ConfigFromEnv()
-	if err != nil {
-		return nil, fmt.Errorf("stripe configuration: %w", err)
-	}
-	settlementConfig, err := settlements.ConfigFromEnv()
-	if err != nil {
-		return nil, fmt.Errorf("settlement configuration: %w", err)
-	}
-	return settlements.NewSettlementService(
-		settlements.NewPostgresSettlementStore(pool),
-		settlements.NewStripeGateway(paymentConfig.SecretKey),
-		settlementConfig,
-	), nil
-}
-
 func buildDocumentRetention(pool *pgxpool.Pool) (*proofs.FileRetentionService, error) {
-	objectStore, err := cashback.NewObjectStoreFromEnv()
+	objectStore, err := objectstore.NewFromEnv()
 	if err != nil {
 		return nil, fmt.Errorf("document storage configuration: %w", err)
 	}
@@ -645,7 +590,7 @@ func buildProofScan(pool *pgxpool.Pool) *proofscan.Service {
 		slog.Warn("ownership documents are not scanned: OCR tools are missing", "missing", missing)
 		return nil
 	}
-	objectStore, err := cashback.NewObjectStoreFromEnv()
+	objectStore, err := objectstore.NewFromEnv()
 	if err != nil {
 		slog.Warn("ownership documents are not scanned: document storage is not configured", "error", err)
 		return nil

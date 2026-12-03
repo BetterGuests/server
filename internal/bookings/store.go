@@ -25,17 +25,15 @@ const detailColumns = `b.id, b.listing_id, b.guest_id, l.host_id, b.status, b.st
 	b.completed_at, b.decided_at, b.verification_id, b.created_at,
 	COALESCE(gn.display_name, ''), COALESCE(gn.avatar_url, ''), l.title, COALESCE(l.city, ''), COALESCE(l.region, ''),
 	COALESCE(l.host_name, ''), COALESCE(l.host_avatar_url, ''),
-	(b.ends_on - b.starts_on), COALESCE(b.nightly_price_cents, l.nightly_price_cents, 0), l.currency, COALESCE(p.status, ''),
-	COALESCE(p.amount_cents, 0),
+	(b.ends_on - b.starts_on), COALESCE(b.nightly_price_cents, l.nightly_price_cents, 0), l.currency,
 	EXISTS (SELECT 1 FROM app.listing_suspensions s WHERE s.listing_id = b.listing_id AND s.lifted_at IS NULL),
-	l.time_zone, COALESCE(b.decline_reason, ''), b.cleaning_fee_cents,
+	l.time_zone, COALESCE(b.decline_reason, ''),
 	COALESCE(b.stay_cents, (b.ends_on - b.starts_on) * COALESCE(b.nightly_price_cents, l.nightly_price_cents, 0)),
 	COALESCE(b.verification_level, ''), b.discount_percent, b.discount_cents`
 
 const detailFrom = `FROM app.bookings b
 	JOIN app.listings l ON l.id = b.listing_id
-	LEFT JOIN app.account_names gn ON gn.account_id = b.guest_id
-	LEFT JOIN app.payments p ON p.booking_id = b.id`
+	LEFT JOIN app.account_names gn ON gn.account_id = b.guest_id`
 
 type PostgresBookingStore struct{ DB *pgxpool.Pool }
 
@@ -51,9 +49,10 @@ func (store *PostgresBookingStore) ListingRules(ctx context.Context, actingUserI
 			       COALESCE((SELECT r.minimum_nights FROM app.listing_night_rates r WHERE r.listing_id = l.id AND r.night = $2), l.minimum_nights),
 			       (SELECT count(*) FROM app.bookings b
 			        WHERE b.guest_id = app.current_user_id() AND b.status = 'requested'
-			          AND NOT EXISTS (SELECT 1 FROM app.payments p WHERE p.booking_id = b.id AND p.status IN ('authorized', 'succeeded')))
+			       ),
+			       app.host_billing_on_hold(l.host_id)
 			FROM app.listings l WHERE l.id = $1`, listingID, arrival,
-		).Scan(&rules.TimeZone, &rules.MinimumNights, &rules.UnpaidRequests)
+		).Scan(&rules.TimeZone, &rules.MinimumNights, &rules.OpenRequests, &rules.HostBillingHold)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ListingRules{}, ErrListingPaused
@@ -90,7 +89,7 @@ func (store *PostgresBookingStore) Create(ctx context.Context, actingUserID stri
 			ctx,
 			`INSERT INTO app.bookings (id, listing_id, guest_id, status, starts_on, ends_on, created_at, verification_id, verification_level, discount_percent)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), $10)
-			 RETURNING COALESCE(stay_cents, 0) + cleaning_fee_cents`,
+			 RETURNING COALESCE(stay_cents, 0)`,
 			booking.ID,
 			booking.ListingID,
 			booking.GuestID,
@@ -138,19 +137,19 @@ func (store *PostgresBookingStore) Get(ctx context.Context, actorID, bookingID u
 }
 
 func (store *PostgresBookingStore) ListForGuest(ctx context.Context, guestID uuid.UUID) ([]Detail, error) {
-	return store.list(ctx, guestID, `WHERE b.guest_id = $1 AND NOT (b.status = 'requested' AND COALESCE(p.status, '') NOT IN ('authorized', 'succeeded')) ORDER BY b.starts_on DESC, b.created_at DESC LIMIT $2`)
+	return store.list(ctx, guestID, `WHERE b.guest_id = $1 ORDER BY b.starts_on DESC, b.created_at DESC LIMIT $2`)
 }
 
 func (store *PostgresBookingStore) ListOverlapping(ctx context.Context, guestID uuid.UUID, startsOn, endsOn time.Time) ([]Detail, error) {
-	return store.list(ctx, guestID, `WHERE b.guest_id = $1 AND b.status IN ('requested', 'pending', 'confirmed') AND daterange(b.starts_on, b.ends_on, '[)') && daterange($3, $4, '[)') ORDER BY b.starts_on, b.created_at LIMIT $2`, startsOn, endsOn)
+	return store.list(ctx, guestID, `WHERE b.guest_id = $1 AND b.status IN ('requested', 'confirmed') AND daterange(b.starts_on, b.ends_on, '[)') && daterange($3, $4, '[)') ORDER BY b.starts_on, b.created_at LIMIT $2`, startsOn, endsOn)
 }
 
 func (store *PostgresBookingStore) ListForHost(ctx context.Context, hostID uuid.UUID) ([]Detail, error) {
-	return store.list(ctx, hostID, `WHERE l.host_id = $1 AND b.ends_on >= CURRENT_DATE - 31 AND (b.status IN ('pending', 'confirmed', 'completed') OR (b.status = 'requested' AND p.status = 'authorized')) ORDER BY b.starts_on ASC, b.created_at ASC LIMIT $2`)
+	return store.list(ctx, hostID, `WHERE l.host_id = $1 AND b.ends_on >= CURRENT_DATE - 31 AND b.status IN ('confirmed', 'completed') ORDER BY b.starts_on ASC, b.created_at ASC LIMIT $2`)
 }
 
 func (store *PostgresBookingStore) ListRequestsForHost(ctx context.Context, hostID uuid.UUID) ([]Detail, error) {
-	return store.list(ctx, hostID, `WHERE l.host_id = $1 AND b.status = 'requested' AND p.status = 'authorized' ORDER BY b.created_at ASC LIMIT $2`)
+	return store.list(ctx, hostID, `WHERE l.host_id = $1 AND b.status = 'requested' ORDER BY b.created_at ASC LIMIT $2`)
 }
 
 func (store *PostgresBookingStore) list(ctx context.Context, actorID uuid.UUID, clause string, extra ...any) ([]Detail, error) {
@@ -209,8 +208,7 @@ func (store *PostgresBookingStore) CancelByGuest(ctx context.Context, guestID, b
 	return db.WithUserTx(ctx, store.DB, guestID.String(), func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
 			`UPDATE app.bookings SET status = 'cancelled'
-			 WHERE id = $1 AND guest_id = $2 AND status IN ('requested', 'pending')
-			   AND NOT EXISTS (SELECT 1 FROM app.payments p WHERE p.booking_id = $1 AND p.status = 'succeeded')`,
+			 WHERE id = $1 AND guest_id = $2 AND status = 'requested'`,
 			bookingID, guestID)
 		if err != nil {
 			return fmt.Errorf("cancel booking: %w", err)
@@ -237,14 +235,13 @@ func missingOrConflict(ctx context.Context, tx pgx.Tx, conflict error, ownsQuery
 
 func scanDetail(row pgx.Row) (Detail, error) {
 	var detail Detail
-	var chargedCents int
 	err := row.Scan(
 		&detail.ID, &detail.ListingID, &detail.GuestID, &detail.HostID, &detail.Status, &detail.StartsOn, &detail.EndsOn,
 		&detail.CompletedAt, &detail.DecidedAt, &detail.VerificationID, &detail.CreatedAt,
 		&detail.GuestName, &detail.GuestAvatarURL, &detail.ListingTitle, &detail.ListingCity, &detail.ListingRegion,
 		&detail.HostName, &detail.HostAvatarURL,
-		&detail.Nights, &detail.NightlyPriceCents, &detail.Currency, &detail.PaymentStatus, &chargedCents,
-		&detail.ListingPaused, &detail.ListingTimeZone, &detail.DeclineReason, &detail.CleaningFeeCents,
+		&detail.Nights, &detail.NightlyPriceCents, &detail.Currency,
+		&detail.ListingPaused, &detail.ListingTimeZone, &detail.DeclineReason,
 		&detail.StayCents,
 		&detail.VerificationLevel, &detail.DiscountPercent, &detail.DiscountCents,
 	)
@@ -253,10 +250,7 @@ func scanDetail(row pgx.Row) (Detail, error) {
 	}
 	detail.GuestVerified = detail.VerificationID != nil
 	detail.StayBeforeDiscountCents = detail.StayCents + detail.DiscountCents
-	detail.TotalCents = detail.StayCents + detail.CleaningFeeCents
-	if chargedCents > 0 {
-		detail.TotalCents = chargedCents
-	}
+	detail.TotalCents = detail.StayCents
 	return detail, nil
 }
 

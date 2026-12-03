@@ -46,7 +46,6 @@ const (
 	timeOfDayLayout   = "15:04"
 	missingGuestName  = "there"
 	statusConfirmed   = "confirmed"
-	paymentSucceeded  = "succeeded"
 )
 
 type Input struct {
@@ -108,7 +107,6 @@ type Sealed struct {
 	Template      string
 	ViewerIsHost  bool
 	BookingStatus string
-	PaymentStatus string
 	StartsOn      time.Time
 	EndsOn        time.Time
 	Schedule      stays.Schedule

@@ -23,6 +23,7 @@ type ImportService struct {
 	writer       DraftWriter
 	photos       PhotoFetcher
 	passes       PassOpener
+	connections  ConnectionRecorder
 	photoSlots   chan struct{}
 	inBackground func(func())
 }
@@ -40,6 +41,11 @@ func NewImportService(sources map[ProviderName]Source, existing HostListings, wr
 
 func (service *ImportService) WithSignIns(passes PassOpener) *ImportService {
 	service.passes = passes
+	return service
+}
+
+func (service *ImportService) WithConnections(recorder ConnectionRecorder) *ImportService {
+	service.connections = recorder
 	return service
 }
 
@@ -203,6 +209,11 @@ func (service *ImportService) read(ctx context.Context, hostID uuid.UUID, provid
 	properties, err := source.Properties(ctx, credentials)
 	if err != nil {
 		return nil, fmt.Errorf("read %s properties: %w", provider, err)
+	}
+	if service.connections != nil {
+		if err := service.connections.Record(ctx, hostID, provider); err != nil {
+			slog.Warn("record property system connection", "host", hostID, "provider", provider, "error", err)
+		}
 	}
 	return properties[:min(len(properties), maxProperties)], nil
 }

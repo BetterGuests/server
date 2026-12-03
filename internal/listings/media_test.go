@@ -12,7 +12,6 @@ import (
 )
 
 type mediaStoreStub struct {
-	cleaningFee   int
 	minimumNights int
 	owner         uuid.UUID
 	setup         Setup
@@ -88,11 +87,6 @@ func (stub *mediaStoreStub) SetPrice(_ context.Context, _ string, _ uuid.UUID, n
 
 func (stub *mediaStoreStub) SetMinimumNights(_ context.Context, _ string, _ uuid.UUID, nights int) error {
 	stub.minimumNights = nights
-	return nil
-}
-
-func (stub *mediaStoreStub) SetCleaningFee(_ context.Context, _ string, _ uuid.UUID, feeCents int) error {
-	stub.cleaningFee = feeCents
 	return nil
 }
 
@@ -175,11 +169,10 @@ func TestPhotoUploadRefusesStrangersAndBadFiles(t *testing.T) {
 func TestOnlyThisListingsOwnUploadsCanBeAttached(t *testing.T) {
 	service, store, _, listingID := mediaHarness()
 	for name, key := range map[string]string{
-		"another listing":     ownKey(uuid.New()),
-		"a property proof":    "property-proofs/" + listingID.String() + "/" + uuid.NewString() + ".jpg",
-		"a guest chore photo": "cashback/" + uuid.NewString() + "/strip_beds/" + uuid.NewString() + ".jpg",
-		"path traversal":      photoKeyPrefix(listingID) + "../secret.jpg",
-		"empty":               "",
+		"another listing":  ownKey(uuid.New()),
+		"a property proof": "property-proofs/" + listingID.String() + "/" + uuid.NewString() + ".jpg",
+		"path traversal":   photoKeyPrefix(listingID) + "../secret.jpg",
+		"empty":            "",
 	} {
 		if _, err := service.AddPhoto(context.Background(), store.owner, listingID, key, ""); !errors.Is(err, ErrInvalidPhotoKey) {
 			t.Fatalf("%s: error = %v", name, err)

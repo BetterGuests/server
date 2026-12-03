@@ -27,9 +27,7 @@ const (
 )
 
 const (
-	BookingEventKind  = "booking"
-	paymentAuthorized = "authorized"
-	paymentSucceeded  = "succeeded"
+	BookingEventKind = "booking"
 
 	MaxDeclineReasonLength = 500
 )
@@ -70,10 +68,8 @@ type Detail struct {
 	DiscountCents           int       `json:"discount_cents"`
 	StayBeforeDiscountCents int       `json:"stay_before_discount_cents"`
 	GuestTier               string    `json:"guest_tier,omitempty"`
-	CleaningFeeCents        int       `json:"cleaning_fee_cents"`
 	TotalCents              int       `json:"total_cents"`
 	Currency                string    `json:"currency"`
-	PaymentStatus           string    `json:"payment_status,omitempty"`
 	ListingPaused           bool      `json:"-"`
 	ListingTimeZone         string    `json:"-"`
 	DeclineReason           string    `json:"decline_reason,omitempty"`
@@ -119,18 +115,14 @@ type BanChecker interface {
 	IsBanned(ctx context.Context, accountID uuid.UUID) (bool, error)
 }
 
-type PaymentHold interface {
-	Capture(ctx context.Context, actorID, bookingID uuid.UUID) error
-	Release(ctx context.Context, actorID, bookingID uuid.UUID) error
-}
-
 type ListingRules struct {
-	TimeZone       string
-	MinimumNights  int
-	UnpaidRequests int
+	TimeZone        string
+	MinimumNights   int
+	OpenRequests    int
+	HostBillingHold bool
 }
 
 const (
-	MaxDaysAhead      = 365
-	MaxUnpaidRequests = 5
+	MaxDaysAhead    = 365
+	MaxOpenRequests = 5
 )

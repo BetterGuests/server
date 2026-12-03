@@ -18,10 +18,10 @@ import (
 	"time"
 
 	"github.com/BetterGuests/BetterGuests-Server/db"
-	"github.com/BetterGuests/BetterGuests-Server/internal/cashback"
 	"github.com/BetterGuests/BetterGuests-Server/internal/facematch"
 	"github.com/BetterGuests/BetterGuests-Server/internal/identity"
 	"github.com/BetterGuests/BetterGuests-Server/internal/logging"
+	"github.com/BetterGuests/BetterGuests-Server/internal/objectstore"
 )
 
 const (
@@ -126,7 +126,7 @@ func run() error {
 			return err
 		}
 	}
-	storageConfig, enabled, err := cashback.StorageConfigFromLookup(prefixed)
+	storageConfig, enabled, err := objectstore.ConfigFromLookup(prefixed)
 	if err != nil {
 		return fmt.Errorf("document bucket: %w", err)
 	}
@@ -136,7 +136,7 @@ func run() error {
 	if storageConfig.Bucket == os.Getenv("S3_BUCKET") {
 		return errors.New("IDENTITY_S3_BUCKET must be a separate private bucket, not the listing-photo bucket")
 	}
-	objects, err := cashback.NewS3ObjectStore(storageConfig)
+	objects, err := objectstore.NewS3Store(storageConfig)
 	if err != nil {
 		return err
 	}

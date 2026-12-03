@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BetterGuests/BetterGuests-Server/internal/cashback"
+	"github.com/BetterGuests/BetterGuests-Server/internal/objectstore"
 )
 
 type cacheableStoreStub struct {
-	cashback.ObjectStore
+	objectstore.Store
 	signed int
 }
 

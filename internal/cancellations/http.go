@@ -101,13 +101,7 @@ func (handler *HTTPHandler) Cancel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var body struct {
-		RefundCents int `json:"refund_cents"`
-	}
-	if !decode(w, r, &body) {
-		return
-	}
-	options, err := handler.canceller.Cancel(r.Context(), actorID, bookingID, body.RefundCents)
+	options, err := handler.canceller.Cancel(r.Context(), actorID, bookingID)
 	respond(w, options, err)
 }
 
@@ -212,7 +206,7 @@ func respond(w http.ResponseWriter, body any, err error) {
 		status, message = http.StatusNotFound, err.Error()
 	case errors.Is(err, ErrInvalidReport), errors.Is(err, ErrInvalidReason):
 		status, message = http.StatusBadRequest, err.Error()
-	case errors.Is(err, ErrNotCancellable), errors.Is(err, ErrRefundChanged), errors.Is(err, ErrReportClosed),
+	case errors.Is(err, ErrNotCancellable), errors.Is(err, ErrReportClosed),
 		errors.Is(err, ErrAlreadyReported), errors.Is(err, ErrAlreadyDecided),
 		errors.Is(err, ErrAlreadyPaused), errors.Is(err, ErrNotPaused),
 		errors.Is(err, ErrStayUnderway), errors.Is(err, ErrHostBanned):

@@ -1,3 +1,5 @@
 .env
 .clerk/
 internal/facematch/models/
+
+.env.identity

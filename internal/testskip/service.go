@@ -14,7 +14,7 @@ import (
 
 var (
 	ErrNotTestBooking   = errors.New("that booking cannot be skipped ahead")
-	ErrStageUnavailable = errors.New("the host has to approve and the payment has to clear before you can skip to that step")
+	ErrStageUnavailable = errors.New("the host has to confirm the booking before you can skip to that step")
 	ErrDatesTaken       = errors.New("another booking on this listing covers those dates, so use a different test listing")
 	ErrLiveKey          = errors.New(EnabledVariable + " only works with a Stripe test key")
 )
@@ -76,9 +76,9 @@ func (service *TimeSkipService) Skip(ctx context.Context, memberID, bookingID uu
 func stagesFor(status string) []Stage {
 	switch status {
 	case statusConfirmed:
-		return []Stage{StageArrival, StageCheckout, StageReviews, StagePayout}
+		return []Stage{StageArrival, StageCheckout, StageReviews}
 	case statusCompleted:
-		return []Stage{StageReviews, StagePayout}
+		return []Stage{StageReviews}
 	default:
 		return []Stage{}
 	}
@@ -102,9 +102,6 @@ func moveTo(stage Stage, booking Booking, now time.Time) (Move, error) {
 		move.CheckOutTime = closing.Format("15:04")
 	case StageReviews:
 		move.EndsOn = dateOf(local).AddDate(0, 0, -1)
-		move.StartsOn = move.EndsOn.AddDate(0, 0, -booking.Nights)
-	case StagePayout:
-		move.EndsOn = dateOf(local).AddDate(0, 0, -daysUntilPayout)
 		move.StartsOn = move.EndsOn.AddDate(0, 0, -booking.Nights)
 	default:
 		return Move{}, ErrStageUnavailable

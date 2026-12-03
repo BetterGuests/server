@@ -11,7 +11,7 @@ import (
 )
 
 var (
-	ErrBlocked     = errors.New("finish your open payments before deleting your account")
+	ErrBlocked     = errors.New("finish your open bookings before deleting your account")
 	ErrTurnedOff   = errors.New("deleting is turned off for your account, contact support")
 	ErrNoSuchLogin = errors.New("sign-in not found")
 )
@@ -48,7 +48,7 @@ func (service *AccountDeletionService) Delete(ctx context.Context, accountID uui
 		return planned.preview, ErrBlocked
 	}
 	for _, stay := range planned.cancel {
-		if _, err := service.deps.Canceller.Cancel(ctx, accountID, stay.bookingID, stay.refundCents); err != nil {
+		if _, err := service.deps.Canceller.Cancel(ctx, accountID, stay.bookingID); err != nil {
 			return Preview{}, fmt.Errorf("cancel hosted stay %s: %w", stay.bookingID, err)
 		}
 	}
@@ -84,18 +84,16 @@ func (service *AccountDeletionService) plan(ctx context.Context, accountID uuid.
 		return plan{}, err
 	}
 	var planned plan
-	cancelled := make(map[uuid.UUID]bool, len(ahead))
 	for _, bookingID := range ahead {
 		options, err := service.deps.Canceller.Options(ctx, accountID, bookingID)
 		if err != nil {
 			return plan{}, fmt.Errorf("read hosted stay %s: %w", bookingID, err)
 		}
 		if options.CanCancel {
-			planned.cancel = append(planned.cancel, hostedStay{bookingID: bookingID, refundCents: options.RefundCents})
-			cancelled[bookingID] = true
+			planned.cancel = append(planned.cancel, hostedStay{bookingID: bookingID})
 		}
 	}
-	blockers, err := service.blockers(ctx, accountID, cancelled)
+	blockers, err := service.blockers(ctx, accountID)
 	if err != nil {
 		return plan{}, err
 	}
@@ -112,32 +110,15 @@ func (service *AccountDeletionService) plan(ctx context.Context, accountID uuid.
 	return planned, nil
 }
 
-func (service *AccountDeletionService) blockers(ctx context.Context, accountID uuid.UUID, cancelled map[uuid.UUID]bool) ([]Blocker, error) {
+func (service *AccountDeletionService) blockers(ctx context.Context, accountID uuid.UUID) ([]Blocker, error) {
 	found, err := service.deps.Store.Blockers(ctx, accountID)
 	if err != nil {
 		return nil, err
 	}
-	blocking := []Blocker{}
-	var owed []Blocker
-	for _, blocker := range found {
-		switch {
-		case blocker.Reason != ReasonPayoutOwed:
-			blocking = append(blocking, blocker)
-		case !cancelled[blocker.BookingID]:
-			owed = append(owed, blocker)
-		}
+	if found == nil {
+		return []Blocker{}, nil
 	}
-	if len(owed) == 0 {
-		return blocking, nil
-	}
-	payable, err := service.deps.Payouts.CanBePaid(ctx, accountID)
-	if err != nil {
-		return nil, fmt.Errorf("check payout setup: %w", err)
-	}
-	if !payable {
-		blocking = append(blocking, owed...)
-	}
-	return blocking, nil
+	return found, nil
 }
 
 func (service *AccountDeletionService) removeSignIn(ctx context.Context, closure Closure) {

@@ -92,15 +92,15 @@ func approvalFixture() (*BookingService, *detailStub, *publisherStub, Detail) {
 	return service, details, publisher, detail
 }
 
-func TestApproveMovesRequestToPayableAndTellsTheGuest(t *testing.T) {
+func TestApproveConfirmsTheRequestAndTellsTheGuest(t *testing.T) {
 	service, details, publisher, detail := approvalFixture()
 
 	approved, err := service.Approve(context.Background(), detail.HostID, detail.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if details.decidedTo != StatusPending || approved.Status != StatusPending {
-		t.Fatalf("approve stored %q and returned %q, want %q", details.decidedTo, approved.Status, StatusPending)
+	if details.decidedTo != StatusConfirmed || approved.Status != StatusConfirmed {
+		t.Fatalf("approve stored %q and returned %q, want %q", details.decidedTo, approved.Status, StatusConfirmed)
 	}
 	if len(publisher.events) != 1 || publisher.events[0].userID != detail.GuestID || publisher.events[0].kind != BookingEventKind {
 		t.Fatalf("expected one booking event for the guest, got %+v", publisher.events)
@@ -271,89 +271,30 @@ func TestGetBookingMapsMissingToNotFound(t *testing.T) {
 	}
 }
 
-type holdStub struct {
-	captured   int
-	released   int
-	captureErr error
-	releaseErr error
-}
-
-func (stub *holdStub) Capture(context.Context, uuid.UUID, uuid.UUID) error {
-	stub.captured++
-	return stub.captureErr
-}
-
-func (stub *holdStub) Release(context.Context, uuid.UUID, uuid.UUID) error {
-	stub.released++
-	return stub.releaseErr
-}
-
-func holdFixture(paymentStatus string) (*BookingService, *detailStub, *holdStub, Detail) {
-	service, details, _, _ := approvalFixture()
-	details.detail.PaymentStatus = paymentStatus
-	hold := &holdStub{}
-	return service.WithPayments(hold), details, hold, details.detail
-}
-
-func TestApproveCapturesTheHeldCard(t *testing.T) {
-	service, details, hold, detail := holdFixture("authorized")
+func TestApproveConfirmsTheRequest(t *testing.T) {
+	service, details, _, detail := approvalFixture()
 
 	if _, err := service.Approve(context.Background(), detail.HostID, detail.ID); err != nil {
 		t.Fatal(err)
 	}
-	if details.decidedTo != StatusPending || hold.captured != 1 {
-		t.Fatalf("decided = %q, captured = %d", details.decidedTo, hold.captured)
+	if details.decidedTo != StatusConfirmed {
+		t.Fatalf("decided = %q", details.decidedTo)
 	}
 }
 
 func TestApproveRefusesAHostWithoutACurrentID(t *testing.T) {
-	service, details, hold, detail := holdFixture("authorized")
+	service, details, _, detail := approvalFixture()
 	service.WithVerification(verificationStub{current: false})
 
 	_, err := service.Approve(context.Background(), detail.HostID, detail.ID)
 
-	if !errors.Is(err, ErrHostIDRequired) || details.decidedTo != "" || hold.captured != 0 {
-		t.Fatalf("error = %v, decided = %q, captured = %d", err, details.decidedTo, hold.captured)
-	}
-}
-
-func TestApproveRefusesARequestWithoutAHeldCard(t *testing.T) {
-	for _, status := range []string{"", "pending", "canceled", "failed"} {
-		service, details, hold, detail := holdFixture(status)
-
-		_, err := service.Approve(context.Background(), detail.HostID, detail.ID)
-
-		if !errors.Is(err, ErrPaymentNotAuthorized) {
-			t.Fatalf("payment %q: expected ErrPaymentNotAuthorized, got %v", status, err)
-		}
-		if details.decidedTo != "" || hold.captured != 0 {
-			t.Fatalf("payment %q: nothing may change without a held card", status)
-		}
-	}
-}
-
-func TestApproveCanBeRetriedAfterACaptureFailure(t *testing.T) {
-	service, details, hold, detail := holdFixture("authorized")
-	hold.captureErr = errors.New("stripe down")
-
-	if _, err := service.Approve(context.Background(), detail.HostID, detail.ID); !errors.Is(err, ErrCaptureFailed) {
-		t.Fatalf("expected ErrCaptureFailed, got %v", err)
-	}
-	if details.detail.Status != StatusPending {
-		t.Fatalf("booking must stay approved for a retry, is %q", details.detail.Status)
-	}
-
-	hold.captureErr = nil
-	if _, err := service.Approve(context.Background(), detail.HostID, detail.ID); err != nil {
-		t.Fatalf("retry failed: %v", err)
-	}
-	if hold.captured != 2 {
-		t.Fatalf("captured %d times, want 2", hold.captured)
+	if !errors.Is(err, ErrHostIDRequired) || details.decidedTo != "" {
+		t.Fatalf("error = %v, decided = %q", err, details.decidedTo)
 	}
 }
 
 func TestApproveByANonHostIsNotFound(t *testing.T) {
-	service, details, _, detail := holdFixture("authorized")
+	service, details, _, detail := approvalFixture()
 	details.detail.Role = RoleGuest
 
 	if _, err := service.Approve(context.Background(), detail.GuestID, detail.ID); !errors.Is(err, ErrBookingNotFound) {
@@ -361,29 +302,15 @@ func TestApproveByANonHostIsNotFound(t *testing.T) {
 	}
 }
 
-func TestDeclineAndCancelReleaseTheHeldCard(t *testing.T) {
-	declining, _, declined, request := holdFixture("authorized")
-	if _, err := declining.Decline(context.Background(), request.HostID, request.ID, ""); err != nil {
-		t.Fatal(err)
-	}
-	cancelling, _, cancelled, other := holdFixture("authorized")
-	if _, err := cancelling.Cancel(context.Background(), other.GuestID, other.ID); err != nil {
-		t.Fatal(err)
-	}
-	if declined.released != 1 || cancelled.released != 1 {
-		t.Fatalf("released %d and %d times, want 1 each", declined.released, cancelled.released)
-	}
-}
-
 func TestApproveRefusesAStayWhoseCheckInDateHasPassed(t *testing.T) {
-	service, details, hold, detail := holdFixture("authorized")
+	service, details, _, detail := approvalFixture()
 	details.detail.StartsOn = time.Date(2026, 5, 20, 0, 0, 0, 0, time.UTC)
 
 	if _, err := service.Approve(context.Background(), detail.HostID, detail.ID); !errors.Is(err, ErrStayAlreadyStarted) {
 		t.Fatalf("want already started, got %v", err)
 	}
-	if hold.captured != 0 || details.decidedTo != "" {
-		t.Fatalf("a past stay was charged or approved: %+v", hold)
+	if details.decidedTo != "" {
+		t.Fatal("a past stay was approved")
 	}
 }
 
@@ -399,7 +326,7 @@ func TestApproveGivesALateSameDayRequestOneHourPastTheListingsMidnight(t *testin
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			service, details, _, detail := holdFixture("authorized")
+			service, details, _, detail := approvalFixture()
 			service.now = func() time.Time { return test.now }
 			details.detail.StartsOn = time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC)
 			details.detail.ListingTimeZone = "America/Los_Angeles"
@@ -413,41 +340,6 @@ func TestApproveGivesALateSameDayRequestOneHourPastTheListingsMidnight(t *testin
 	}
 }
 
-func TestAChargedBookingCannotBeCancelled(t *testing.T) {
-	service, details, hold, detail := holdFixture("succeeded")
-	details.detail.Status = StatusPending
-
-	if _, err := service.Cancel(context.Background(), detail.GuestID, detail.ID); !errors.Is(err, ErrNotCancellable) {
-		t.Fatalf("want not cancellable, got %v", err)
-	}
-	if details.cancelled || hold.released != 0 {
-		t.Fatal("a paid booking was cancelled without a refund")
-	}
-}
-
-func TestABookingStaysOpenWhenTheCardCannotBeReleased(t *testing.T) {
-	service, details, hold, detail := holdFixture("authorized")
-	hold.releaseErr = errors.New("already captured")
-
-	if _, err := service.Cancel(context.Background(), detail.GuestID, detail.ID); !errors.Is(err, ErrReleaseFailed) {
-		t.Fatalf("want release failed, got %v", err)
-	}
-	if details.cancelled {
-		t.Fatal("cancelled while the guest may still be charged")
-	}
-}
-
-func TestSomeoneElseCannotCancelOrReleaseABooking(t *testing.T) {
-	service, details, hold, detail := holdFixture("authorized")
-
-	if _, err := service.Cancel(context.Background(), detail.HostID, detail.ID); !errors.Is(err, ErrBookingNotFound) {
-		t.Fatalf("want not found, got %v", err)
-	}
-	if details.cancelled || hold.released != 0 {
-		t.Fatal("the host released the guest's card through cancel")
-	}
-}
-
 type suspendedGuests map[uuid.UUID]bool
 
 func (banned suspendedGuests) IsBanned(_ context.Context, accountID uuid.UUID) (bool, error) {
@@ -455,7 +347,7 @@ func (banned suspendedGuests) IsBanned(_ context.Context, accountID uuid.UUID) (
 }
 
 func TestARequestFromABannedGuestCannotBeApprovedEvenOnARetry(t *testing.T) {
-	for _, status := range []Status{StatusRequested, StatusPending} {
+	for _, status := range []Status{StatusRequested, StatusConfirmed} {
 		service, details, publisher, detail := approvalFixture()
 		details.detail.Status = status
 		service.WithBans(suspendedGuests{detail.GuestID: true})
@@ -464,21 +356,5 @@ func TestARequestFromABannedGuestCannotBeApprovedEvenOnARetry(t *testing.T) {
 		if !errors.Is(err, ErrGuestBanned) || details.decidedTo != "" || len(publisher.events) != 0 {
 			t.Fatalf("%s: err=%v decided=%q events=%d", status, err, details.decidedTo, len(publisher.events))
 		}
-	}
-}
-
-type releasedHoldStub struct{ *holdStub }
-
-func (releasedHoldStub) Released(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
-	return true, nil
-}
-
-func TestApproveSaysTheHoldWasReleasedWhenTheGuestGotThereFirst(t *testing.T) {
-	service, _, hold, detail := holdFixture("authorized")
-	hold.captureErr = errors.New("payment intent is canceled")
-	service.WithPayments(releasedHoldStub{hold})
-
-	if _, err := service.Approve(context.Background(), detail.HostID, detail.ID); !errors.Is(err, ErrHoldReleased) {
-		t.Fatalf("expected ErrHoldReleased, got %v", err)
 	}
 }

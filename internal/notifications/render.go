@@ -7,9 +7,7 @@ import (
 	"html/template"
 	"net/url"
 	"strings"
-	"time"
 
-	"github.com/BetterGuests/BetterGuests-Server/internal/fees"
 	"github.com/google/uuid"
 )
 
@@ -52,7 +50,6 @@ func (service *MailService) letterFor(item PendingEmail, booking *BookingDetails
 		welcome(&content, *booking)
 	}
 	if item.Kind == KindBookingConfirmed || item.Kind == KindBookingRequested {
-		content.Money, content.MoneyNote = moneyFor(*booking)
 	}
 	return content
 }
@@ -68,10 +65,6 @@ func buttonLabel(item PendingEmail) string {
 		return "Reply"
 	case KindReviewInvite:
 		return "Write a review"
-	case kindPhotosWaiting:
-		return "Review photos"
-	case kindPhotoRetake:
-		return "Retake photo"
 	case kindIDExpiring, kindIdentityInReview, kindNativeIDResult:
 		return "Check your ID"
 	case kindNativeIDReview:
@@ -86,12 +79,6 @@ func buttonLabel(item PendingEmail) string {
 		return "See checkout steps"
 	case KindReviewPublished:
 		return "Read the review"
-	case KindPayoutSent, KindPayoutOnHold:
-		return "See payouts"
-	case KindPayoutSetupNeeded:
-		return "Set up payouts"
-	case KindCashbackPaid, KindCashbackEarned:
-		return "See your cashback"
 	}
 	return "View booking"
 }
@@ -221,57 +208,4 @@ func picksText(content letter) string {
 	}
 	lines = append(lines, "Stop these emails: "+content.UnsubscribeURL, strings.Join(content.PostalAddress, "\n"))
 	return strings.Join(lines, "\n\n")
-}
-
-func moneyFor(booking BookingDetails) ([]letterLine, string) {
-	if booking.AmountCents <= 0 || !strings.EqualFold(booking.Currency, usdCurrency) {
-		return nil, ""
-	}
-	stay := booking.AmountCents - booking.GuestFeeCents
-	nights := stay - booking.CleaningFeeCents
-	lines := []letterLine{{Label: nightsLabel(booking, nights), Amount: dollars(nights)}}
-	if booking.CleaningFeeCents > 0 {
-		lines = append(lines, letterLine{Label: cleaningFeeLabel, Amount: dollars(booking.CleaningFeeCents)})
-	}
-	if booking.GuestFeeCents > 0 {
-		lines = append(lines, letterLine{Label: "Service fee", Amount: dollars(booking.GuestFeeCents)})
-	}
-	if !booking.IsHost {
-		note := ""
-		if booking.CleaningFeeCents > 0 {
-			note = guestCleaningFeeNote
-		}
-		return append(lines, letterLine{Label: "Total (USD)", Amount: dollars(booking.AmountCents), Strong: true}), note
-	}
-	if booking.CleaningFeeCents > 0 {
-		return hostCleaningFeeLines(lines, booking, nights), hostCleaningFeeNote
-	}
-	fee := fees.HostShare(stay)
-	return append(lines,
-		letterLine{Label: "Guest pays", Amount: dollars(booking.AmountCents), Strong: true},
-		letterLine{Label: "Better Guests fee", Amount: "-" + dollars(fee+booking.GuestFeeCents)},
-		letterLine{Label: "You earn", Amount: dollars(stay - fee), Strong: true},
-	), "Any cashback your guest earns for chores comes out of this amount."
-}
-
-func hostCleaningFeeLines(lines []letterLine, booking BookingDetails, nightsCents int) []letterLine {
-	fee := fees.HostShare(nightsCents)
-	return append(lines,
-		letterLine{Label: "Guest pays", Amount: dollars(booking.AmountCents), Strong: true},
-		letterLine{Label: "Cleaning fee set aside for chores", Amount: "-" + dollars(booking.CleaningFeeCents)},
-		letterLine{Label: "Better Guests fee", Amount: "-" + dollars(fee+booking.GuestFeeCents)},
-		letterLine{Label: "You earn at least", Amount: dollars(nightsCents - fee), Strong: true},
-	)
-}
-
-func nightsLabel(booking BookingDetails, stayCents int) string {
-	nights := int(booking.EndsOn.Sub(booking.StartsOn) / (24 * time.Hour))
-	count := fmt.Sprintf("%d nights", nights)
-	if nights == 1 {
-		count = "1 night"
-	}
-	if booking.NightlyCents*nights != stayCents {
-		return count
-	}
-	return dollars(booking.NightlyCents) + " x " + count
 }
