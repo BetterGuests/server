@@ -114,15 +114,15 @@ func hostWithCard(store *fakeStore) uuid.UUID {
 	return hostID
 }
 
-func TestChargeIsFivePercentPlusThirtyCents(t *testing.T) {
+func TestChargeIsEightPercentPlusThirtyCents(t *testing.T) {
 	store, gateway := newFakeStore(), &fakeGateway{}
 	hostID := hostWithCard(store)
 	bookingID := uuid.New()
 	if err := NewService(store, gateway).Charge(context.Background(), hostID, bookingID, 40000, "usd"); err != nil {
 		t.Fatal(err)
 	}
-	if len(gateway.amounts) != 1 || gateway.amounts[0] != 2030 {
-		t.Fatalf("amounts = %v, want [2030]", gateway.amounts)
+	if len(gateway.amounts) != 1 || gateway.amounts[0] != 3230 {
+		t.Fatalf("amounts = %v, want [3230]", gateway.amounts)
 	}
 	if store.charges[bookingID].Status != StatusCharged {
 		t.Fatalf("status = %q", store.charges[bookingID].Status)
