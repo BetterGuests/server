@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/accountdeletion"
+	"github.com/BetterGuests/BetterGuests-Server/internal/agentapi"
 	"github.com/BetterGuests/BetterGuests-Server/internal/automessages"
 	"github.com/BetterGuests/BetterGuests-Server/internal/availability"
 	"github.com/BetterGuests/BetterGuests-Server/internal/bans"
@@ -114,7 +115,11 @@ func routes(deps routeDeps) http.Handler {
 	deps.mountCalendarExport(mux)
 	deps.mountEmailUnsubscribe(mux)
 	deps.mountAuthenticatedAPI(mux)
-	return withMiddleware(mux, deps.origins)
+	handler := withMiddleware(mux, deps.origins)
+	agent := agentapi.New()
+	agent.SetUpstream(handler)
+	mux.Handle("/mcp", agent)
+	return handler
 }
 
 func (deps routeDeps) mountVerification(mux *http.ServeMux) {
