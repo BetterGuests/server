@@ -28,6 +28,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/hostdiscounts"
 	"github.com/BetterGuests/BetterGuests-Server/internal/identityproxy"
 	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
+	"github.com/BetterGuests/BetterGuests-Server/internal/manualid"
 	"github.com/BetterGuests/BetterGuests-Server/internal/messages"
 	"github.com/BetterGuests/BetterGuests-Server/internal/monitoring"
 	"github.com/BetterGuests/BetterGuests-Server/internal/nearby"
@@ -323,6 +324,8 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		idSkip:         buildIDSkip(pool, verificationStore, timeSkip != nil),
 		skipTesters:    skipTesters,
 		bans:           bans.NewHTTPHandler(bans.NewBanService(banStore, proofService, realtimeService)),
+		manualID: manualid.NewHTTPHandler(manualid.NewService(manualid.NewPostgresStore(pool), verificationStore, proofService,
+			accountEmails{accounts: accountStore, fetcher: nameFetcher})),
 	}, nil
 }
 

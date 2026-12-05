@@ -19,6 +19,7 @@ import (
 	"github.com/BetterGuests/BetterGuests-Server/internal/hostdiscounts"
 	"github.com/BetterGuests/BetterGuests-Server/internal/identityproxy"
 	"github.com/BetterGuests/BetterGuests-Server/internal/listings"
+	"github.com/BetterGuests/BetterGuests-Server/internal/manualid"
 	"github.com/BetterGuests/BetterGuests-Server/internal/messages"
 	"github.com/BetterGuests/BetterGuests-Server/internal/middleware"
 	"github.com/BetterGuests/BetterGuests-Server/internal/nearby"
@@ -80,6 +81,7 @@ type routeDeps struct {
 	idSkip               *testskip.IDSkipHTTPHandler
 	skipTesters          testskip.Testers
 	bans                 *bans.HTTPHandler
+	manualID             *manualid.HTTPHandler
 	pms                  *pms.HTTPHandler
 	hostBilling          *hostbilling.HTTPHandler
 	hostBillingJob       *hostbilling.Service
@@ -342,6 +344,11 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.HandleFunc("GET /api/v1/admin/bans", deps.bans.List)
 	api.HandleFunc("POST /api/v1/admin/bans", deps.bans.Ban)
 	api.HandleFunc("POST /api/v1/admin/bans/{ban_id}/lift", deps.bans.Lift)
+	// New Hampshire and Rhode Island residents without a passport can ask the
+	// team for a live video ID check (internal/manualid).
+	api.Handle("POST /api/v1/identity/manual-check", perAccountFunc(manualIDBudget, deps.manualID.Ask))
+	api.HandleFunc("GET /api/v1/admin/identity/manual-checks", deps.manualID.Open)
+	api.HandleFunc("POST /api/v1/admin/identity/manual-checks/{account_id}/verify", deps.manualID.Verify)
 	api.HandleFunc("POST /api/v1/admin/bookings/{booking_id}/cancellation", deps.cancellations.TeamCancel)
 	api.HandleFunc("GET /api/v1/admin/listings", deps.cancellations.AdminListings)
 	api.HandleFunc("GET /api/v1/admin/listings/popular", deps.cancellations.PopularListings)

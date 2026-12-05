@@ -34,6 +34,7 @@ var (
 	stayReportBudget     = middleware.RateLimiterConfig{RequestsPerWindow: 10, Window: time.Hour}
 	userReportBudget     = middleware.RateLimiterConfig{RequestsPerWindow: 10, Window: time.Hour}
 	feedbackBudget       = middleware.RateLimiterConfig{RequestsPerWindow: 10, Window: time.Hour}
+	manualIDBudget       = middleware.RateLimiterConfig{RequestsPerWindow: 5, Window: time.Hour}
 	idSessionBudget      = middleware.RateLimiterConfig{RequestsPerWindow: 10, Window: time.Hour}
 	idClaimBudget        = middleware.RateLimiterConfig{RequestsPerWindow: 10, Window: 15 * time.Minute}
 	idUploadBudget       = middleware.RateLimiterConfig{RequestsPerWindow: 60, Window: time.Hour}

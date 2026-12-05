@@ -53,6 +53,10 @@ func (issuer Issuer) passportOnly() bool {
 	return slices.Contains(passportOnlyIssuers, issuer.region())
 }
 
+// PassportOnly reports whether a license or state ID from this US state
+// ("NH") can't be used, so its residents are asked for a passport.
+func PassportOnly(region string) bool { return Issuer{Region: region}.passportOnly() }
+
 func (issuer Issuer) barcodeAllowed() bool {
 	return !issuer.SkipBarcode && !slices.Contains(noBarcodeIssuers, issuer.region())
 }
