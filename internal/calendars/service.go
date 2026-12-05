@@ -101,6 +101,23 @@ func (service *CalendarService) Refresh(ctx context.Context, hostID, listingID, 
 	return service.Overview(ctx, hostID, listingID)
 }
 
+// SyncListing re-reads every calendar connected to the listing now, instead
+// of waiting for the next sweep.
+func (service *CalendarService) SyncListing(ctx context.Context, hostID, listingID uuid.UUID) error {
+	overview, err := service.Overview(ctx, hostID, listingID)
+	if err != nil {
+		return err
+	}
+	var group errgroup.Group
+	group.SetLimit(parallelSyncs)
+	for _, feed := range overview.Feeds {
+		group.Go(func() error {
+			return service.sync(ctx, DueFeed{ID: feed.ID, ListingID: listingID, HostID: hostID, URL: feed.URL})
+		})
+	}
+	return group.Wait()
+}
+
 func (service *CalendarService) sync(ctx context.Context, due DueFeed) error {
 	blocks, err := service.read(ctx, due.URL)
 	if err != nil {
@@ -163,17 +180,23 @@ func (service *CalendarService) Run(ctx context.Context) {
 	}
 }
 
+// Sweep syncs every feed that is due, a batch at a time, so each calendar is
+// still read about every syncInterval however many are connected.
 func (service *CalendarService) Sweep(ctx context.Context) error {
-	due, err := service.store.ClaimDue(ctx, service.now().UTC().Add(-syncInterval), syncBatch)
-	if err != nil {
-		return fmt.Errorf("claim due calendars: %w", err)
+	for {
+		due, err := service.store.ClaimDue(ctx, service.now().UTC().Add(-syncInterval), syncBatch)
+		if err != nil {
+			return fmt.Errorf("claim due calendars: %w", err)
+		}
+		var group errgroup.Group
+		group.SetLimit(parallelSyncs)
+		for _, feed := range due {
+			group.Go(func() error {
+				return service.sync(ctx, feed)
+			})
+		}
+		if err := group.Wait(); err != nil || len(due) < syncBatch || ctx.Err() != nil {
+			return err
+		}
 	}
-	var group errgroup.Group
-	group.SetLimit(parallelSyncs)
-	for _, feed := range due {
-		group.Go(func() error {
-			return service.sync(ctx, feed)
-		})
-	}
-	return group.Wait()
 }

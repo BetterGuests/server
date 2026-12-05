@@ -282,6 +282,29 @@ func TestApproveConfirmsTheRequest(t *testing.T) {
 	}
 }
 
+type calendarSyncStub struct {
+	listings []uuid.UUID
+	err      error
+}
+
+func (stub *calendarSyncStub) SyncListing(_ context.Context, _, listingID uuid.UUID) error {
+	stub.listings = append(stub.listings, listingID)
+	return stub.err
+}
+
+func TestApproveRereadsTheListingCalendarsFirst(t *testing.T) {
+	service, details, _, detail := approvalFixture()
+	calendars := &calendarSyncStub{err: errors.New("calendar unreachable")}
+	service.WithCalendars(calendars)
+
+	if _, err := service.Approve(context.Background(), detail.HostID, detail.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(calendars.listings) != 1 || calendars.listings[0] != detail.ListingID || details.decidedTo != StatusConfirmed {
+		t.Fatalf("synced %v, decided %q", calendars.listings, details.decidedTo)
+	}
+}
+
 func TestApproveRefusesAHostWithoutACurrentID(t *testing.T) {
 	service, details, _, detail := approvalFixture()
 	service.WithVerification(verificationStub{current: false})
