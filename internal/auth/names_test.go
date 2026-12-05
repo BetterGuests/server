@@ -22,6 +22,12 @@ func TestPublicNameShowsFirstNameAndLastInitialOnly(t *testing.T) {
 		{"no names", "", "", ""},
 		{"surrounding whitespace", "  Maria ", " Santos  ", "Maria S."},
 		{"multibyte initial", "Zoë", "Ægir", "Zoë Æ."},
+		{"text-direction override is dropped", "Maria‮", "⁦Santos", "Maria S."},
+		{"zero-width space is dropped", "Ma​ria", "Santos", "Maria S."},
+		{"control character is dropped", "Maria", "Santos", "Maria S."},
+		{"accents compose one way", "Zoë", "Santos", "Zoë S."},
+		{"Persian zero-width non-joiner is kept", "می‌را", "", "می‌را"},
+		{"only invisible characters", "​", "‮", ""},
 		{"overlong first name is clipped", strings.Repeat("a", 90), "Jones", strings.Repeat("a", maxNamePartRunes) + " J."},
 	}
 	for _, test := range tests {
