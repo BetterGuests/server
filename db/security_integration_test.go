@@ -351,6 +351,7 @@ func assertSecurityCatalog(t *testing.T, ctx context.Context, pool *pgxpool.Pool
 	}
 
 	var appOwned, missingRLS, missingForcedRLS, missingPolicies, publicGrants int
+	var unpinnedDefiners, publicDefiners, rlsBypassingViews int
 	queries := []struct {
 		name   string
 		query  string
@@ -401,6 +402,38 @@ func assertSecurityCatalog(t *testing.T, ctx context.Context, pool *pgxpool.Pool
 			query: `SELECT count(*) FROM information_schema.table_privileges
 				WHERE table_schema = 'app' AND grantee = 'PUBLIC'`,
 			target: &publicGrants,
+		},
+		{
+			// A SECURITY DEFINER function runs with its owner's rights, so an
+			// unpinned search_path lets a caller swap in their own objects.
+			name: "SECURITY DEFINER functions without a pinned search_path",
+			query: `SELECT count(*) FROM pg_proc p
+				JOIN pg_namespace n ON n.oid = p.pronamespace
+				WHERE n.nspname = 'app' AND p.prosecdef
+				  AND NOT EXISTS (
+				      SELECT 1 FROM unnest(coalesce(p.proconfig, '{}')) setting
+				      WHERE setting LIKE 'search_path=%'
+				  )`,
+			target: &unpinnedDefiners,
+		},
+		{
+			name: "SECURITY DEFINER functions anyone can call",
+			query: `SELECT count(*) FROM pg_proc p
+				JOIN pg_namespace n ON n.oid = p.pronamespace
+				WHERE n.nspname = 'app' AND p.prosecdef
+				  AND has_function_privilege('public', p.oid, 'EXECUTE')`,
+			target: &publicDefiners,
+		},
+		{
+			// A view reads tables with its owner's rights unless it is a
+			// security_invoker view, which would skip each member's RLS.
+			name: "views that bypass row-level security",
+			query: `SELECT count(*) FROM pg_class c
+				JOIN pg_namespace n ON n.oid = c.relnamespace
+				WHERE n.nspname = 'app'
+				  AND (c.relkind = 'm'
+				       OR (c.relkind = 'v' AND NOT coalesce(c.reloptions @> '{security_invoker=true}', false)))`,
+			target: &rlsBypassingViews,
 		},
 	}
 
