@@ -19,7 +19,15 @@ var (
 	errUnknownSigningKey = errors.New("unknown clerk signing key")
 )
 
+// AgentTokens resolves limited tokens issued to AI agents (see agentoauth).
+type AgentTokens interface {
+	AccountForToken(ctx context.Context, token string) (uuid.UUID, error)
+}
+
+const agentTokenPrefix = "bgat_"
+
 type AuthService struct {
+	agents      AgentTokens
 	verifier    TokenVerifier
 	provisioner AccountProvisioner
 	bans        BanChecker
@@ -40,10 +48,25 @@ func (service *AuthService) WithDeletions(deletions DeletionChecker) *AuthServic
 	return service
 }
 
+func (service *AuthService) WithAgentTokens(agents AgentTokens) *AuthService {
+	service.agents = agents
+	return service
+}
+
+// IsAgentToken reports whether the header carries an agent token, which may only
+// reach the endpoints the authenticator's allowlist names.
+func IsAgentToken(authorization string) bool {
+	token, err := bearerToken(authorization)
+	return err == nil && strings.HasPrefix(token, agentTokenPrefix)
+}
+
 func (service *AuthService) Authenticate(ctx context.Context, authorization string) (uuid.UUID, error) {
 	rawToken, err := bearerToken(authorization)
 	if err != nil {
 		return uuid.Nil, ErrUnauthenticated
+	}
+	if strings.HasPrefix(rawToken, agentTokenPrefix) {
+		return service.authenticateAgent(ctx, rawToken)
 	}
 
 	identity, err := service.verifier.VerifyIDToken(ctx, rawToken)
@@ -104,4 +127,21 @@ func bearerToken(authorization string) (string, error) {
 		return "", ErrUnauthenticated
 	}
 	return token, nil
+}
+
+func (service *AuthService) authenticateAgent(ctx context.Context, token string) (uuid.UUID, error) {
+	if service.agents == nil {
+		return uuid.Nil, ErrUnauthenticated
+	}
+	accountID, err := service.agents.AccountForToken(ctx, token)
+	if err != nil {
+		return uuid.Nil, ErrUnauthenticated
+	}
+	if err := service.refuseDeleted(ctx, accountID); err != nil {
+		return uuid.Nil, err
+	}
+	if err := service.refuseBanned(ctx, accountID); err != nil {
+		return uuid.Nil, err
+	}
+	return accountID, nil
 }

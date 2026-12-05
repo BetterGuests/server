@@ -7,13 +7,25 @@ package agentapi
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
+	"strings"
 	"sync/atomic"
+	"time"
 )
+
+// confirmationTTL is how long a quote stays bookable by an agent.
+const confirmationTTL = 15 * time.Minute
 
 const protocolVersion = "2025-06-18"
 
@@ -39,9 +51,24 @@ type response struct {
 // Server is an http.Handler speaking MCP. Upstream must be set before use.
 type Server struct {
 	upstream atomic.Pointer[http.Handler]
+	// metadataURL is advertised on 401s so agents can start the OAuth sign-in.
+	metadataURL string
+	secret      []byte
+	now         func() time.Time
 }
 
-func New() *Server { return &Server{} }
+// New builds the MCP server. secret signs quote confirmations; when empty a random
+// per-process secret is used, which only works on a single instance.
+func New(metadataURL string, secret []byte) *Server {
+	if len(secret) == 0 {
+		secret = make([]byte, 32)
+		if _, err := rand.Read(secret); err != nil {
+			panic(err)
+		}
+		slog.Warn("AGENT_CONFIRM_SECRET is not set: agent booking confirmations only work on one instance")
+	}
+	return &Server{metadataURL: metadataURL, secret: secret, now: time.Now}
+}
 
 // SetUpstream sets the REST API handler tools call into.
 func (s *Server) SetUpstream(h http.Handler) { s.upstream.Store(&h) }
@@ -76,7 +103,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "tools/list":
 		resp.Result = map[string]any{"tools": tools}
 	case "tools/call":
-		resp.Result = s.call(r, req.Params)
+		result, unauthorized := s.call(r, req.Params)
+		if unauthorized {
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata=%q, scope="stays"`, s.metadataURL))
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+		resp.Result = result
 	default:
 		resp.Error = &rpcError{-32601, "method not found"}
 	}
@@ -95,27 +127,36 @@ func toolText(text string, isError bool) map[string]any {
 	}
 }
 
-func (s *Server) call(r *http.Request, raw json.RawMessage) map[string]any {
+func (s *Server) call(r *http.Request, raw json.RawMessage) (result map[string]any, unauthorized bool) {
 	var p struct {
 		Name      string          `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
 	}
 	if err := json.Unmarshal(raw, &p); err != nil {
-		return toolText("invalid tool call", true)
+		return toolText("invalid tool call", true), false
 	}
 	var a args
 	if len(p.Arguments) > 0 {
 		if err := json.Unmarshal(p.Arguments, &a); err != nil {
-			return toolText("invalid arguments", true)
+			return toolText("invalid arguments", true), false
+		}
+	}
+	authorization := r.Header.Get("Authorization")
+	if needsSignIn(p.Name) && authorization == "" {
+		return toolText("The guest is not signed in to BetterGuests.", true), true
+	}
+	if p.Name == "book_stay" {
+		if msg := s.checkBooking(authorization, a); msg != "" {
+			return toolText(msg, true), false
 		}
 	}
 	method, path, query, body, errMsg := route(p.Name, a)
 	if errMsg != "" {
-		return toolText(errMsg, true)
+		return toolText(errMsg, true), false
 	}
 	up := s.upstream.Load()
 	if up == nil {
-		return toolText("service unavailable", true)
+		return toolText("service unavailable", true), false
 	}
 	target := path
 	if len(query) > 0 {
@@ -127,8 +168,15 @@ func (s *Server) call(r *http.Request, raw json.RawMessage) map[string]any {
 		reader = bytes.NewReader(b)
 	}
 	inner := httptest.NewRequest(method, target, reader).WithContext(r.Context())
-	if auth := r.Header.Get("Authorization"); auth != "" {
-		inner.Header.Set("Authorization", auth)
+	// Carry the caller's address so rate limits count the agent, not this server.
+	inner.RemoteAddr = r.RemoteAddr
+	for _, h := range []string{"X-Real-IP", "X-Forwarded-For", "User-Agent"} {
+		if v := r.Header.Get(h); v != "" {
+			inner.Header.Set(h, v)
+		}
+	}
+	if authorization != "" {
+		inner.Header.Set("Authorization", authorization)
 	}
 	if body != nil {
 		inner.Header.Set("Content-Type", "application/json")
@@ -138,11 +186,66 @@ func (s *Server) call(r *http.Request, raw json.RawMessage) map[string]any {
 	out := rec.Body.String()
 	switch {
 	case rec.Code == http.StatusUnauthorized:
-		return toolText("The guest is not signed in to BetterGuests. Ask them to connect their account, then retry.", true)
+		return toolText("The guest is not signed in to BetterGuests.", true), true
 	case rec.Code >= 400:
-		return toolText(out, true)
+		return toolText(out, true), false
 	}
-	return toolText(out, false)
+	if p.Name == "get_quote" && authorization != "" {
+		out = s.withConfirmation(out, authorization, a)
+	}
+	return toolText(out, false), false
+}
+
+func needsSignIn(tool string) bool {
+	return tool == "book_stay" || tool == "get_booking" || tool == "list_my_bookings"
+}
+
+// confirmationMAC binds a quote to the signed-in caller, the dates and the exact price.
+func (s *Server) confirmationMAC(authorization string, a args, total int, expires int64) string {
+	tokenHash := sha256.Sum256([]byte(authorization))
+	mac := hmac.New(sha256.New, s.secret)
+	fmt.Fprintf(mac, "%x|%s|%s|%s|%d|%d", tokenHash, strings.ToLower(a.ListingID), a.CheckIn, a.CheckOut, total, expires)
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// withConfirmation adds a signed confirmation_token to a quote, so book_stay can
+// prove the price it books is one the server quoted to this guest.
+func (s *Server) withConfirmation(quoteJSON, authorization string, a args) string {
+	var quote map[string]any
+	if err := json.Unmarshal([]byte(quoteJSON), &quote); err != nil {
+		return quoteJSON
+	}
+	total, ok := quote["total_cents"].(float64)
+	if !ok {
+		return quoteJSON
+	}
+	expires := s.now().Add(confirmationTTL).Unix()
+	quote["confirmation_token"] = strconv.FormatInt(expires, 10) + "." + s.confirmationMAC(authorization, a, int(total), expires)
+	quote["confirmation_valid_minutes"] = int(confirmationTTL.Minutes())
+	out, err := json.Marshal(quote)
+	if err != nil {
+		return quoteJSON
+	}
+	return string(out)
+}
+
+func (s *Server) checkBooking(authorization string, a args) string {
+	if !a.Confirmed {
+		return "Not booked. Show the guest the quote total and ask them to confirm, then call again with guest_confirmed=true."
+	}
+	if a.TotalCents == nil || a.ConfirmationToken == "" {
+		return "Not booked. Call get_quote first, then pass its total_cents as expected_total_cents and its confirmation_token."
+	}
+	expiry, mac, _ := strings.Cut(a.ConfirmationToken, ".")
+	expires, err := strconv.ParseInt(expiry, 10, 64)
+	if err != nil || s.now().Unix() > expires {
+		return "Not booked. The quote expired. Call get_quote again and show the guest the new total."
+	}
+	want := s.confirmationMAC(authorization, a, *a.TotalCents, expires)
+	if !hmac.Equal([]byte(mac), []byte(want)) {
+		return "Not booked. The confirmation does not match this listing, these dates or this price. Call get_quote again."
+	}
+	return ""
 }
 
 type args struct {
@@ -154,6 +257,8 @@ type args struct {
 	Guests     int    `json:"guests"`
 	TotalCents *int   `json:"expected_total_cents"`
 	Confirmed  bool   `json:"guest_confirmed"`
+
+	ConfirmationToken string `json:"confirmation_token"`
 }
 
 func route(name string, a args) (method, path string, q url.Values, body any, errMsg string) {
@@ -180,9 +285,6 @@ func route(name string, a args) (method, path string, q url.Values, body any, er
 		q.Set("ends_on", a.CheckOut)
 		return "GET", "/api/v1/listings/" + a.ListingID + "/quote", q, nil, ""
 	case "book_stay":
-		if !a.Confirmed {
-			return "", "", nil, nil, "Not booked. Show the guest the quote total and ask them to confirm, then call again with guest_confirmed=true."
-		}
 		if !validID(a.ListingID) || a.CheckIn == "" || a.CheckOut == "" || a.TotalCents == nil {
 			return "", "", nil, nil, "listing_id, check_in, check_out and expected_total_cents (from get_quote total_cents) are required"
 		}

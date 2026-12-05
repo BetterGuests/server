@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/accountdeletion"
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
+	"github.com/BetterGuests/BetterGuests-Server/internal/agentoauth"
 	"github.com/BetterGuests/BetterGuests-Server/internal/auth"
 	"github.com/BetterGuests/BetterGuests-Server/internal/automessages"
 	"github.com/BetterGuests/BetterGuests-Server/internal/availability"
@@ -88,7 +90,8 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 	authService := auth.NewAuthService(clerkVerifier, newNamingProvisioner(accountService, nameFetcher, accountStore)).
 		WithBans(banStore).
 		WithDeletions(deletionStore)
-	authenticator := auth.NewAuthenticator(authService)
+	agentOAuth, agentSecret := buildAgentAccess(pool, authService)
+	authenticator := auth.NewAuthenticator(authService).WithAgentAllowlist(agentoauth.AllowedForAgent)
 	realtimeService := realtime.NewRealtimeService()
 
 	notificationStore := notifications.NewPostgresNotificationStore(pool)
@@ -265,6 +268,8 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		return routeDeps{}, err
 	}
 	return routeDeps{
+		agentOAuth:           agentOAuth,
+		agentSecret:          agentSecret,
 		searchAssist:         searchAssistHandler,
 		identity:             identityHandler,
 		trust:                trustHandler,
@@ -658,4 +663,18 @@ func buildIdentityProxy(names identityproxy.NameSource) (*identityproxy.HTTPHand
 	// Logs "Identity service reachable" (or why not) shortly after start-up.
 	go client.LogReachability(context.Background())
 	return identityproxy.NewHTTPHandler(client).WithNames(names), nil
+}
+
+// buildAgentAccess turns on sign-in for AI agents. It needs API_PUBLIC_URL and
+// APP_WEB_URL (the addresses agents and guests are sent to); without them the
+// agent endpoints stay off.
+func buildAgentAccess(pool *pgxpool.Pool, authService *auth.AuthService) (*agentoauth.HTTPHandler, []byte) {
+	apiURL, webURL := strings.TrimSpace(os.Getenv("API_PUBLIC_URL")), strings.TrimSpace(os.Getenv("APP_WEB_URL"))
+	if apiURL == "" || webURL == "" {
+		slog.Warn("AI agent access is off: API_PUBLIC_URL and APP_WEB_URL must both be set")
+		return nil, nil
+	}
+	oauth := agentoauth.NewService(agentoauth.NewPostgresStore(pool))
+	authService.WithAgentTokens(oauth)
+	return agentoauth.NewHTTPHandler(oauth, apiURL, webURL), []byte(os.Getenv("AGENT_CONFIRM_SECRET"))
 }

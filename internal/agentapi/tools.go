@@ -46,16 +46,17 @@ var tools = []schema{
 	},
 	{
 		"name":        "get_quote",
-		"description": "Get the exact price for a stay. Show total_cents to the guest before booking.",
+		"description": "Get the exact price for a stay. Show total_cents to the guest before booking. Signed-in guests also get a confirmation_token needed by book_stay.",
 		"inputSchema": obj([]string{"listing_id", "check_in", "check_out"}, with(dates, schema{"listing_id": str("Listing UUID")})),
 		"annotations": readOnly,
 	},
 	{
 		"name":        "book_stay",
 		"description": "Request a booking as the signed-in guest. Only call after the guest has seen the quote and explicitly agreed. The price is locked: it fails if the total changed since the quote.",
-		"inputSchema": obj([]string{"listing_id", "check_in", "check_out", "expected_total_cents", "guest_confirmed"}, with(dates, schema{
+		"inputSchema": obj([]string{"listing_id", "check_in", "check_out", "expected_total_cents", "confirmation_token", "guest_confirmed"}, with(dates, schema{
 			"listing_id":           str("Listing UUID"),
 			"expected_total_cents": schema{"type": "integer", "description": "total_cents from get_quote"},
+			"confirmation_token":   str("confirmation_token from get_quote, unchanged"),
 			"guest_confirmed":      schema{"type": "boolean", "description": "True only if the guest explicitly approved this exact booking and price"},
 		})),
 		"annotations": writes,
@@ -72,4 +73,19 @@ var tools = []schema{
 		"inputSchema": obj(nil, schema{}),
 		"annotations": readOnly,
 	},
+}
+
+var (
+	publicOrSignedIn = []schema{{"type": "noauth"}, {"type": "oauth2", "scopes": []string{"stays"}}}
+	signedInOnly     = []schema{{"type": "oauth2", "scopes": []string{"stays"}}}
+)
+
+func init() {
+	for _, tool := range tools {
+		if needsSignIn(tool["name"].(string)) {
+			tool["securitySchemes"] = signedInOnly
+		} else {
+			tool["securitySchemes"] = publicOrSignedIn
+		}
+	}
 }
