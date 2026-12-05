@@ -115,6 +115,18 @@ func TestSyncedDatesBlockBookingsAndOurBookingsAreExported(t *testing.T) {
 	if err != nil || synced.Feeds[0].LastError != "" || len(synced.Conflicts) != 1 {
 		t.Fatalf("overview %+v, error %v", synced, err)
 	}
+	bookingStore := bookings.NewPostgresBookingStore(pool)
+	if err := bookingStore.Decide(ctx, hostID, ours.ID, bookings.StatusConfirmed, "", time.Now()); !errors.Is(err, bookings.ErrBookingOverlaps) {
+		t.Fatalf("approving a request over dates another site booked since: %v", err)
+	}
+
+	feed.data = calendarOf(eventOf("UID:y", "DTSTART:"+stamp(4), "DTEND:"+stamp(9)))
+	if err := service.SyncListing(ctx, hostID, listing.ID); err != nil {
+		t.Fatal(err)
+	}
+	if resynced, err := service.Overview(ctx, hostID, listing.ID); err != nil || resynced.Feeds[0].BlockedNights != 5 {
+		t.Fatalf("syncing the listing now: %+v, error %v", resynced, err)
+	}
 	if _, err := book(0, 2); err != nil {
 		t.Fatalf("freed dates stayed blocked: %v", err)
 	}

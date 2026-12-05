@@ -227,6 +227,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		calendars.NewPostgresCalendarStore(pool),
 		calendars.NewWebFetcher(publicweb.NewClient(calendarFetchDeadline)),
 	)
+	bookingService.WithCalendars(calendarService)
 
 	proofStore := proofs.NewPostgresProofStore(pool)
 	proofService := proofs.NewProofService(proofStore, proofObjectsFrom(objectStore))
