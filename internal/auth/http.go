@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
+	"github.com/google/uuid"
 )
 
 const bannedCode = "account_banned"
@@ -41,8 +42,16 @@ func (auth *Authenticator) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
-		next.ServeHTTP(w, r.WithContext(accounts.WithUserID(r.Context(), accountID)))
+		signedIn(w, r, next, accountID)
 	})
+}
+
+// signedIn serves a request as the account. Its answer belongs to that account
+// alone, so shared caches (CDNs, proxies) must never store it; a handler may
+// still set its own Cache-Control.
+func signedIn(w http.ResponseWriter, r *http.Request, next http.Handler, accountID uuid.UUID) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	next.ServeHTTP(w, r.WithContext(accounts.WithUserID(r.Context(), accountID)))
 }
 
 func (auth *Authenticator) Optional(next http.Handler) http.Handler {
@@ -59,7 +68,7 @@ func (auth *Authenticator) Optional(next http.Handler) http.Handler {
 			slog.Error("Authenticate optional request", "error", err)
 			writeError(w, http.StatusInternalServerError, "could not authenticate request")
 		default:
-			next.ServeHTTP(w, r.WithContext(accounts.WithUserID(r.Context(), accountID)))
+			signedIn(w, r, next, accountID)
 		}
 	})
 }

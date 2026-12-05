@@ -111,3 +111,29 @@ func TestOptionalAuthenticationStillFailsOnServerErrors(t *testing.T) {
 		t.Fatalf("provisioning failure: %d", code)
 	}
 }
+
+func TestSignedInAnswersAreNeverStoredByASharedCache(t *testing.T) {
+	authenticator := NewAuthenticator(NewAuthService(
+		verifierStub{identity: ClerkIdentity{UserID: "clerk-user"}},
+		&provisionerStub{accountID: uuid.New()},
+	))
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	for name, handler := range map[string]http.Handler{
+		"required": authenticator.Middleware(ok),
+		"optional": authenticator.Optional(ok),
+	} {
+		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request.Header.Set("Authorization", "Bearer token")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if got := response.Header().Get("Cache-Control"); got != "private, no-store" {
+			t.Fatalf("%s: Cache-Control = %q", name, got)
+		}
+	}
+
+	anonymous := httptest.NewRecorder()
+	authenticator.Optional(ok).ServeHTTP(anonymous, httptest.NewRequest(http.MethodGet, "/", nil))
+	if got := anonymous.Header().Get("Cache-Control"); got != "" {
+		t.Fatalf("anonymous: Cache-Control = %q, the handler decides", got)
+	}
+}
