@@ -45,10 +45,38 @@ func TestPostgresFlowSingleUseAndRefreshRotation(t *testing.T) {
 	if _, err := s.ExchangeCode(ctx, client.ID, code, req.RedirectURI, verifier); err == nil {
 		t.Fatal("code reused")
 	}
-	if _, err := s.Refresh(ctx, client.ID, tokens.RefreshToken); err != nil {
+	list, err := s.Connections(ctx, account)
+	if err != nil || len(list) != 1 || list[0].Name != "Claude" {
+		t.Fatalf("connections: %+v, %v", list, err)
+	}
+	if list[0].LastUsedAt == nil {
+		t.Fatal("last use not recorded after the token was used")
+	}
+	second, err := s.Refresh(ctx, client.ID, tokens.RefreshToken)
+	if err != nil {
 		t.Fatal(err)
 	}
+	// Replaying the old refresh token ends the whole connection.
 	if _, err := s.Refresh(ctx, client.ID, tokens.RefreshToken); err == nil {
 		t.Fatal("refresh token reused")
+	}
+	if _, err := s.AccountForToken(ctx, second.AccessToken); err == nil {
+		t.Fatal("access token survived a replay")
+	}
+	if list, _ := s.Connections(ctx, account); len(list) != 0 {
+		t.Fatalf("revoked connection still listed: %+v", list)
+	}
+
+	// Disconnect from the account page.
+	code, _ = s.Approve(ctx, account, req)
+	again, err := s.ExchangeCode(ctx, client.ID, code, req.RedirectURI, verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Disconnect(ctx, account, client.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AccountForToken(ctx, again.AccessToken); err == nil {
+		t.Fatal("token works after disconnect")
 	}
 }

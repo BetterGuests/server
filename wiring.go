@@ -90,7 +90,10 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 	authService := auth.NewAuthService(clerkVerifier, newNamingProvisioner(accountService, nameFetcher, accountStore)).
 		WithBans(banStore).
 		WithDeletions(deletionStore)
-	agentOAuth, agentSecret := buildAgentAccess(pool, authService)
+	agentOAuth, agentSecret, err := buildAgentAccess(pool, authService)
+	if err != nil {
+		return routeDeps{}, err
+	}
 	authenticator := auth.NewAuthenticator(authService).WithAgentAllowlist(agentoauth.AllowedForAgent)
 	realtimeService := realtime.NewRealtimeService()
 
@@ -666,15 +669,21 @@ func buildIdentityProxy(names identityproxy.NameSource) (*identityproxy.HTTPHand
 }
 
 // buildAgentAccess turns on sign-in for AI agents. It needs API_PUBLIC_URL and
-// APP_WEB_URL (the addresses agents and guests are sent to); without them the
-// agent endpoints stay off.
-func buildAgentAccess(pool *pgxpool.Pool, authService *auth.AuthService) (*agentoauth.HTTPHandler, []byte) {
+// APP_WEB_URL (the addresses agents and guests are sent to). Without them the
+// agent endpoints stay off. With them, AGENT_CONFIRM_SECRET is required too:
+// a random per-process secret would break booking confirmations as soon as a
+// second instance runs.
+func buildAgentAccess(pool *pgxpool.Pool, authService *auth.AuthService) (*agentoauth.HTTPHandler, []byte, error) {
 	apiURL, webURL := strings.TrimSpace(os.Getenv("API_PUBLIC_URL")), strings.TrimSpace(os.Getenv("APP_WEB_URL"))
 	if apiURL == "" || webURL == "" {
 		slog.Warn("AI agent access is off: API_PUBLIC_URL and APP_WEB_URL must both be set")
-		return nil, nil
+		return nil, nil, nil
+	}
+	secret := strings.TrimSpace(os.Getenv("AGENT_CONFIRM_SECRET"))
+	if len(secret) < 32 {
+		return nil, nil, errors.New("AGENT_CONFIRM_SECRET must be set to at least 32 characters when AI agent access is on")
 	}
 	oauth := agentoauth.NewService(agentoauth.NewPostgresStore(pool))
 	authService.WithAgentTokens(oauth)
-	return agentoauth.NewHTTPHandler(oauth, apiURL, webURL), []byte(os.Getenv("AGENT_CONFIRM_SECRET"))
+	return agentoauth.NewHTTPHandler(oauth, apiURL, webURL), []byte(secret), nil
 }

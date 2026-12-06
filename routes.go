@@ -256,6 +256,8 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api := http.NewServeMux()
 	if deps.agentOAuth != nil {
 		api.Handle("POST /api/v1/oauth/consent", perAccountFunc(oauthConsentBudget, deps.agentOAuth.Consent))
+		api.HandleFunc("GET /api/v1/oauth/connections", deps.agentOAuth.Connections)
+		api.Handle("DELETE /api/v1/oauth/connections/{client_id}", perAccountFunc(oauthConsentBudget, deps.agentOAuth.Disconnect))
 	}
 	api.HandleFunc("GET /api/v1/compliance/status", deps.compliance.GetStatus)
 	api.HandleFunc("POST /api/v1/compliance/age", deps.compliance.ConfirmAge)

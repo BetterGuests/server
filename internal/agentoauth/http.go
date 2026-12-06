@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
 )
@@ -205,4 +206,46 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+type connectionJSON struct {
+	ClientID   string     `json:"client_id"`
+	Name       string     `json:"name"`
+	LastUsedAt *time.Time `json:"last_used_at"`
+	ExpiresAt  time.Time  `json:"expires_at"`
+}
+
+// Connections lists the signed-in guest's connected apps.
+func (h *HTTPHandler) Connections(w http.ResponseWriter, r *http.Request) {
+	accountID, ok := accounts.UserID(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	connections, err := h.service.Connections(r.Context(), accountID)
+	if err != nil {
+		slog.Error("list oauth connections", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not load connected apps"})
+		return
+	}
+	out := make([]connectionJSON, 0, len(connections))
+	for _, c := range connections {
+		out = append(out, connectionJSON{ClientID: c.ClientID, Name: c.Name, LastUsedAt: c.LastUsedAt, ExpiresAt: c.ExpiresAt})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"connections": out})
+}
+
+// Disconnect ends one app's access for the signed-in guest.
+func (h *HTTPHandler) Disconnect(w http.ResponseWriter, r *http.Request) {
+	accountID, ok := accounts.UserID(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	if err := h.service.Disconnect(r.Context(), accountID, r.PathValue("client_id")); err != nil {
+		slog.Error("disconnect oauth client", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not disconnect"})
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

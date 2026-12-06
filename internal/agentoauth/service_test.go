@@ -42,6 +42,48 @@ func (m *memStore) ConsumeCode(_ context.Context, h string, now time.Time) (Code
 	m.used[h] = true
 	return *c, nil
 }
+func (m *memStore) RevokeFamilyOf(_ context.Context, h string, _ time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.tokens[h]
+	if !ok {
+		return nil
+	}
+	for key, other := range m.tokens {
+		if other.FamilyID == t.FamilyID {
+			m.revoked[key] = true
+		}
+	}
+	return nil
+}
+func (m *memStore) Touch(context.Context, string, time.Time) error { return nil }
+func (m *memStore) Connections(_ context.Context, a uuid.UUID, now time.Time) ([]Connection, error) {
+	seen := map[string]bool{}
+	var out []Connection
+	for h, t := range m.tokens {
+		if t.AccountID == a && t.Kind == "refresh" && !m.revoked[h] && now.Before(t.ExpiresAt) && !seen[t.ClientID] {
+			seen[t.ClientID] = true
+			out = append(out, Connection{ClientID: t.ClientID, Name: m.clients[t.ClientID].Name, ExpiresAt: t.ExpiresAt})
+		}
+	}
+	return out, nil
+}
+func (m *memStore) RevokeClient(_ context.Context, a uuid.UUID, client string, _ time.Time) error {
+	for h, t := range m.tokens {
+		if t.AccountID == a && t.ClientID == client {
+			m.revoked[h] = true
+		}
+	}
+	return nil
+}
+func (m *memStore) DeleteAccount(_ context.Context, a uuid.UUID) error {
+	for h, t := range m.tokens {
+		if t.AccountID == a {
+			delete(m.tokens, h)
+		}
+	}
+	return nil
+}
 func (m *memStore) SaveToken(_ context.Context, t TokenRecord) error {
 	m.tokens[t.Hash] = t
 	return nil
@@ -108,8 +150,9 @@ func TestFullFlowAndSingleUseCode(t *testing.T) {
 	if _, err := s.Refresh(ctx, client.ID, tokens.RefreshToken); err == nil {
 		t.Fatal("refresh token reused")
 	}
-	if _, err := s.AccountForToken(ctx, next.AccessToken); err != nil {
-		t.Fatal(err)
+	// The replay above ended the whole connection, new tokens included.
+	if _, err := s.AccountForToken(ctx, next.AccessToken); err == nil {
+		t.Fatal("access token survived a refresh-token replay")
 	}
 	if _, err := s.AccountForToken(ctx, next.RefreshToken); err == nil {
 		t.Fatal("refresh token accepted as access token")
@@ -153,5 +196,51 @@ func TestAgentAllowlist(t *testing.T) {
 		if got := AllowedForAgent(c.method, c.path); got != c.want {
 			t.Errorf("%s %s = %v, want %v", c.method, c.path, got, c.want)
 		}
+	}
+}
+
+func TestReplayedRefreshTokenEndsTheWholeConnection(t *testing.T) {
+	ctx := context.Background()
+	s, client, req := setup(t)
+	account := uuid.New()
+	code, _ := s.Approve(ctx, account, req)
+	first, _ := s.ExchangeCode(ctx, client.ID, code, req.RedirectURI, verifier)
+	second, err := s.Refresh(ctx, client.ID, first.RefreshToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An attacker (or a confused client) replays the old refresh token.
+	if _, err := s.Refresh(ctx, client.ID, first.RefreshToken); err == nil {
+		t.Fatal("replay accepted")
+	}
+	if _, err := s.AccountForToken(ctx, second.AccessToken); err == nil {
+		t.Fatal("access token still works after replay")
+	}
+	if _, err := s.Refresh(ctx, client.ID, second.RefreshToken); err == nil {
+		t.Fatal("new refresh token still works after replay")
+	}
+}
+
+func TestConnectionsListAndDisconnect(t *testing.T) {
+	ctx := context.Background()
+	s, client, req := setup(t)
+	account := uuid.New()
+	code, _ := s.Approve(ctx, account, req)
+	tokens, _ := s.ExchangeCode(ctx, client.ID, code, req.RedirectURI, verifier)
+	list, _ := s.Connections(ctx, account)
+	if len(list) != 1 || list[0].Name != "ChatGPT" {
+		t.Fatalf("connections: %+v", list)
+	}
+	if other, _ := s.Connections(ctx, uuid.New()); len(other) != 0 {
+		t.Fatal("another guest sees this connection")
+	}
+	if err := s.Disconnect(ctx, account, client.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AccountForToken(ctx, tokens.AccessToken); err == nil {
+		t.Fatal("access token works after disconnect")
+	}
+	if list, _ := s.Connections(ctx, account); len(list) != 0 {
+		t.Fatalf("still listed: %+v", list)
 	}
 }

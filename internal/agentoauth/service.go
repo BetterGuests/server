@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net/url"
 	"strings"
 	"time"
@@ -47,6 +48,7 @@ type CodeRecord struct {
 	AccountID     uuid.UUID
 	RedirectURI   string
 	CodeChallenge string
+	FamilyID      uuid.UUID
 	ExpiresAt     time.Time
 }
 
@@ -55,7 +57,16 @@ type TokenRecord struct {
 	Kind      string // "access" or "refresh"
 	ClientID  string
 	AccountID uuid.UUID
+	FamilyID  uuid.UUID
 	ExpiresAt time.Time
+}
+
+// Connection is one app a guest has connected, as shown on their account page.
+type Connection struct {
+	ClientID   string
+	Name       string
+	LastUsedAt *time.Time
+	ExpiresAt  time.Time
 }
 
 // Store persists clients, one-time codes and tokens. ConsumeCode and
@@ -68,6 +79,13 @@ type Store interface {
 	SaveToken(ctx context.Context, token TokenRecord) error
 	Token(ctx context.Context, hash string, now time.Time) (TokenRecord, error)
 	ConsumeRefresh(ctx context.Context, hash string, now time.Time) (TokenRecord, error)
+	// RevokeFamilyOf ends every token issued from the same sign-in as hash.
+	RevokeFamilyOf(ctx context.Context, hash string, now time.Time) error
+	// Touch records use of an access token; it may skip writes that are too recent.
+	Touch(ctx context.Context, hash string, now time.Time) error
+	Connections(ctx context.Context, accountID uuid.UUID, now time.Time) ([]Connection, error)
+	RevokeClient(ctx context.Context, accountID uuid.UUID, clientID string, now time.Time) error
+	DeleteAccount(ctx context.Context, accountID uuid.UUID) error
 }
 
 type Service struct {
@@ -151,7 +169,7 @@ func (s *Service) Approve(ctx context.Context, accountID uuid.UUID, req Authoriz
 	code := randomString(32)
 	err := s.store.SaveCode(ctx, CodeRecord{
 		Hash: hash(code), ClientID: req.ClientID, AccountID: accountID, RedirectURI: req.RedirectURI,
-		CodeChallenge: req.CodeChallenge, ExpiresAt: s.now().Add(codeTTL),
+		CodeChallenge: req.CodeChallenge, FamilyID: uuid.New(), ExpiresAt: s.now().Add(codeTTL),
 	})
 	return code, err
 }
@@ -168,7 +186,7 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, code, redirectURI,
 		subtle.ConstantTimeCompare([]byte(challenge), []byte(record.CodeChallenge)) != 1 {
 		return Tokens{}, ErrInvalidGrant
 	}
-	return s.issue(ctx, clientID, record.AccountID)
+	return s.issue(ctx, clientID, record.AccountID, record.FamilyID)
 }
 
 func (s *Service) Refresh(ctx context.Context, clientID, refreshToken string) (Tokens, error) {
@@ -176,18 +194,24 @@ func (s *Service) Refresh(ctx context.Context, clientID, refreshToken string) (T
 		return Tokens{}, ErrInvalidGrant
 	}
 	record, err := s.store.ConsumeRefresh(ctx, hash(refreshToken), s.now())
-	if err != nil || record.ClientID != clientID {
+	if err != nil {
+		// A refresh token that was already used (or is unknown) is a replay: end the
+		// whole connection so a stolen copy cannot keep working.
+		_ = s.store.RevokeFamilyOf(ctx, hash(refreshToken), s.now())
 		return Tokens{}, ErrInvalidGrant
 	}
-	return s.issue(ctx, clientID, record.AccountID)
+	if record.ClientID != clientID {
+		return Tokens{}, ErrInvalidGrant
+	}
+	return s.issue(ctx, clientID, record.AccountID, record.FamilyID)
 }
 
-func (s *Service) issue(ctx context.Context, clientID string, accountID uuid.UUID) (Tokens, error) {
+func (s *Service) issue(ctx context.Context, clientID string, accountID, familyID uuid.UUID) (Tokens, error) {
 	access, refresh := AccessPrefix+randomString(32), refreshPrefix+randomString(32)
 	now := s.now()
 	for _, t := range []TokenRecord{
-		{Hash: hash(access), Kind: "access", ClientID: clientID, AccountID: accountID, ExpiresAt: now.Add(accessTTL)},
-		{Hash: hash(refresh), Kind: "refresh", ClientID: clientID, AccountID: accountID, ExpiresAt: now.Add(refreshTTL)},
+		{Hash: hash(access), Kind: "access", ClientID: clientID, AccountID: accountID, FamilyID: familyID, ExpiresAt: now.Add(accessTTL)},
+		{Hash: hash(refresh), Kind: "refresh", ClientID: clientID, AccountID: accountID, FamilyID: familyID, ExpiresAt: now.Add(refreshTTL)},
 	} {
 		if err := s.store.SaveToken(ctx, t); err != nil {
 			return Tokens{}, err
@@ -205,7 +229,25 @@ func (s *Service) AccountForToken(ctx context.Context, token string) (uuid.UUID,
 	if err != nil || record.Kind != "access" {
 		return uuid.Nil, ErrInvalidToken
 	}
+	if err := s.store.Touch(ctx, hash(token), s.now()); err != nil {
+		slog.Warn("record agent token use", "error", err)
+	}
 	return record.AccountID, nil
+}
+
+// Connections lists the apps a guest has connected and not disconnected.
+func (s *Service) Connections(ctx context.Context, accountID uuid.UUID) ([]Connection, error) {
+	return s.store.Connections(ctx, accountID, s.now())
+}
+
+// Disconnect revokes every token an app holds for this guest, effective at once.
+func (s *Service) Disconnect(ctx context.Context, accountID uuid.UUID, clientID string) error {
+	return s.store.RevokeClient(ctx, accountID, clientID, s.now())
+}
+
+// ForgetAccount removes everything an account's connections hold (account deletion).
+func (s *Service) ForgetAccount(ctx context.Context, accountID uuid.UUID) error {
+	return s.store.DeleteAccount(ctx, accountID)
 }
 
 // AllowedForAgent is the only part of the API an agent token may reach.
