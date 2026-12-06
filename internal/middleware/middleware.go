@@ -144,6 +144,8 @@ func SecurityHeaders(next http.Handler) http.Handler {
 		header.Set("X-Content-Type-Options", "nosniff")
 		header.Set("X-Frame-Options", "DENY")
 		header.Set("Referrer-Policy", "no-referrer")
+		// Railway only serves HTTPS (it redirects plain HTTP), so tell browsers to stay on it.
+		header.Set("Strict-Transport-Security", "max-age=31536000")
 		next.ServeHTTP(w, r)
 	})
 }
