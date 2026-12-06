@@ -43,7 +43,15 @@ Run the migration (`00112_agent_oauth.sql`) and deploy the web app with the
 - The server cannot prove a person typed "yes". The consent page and the instructions the
   server sends to agents are the guard against an agent booking unprompted.
 
+## Connections
+
+Guests see and disconnect apps in Settings, Connected apps (`GET` and
+`DELETE /api/v1/oauth/connections`). Disconnecting revokes every token at once. A refresh
+token used twice ends the whole connection. Refreshing issues a new 30-day refresh token,
+so an app in regular use stays connected. Deleting an account removes its connections.
+
 ## Not built yet
 
-- Revoking a connection from the guest's account page (tokens expire on their own).
-- Reuse detection on refresh tokens (they rotate; a replayed one is refused).
+- Cleanup job for expired codes and tokens, and unused registered apps.
+- Separate "search only" and "book" permissions.
+- Tighter daily cap and "requested via ChatGPT" label on agent bookings.
