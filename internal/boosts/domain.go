@@ -119,8 +119,10 @@ type Store interface {
 	ActiveForHost(ctx context.Context, hostID uuid.UUID, now time.Time) ([]Boost, error)
 	Get(ctx context.Context, hostID, boostID uuid.UUID) (Boost, bool, error)
 	SetAutoRenew(ctx context.Context, hostID, listingID uuid.UUID, autoRenew bool, now time.Time) (Boost, error)
-	Extend(ctx context.Context, hostID, boostID uuid.UUID, endsAt time.Time, paymentIntentID string) error
-	End(ctx context.Context, hostID, boostID uuid.UUID) error
+	// Extend and End change a boost only while it is still active with the
+	// periods paid that the caller saw, so two workers cannot both renew it.
+	Extend(ctx context.Context, boost Boost, endsAt time.Time, paymentIntentID string) error
+	End(ctx context.Context, boost Boost) error
 	Due(ctx context.Context, limit int) ([]DueBoost, error)
 }
 

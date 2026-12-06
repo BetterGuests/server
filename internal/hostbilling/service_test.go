@@ -3,6 +3,7 @@ package hostbilling
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -12,9 +13,15 @@ import (
 type fakeStore struct {
 	account *Account
 	charges map[uuid.UUID]Charge
+	claimed map[uuid.UUID]bool
+	refunds map[uuid.UUID]bool
 }
 
-func newFakeStore() *fakeStore { return &fakeStore{charges: map[uuid.UUID]Charge{}} }
+func newFakeStore() *fakeStore {
+	return &fakeStore{charges: map[uuid.UUID]Charge{}, claimed: map[uuid.UUID]bool{}, refunds: map[uuid.UUID]bool{}}
+}
+
+func (store *fakeStore) expireClaims() { store.claimed = map[uuid.UUID]bool{} }
 
 func (store *fakeStore) Account(_ context.Context, _ uuid.UUID) (Account, bool, error) {
 	if store.account == nil {
@@ -34,14 +41,64 @@ func (store *fakeStore) SaveCard(_ context.Context, _ uuid.UUID, setup CardSetup
 	return nil
 }
 
-func (store *fakeStore) Charge(_ context.Context, _, bookingID uuid.UUID) (Charge, bool, error) {
+func (store *fakeStore) Charge(ctx context.Context, _, bookingID uuid.UUID) (Charge, bool, error) {
+	if ctx.Err() != nil {
+		return Charge{}, false, ctx.Err()
+	}
 	charge, found := store.charges[bookingID]
+	charge.Claimed = store.claimed[bookingID]
 	return charge, found, nil
 }
 
-func (store *fakeStore) SaveCharge(_ context.Context, charge Charge) error {
+func (store *fakeStore) ClaimCharge(ctx context.Context, charge Charge) (bool, error) {
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	existing, found := store.charges[charge.BookingID]
+	if found && (existing.Status != StatusFailed || existing.Attempts != charge.Attempts-1 || store.claimed[charge.BookingID]) {
+		return false, nil
+	}
+	charge.Status = StatusFailed
 	store.charges[charge.BookingID] = charge
+	store.claimed[charge.BookingID] = true
+	return true, nil
+}
+
+func (store *fakeStore) SettleCharge(ctx context.Context, charge Charge) (bool, error) {
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	existing := store.charges[charge.BookingID]
+	if existing.Status != StatusFailed || existing.Attempts != charge.Attempts {
+		return false, nil
+	}
+	store.charges[charge.BookingID] = charge
+	delete(store.claimed, charge.BookingID)
+	return true, nil
+}
+
+func (store *fakeStore) MarkReversed(_ context.Context, charge Charge) (bool, error) {
+	existing := store.charges[charge.BookingID]
+	if existing.Status != charge.Status || existing.PaymentIntentID != charge.PaymentIntentID {
+		return false, nil
+	}
+	existing.Status = StatusReversed
+	store.charges[charge.BookingID] = existing
+	store.refunds[charge.BookingID] = true
+	return true, nil
+}
+
+func (store *fakeStore) FinishRefund(_ context.Context, charge Charge) error {
+	delete(store.refunds, charge.BookingID)
 	return nil
+}
+
+func (store *fakeStore) DueRefunds(context.Context, int, time.Duration) ([]FailedCharge, error) {
+	var due []FailedCharge
+	for bookingID := range store.refunds {
+		due = append(due, FailedCharge{BookingID: bookingID, HostID: store.charges[bookingID].HostID})
+	}
+	return due, nil
 }
 
 func (store *fakeStore) OnHold(_ context.Context, _ uuid.UUID) (bool, error) {
@@ -71,6 +128,17 @@ type fakeGateway struct {
 	amounts     []int
 	refunded    []string
 	setupSecret string
+
+	loseReply    bool
+	findErr      error
+	refundErr    error
+	duringCharge func()
+	taken        map[uuid.UUID]string
+}
+
+func (gateway *fakeGateway) FindFee(_ context.Context, _ Account, charge Charge) (FeeResult, bool, error) {
+	intent, found := gateway.taken[charge.BookingID]
+	return FeeResult{PaymentIntentID: intent}, found, gateway.findErr
 }
 
 func (gateway *fakeGateway) CreateCustomer(context.Context, uuid.UUID) (string, error) {
@@ -85,12 +153,25 @@ func (gateway *fakeGateway) CompletedSetup(context.Context, string) (CardSetup, 
 	return gateway.setup, nil
 }
 
-func (gateway *fakeGateway) ChargeFee(_ context.Context, _ Account, charge Charge, key string) (FeeResult, error) {
+func (gateway *fakeGateway) ChargeFee(ctx context.Context, _ Account, charge Charge, key string) (FeeResult, error) {
+	if ctx.Err() != nil {
+		return FeeResult{}, ctx.Err()
+	}
+	if gateway.duringCharge != nil {
+		gateway.duringCharge()
+	}
 	if gateway.chargeErr != nil {
 		return FeeResult{}, gateway.chargeErr
 	}
 	gateway.charges = append(gateway.charges, key)
 	gateway.amounts = append(gateway.amounts, charge.AmountCents)
+	if gateway.taken == nil {
+		gateway.taken = map[uuid.UUID]string{}
+	}
+	gateway.taken[charge.BookingID] = "pi_" + key
+	if gateway.loseReply {
+		return FeeResult{}, fmt.Errorf("%w: connection reset", ErrOutcomeUnknown)
+	}
 	return FeeResult{PaymentIntentID: "pi_" + key}, nil
 }
 
@@ -104,6 +185,9 @@ func (gateway *fakeGateway) ChargeOnce(_ context.Context, _ Account, charge OneO
 }
 
 func (gateway *fakeGateway) Refund(_ context.Context, intentID, _ string) error {
+	if gateway.refundErr != nil {
+		return gateway.refundErr
+	}
 	gateway.refunded = append(gateway.refunded, intentID)
 	return nil
 }

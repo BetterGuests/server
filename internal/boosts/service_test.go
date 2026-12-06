@@ -23,7 +23,10 @@ func (store *fakeStore) Listing(context.Context, uuid.UUID, uuid.UUID) (ListingS
 	return store.state, store.listErr
 }
 
-func (store *fakeStore) Create(_ context.Context, boost Boost) error {
+func (store *fakeStore) Create(ctx context.Context, boost Boost) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if store.createFn != nil {
 		return store.createFn
 	}
@@ -57,15 +60,23 @@ func (store *fakeStore) SetAutoRenew(_ context.Context, _, listingID uuid.UUID, 
 	return Boost{}, ErrNoBoost
 }
 
-func (store *fakeStore) Extend(_ context.Context, _, id uuid.UUID, endsAt time.Time, intent string) error {
+func (store *fakeStore) Extend(_ context.Context, seen Boost, endsAt time.Time, intent string) error {
+	id := seen.ID
 	boost := store.boosts[id]
+	if boost.Status != StatusActive || boost.PeriodsPaid != seen.PeriodsPaid {
+		return nil
+	}
 	boost.EndsAt, boost.PaymentIntentID, boost.PeriodsPaid = endsAt, intent, boost.PeriodsPaid+1
 	store.boosts[id] = boost
 	return nil
 }
 
-func (store *fakeStore) End(_ context.Context, _, id uuid.UUID) error {
+func (store *fakeStore) End(_ context.Context, seen Boost) error {
+	id := seen.ID
 	boost := store.boosts[id]
+	if boost.PeriodsPaid != seen.PeriodsPaid {
+		return nil
+	}
 	boost.Status = StatusEnded
 	store.boosts[id] = boost
 	return nil

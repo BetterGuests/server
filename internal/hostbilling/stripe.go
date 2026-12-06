@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stripe/stripe-go/v82"
@@ -20,6 +22,7 @@ const (
 	metadataBookingID = "booking_id"
 	metadataReference = "reference"
 	feeDescription    = "Better Guests booking fee"
+	clockSlack        = 10 * time.Minute
 )
 
 type StripeGateway struct{ secretKey string }
@@ -88,7 +91,7 @@ func (gateway *StripeGateway) ChargeFee(ctx context.Context, account Account, ch
 	params.SetIdempotencyKey(idempotencyKey)
 	intent, err := paymentintent.Client{B: gateway.backend(), Key: gateway.secretKey}.New(params)
 	if err != nil {
-		return FeeResult{}, fmt.Errorf("stripe charge host fee: %w", err)
+		return FeeResult{}, chargeError("stripe charge host fee", err)
 	}
 	if intent.Status != stripe.PaymentIntentStatusSucceeded {
 		return FeeResult{}, errors.New("the card needs another step before it can be charged")
@@ -112,7 +115,7 @@ func (gateway *StripeGateway) ChargeOnce(ctx context.Context, account Account, c
 	params.SetIdempotencyKey(idempotencyKey)
 	intent, err := paymentintent.Client{B: gateway.backend(), Key: gateway.secretKey}.New(params)
 	if err != nil {
-		return FeeResult{}, fmt.Errorf("stripe charge host: %w", err)
+		return FeeResult{}, chargeError("stripe charge host", err)
 	}
 	if intent.Status != stripe.PaymentIntentStatusSucceeded {
 		return FeeResult{}, errors.New("the card needs another step before it can be charged")
@@ -120,11 +123,50 @@ func (gateway *StripeGateway) ChargeOnce(ctx context.Context, account Account, c
 	return FeeResult{PaymentIntentID: intent.ID}, nil
 }
 
+func (gateway *StripeGateway) FindFee(ctx context.Context, account Account, charge Charge) (FeeResult, bool, error) {
+	params := &stripe.PaymentIntentListParams{Customer: stripe.String(account.StripeCustomerID)}
+	params.Context = ctx
+	params.Limit = stripe.Int64(100)
+	if !charge.CreatedAt.IsZero() {
+		params.CreatedRange = &stripe.RangeQueryParams{GreaterThanOrEqual: charge.CreatedAt.Add(-clockSlack).Unix()}
+	}
+	intents := paymentintent.Client{B: gateway.backend(), Key: gateway.secretKey}.List(params)
+	for intents.Next() {
+		intent := intents.PaymentIntent()
+		if intent.Metadata[metadataBookingID] == charge.BookingID.String() && intent.Status == stripe.PaymentIntentStatusSucceeded {
+			return FeeResult{PaymentIntentID: intent.ID}, true, nil
+		}
+	}
+	if err := intents.Err(); err != nil {
+		return FeeResult{}, false, fmt.Errorf("stripe find host fee: %w", err)
+	}
+	return FeeResult{}, false, nil
+}
+
+// chargeError separates a clear no from Stripe (a declined card, a refused
+// request) from a reply that leaves the outcome open.
+func chargeError(action string, err error) error {
+	var stripeErr *stripe.Error
+	if errors.As(err, &stripeErr) &&
+		stripeErr.Type != stripe.ErrorTypeIdempotency &&
+		stripeErr.HTTPStatusCode >= http.StatusBadRequest &&
+		stripeErr.HTTPStatusCode < http.StatusInternalServerError &&
+		stripeErr.HTTPStatusCode != http.StatusConflict {
+		return fmt.Errorf("%s: %w", action, err)
+	}
+	return fmt.Errorf("%s: %w: %w", action, ErrOutcomeUnknown, err)
+}
+
 func (gateway *StripeGateway) Refund(ctx context.Context, paymentIntentID, idempotencyKey string) error {
 	params := &stripe.RefundParams{PaymentIntent: stripe.String(paymentIntentID)}
 	params.Context = ctx
 	params.SetIdempotencyKey(idempotencyKey)
-	if _, err := (refund.Client{B: gateway.backend(), Key: gateway.secretKey}).New(params); err != nil {
+	_, err := refund.Client{B: gateway.backend(), Key: gateway.secretKey}.New(params)
+	var stripeErr *stripe.Error
+	if errors.As(err, &stripeErr) && stripeErr.Code == stripe.ErrorCodeChargeAlreadyRefunded {
+		return nil
+	}
+	if err != nil {
 		return fmt.Errorf("stripe refund host fee: %w", err)
 	}
 	return nil

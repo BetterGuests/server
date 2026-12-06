@@ -74,6 +74,7 @@ type VerificationChecker interface {
 
 const (
 	minimumAnswerWindow = time.Hour
+	approvalTimeout     = time.Minute
 )
 
 type PriceChangedError struct {
@@ -369,6 +370,9 @@ func (service *BookingService) Approve(ctx context.Context, hostID, bookingID uu
 			slog.Warn("Sync calendars before approval", "listing_id", detail.ListingID, "error", err)
 		}
 	}
+	// The approval and its host fee finish together.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), approvalTimeout)
+	defer cancel()
 	switch detail.Status {
 	case StatusRequested:
 		if err := service.details.Decide(ctx, hostID, bookingID, StatusConfirmed, "", service.now().UTC()); err != nil {

@@ -132,12 +132,12 @@ func (store *PostgresStore) SetAutoRenew(ctx context.Context, hostID, listingID 
 	return boost, nil
 }
 
-func (store *PostgresStore) Extend(ctx context.Context, hostID, boostID uuid.UUID, endsAt time.Time, paymentIntentID string) error {
-	return db.WithUserTx(ctx, store.DB, hostID.String(), func(tx pgx.Tx) error {
+func (store *PostgresStore) Extend(ctx context.Context, boost Boost, endsAt time.Time, paymentIntentID string) error {
+	return db.WithUserTx(ctx, store.DB, boost.HostID.String(), func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
 			UPDATE app.listing_boosts
 			SET ends_at = $2, payment_intent_id = $3, periods_paid = periods_paid + 1, updated_at = now()
-			WHERE id = $1`, boostID, endsAt, paymentIntentID)
+			WHERE id = $1 AND status = 'active' AND periods_paid = $4`, boost.ID, endsAt, paymentIntentID, boost.PeriodsPaid)
 		if err != nil {
 			return fmt.Errorf("extend boost: %w", err)
 		}
@@ -145,9 +145,11 @@ func (store *PostgresStore) Extend(ctx context.Context, hostID, boostID uuid.UUI
 	})
 }
 
-func (store *PostgresStore) End(ctx context.Context, hostID, boostID uuid.UUID) error {
-	return db.WithUserTx(ctx, store.DB, hostID.String(), func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE app.listing_boosts SET status = 'ended', updated_at = now() WHERE id = $1`, boostID)
+func (store *PostgresStore) End(ctx context.Context, boost Boost) error {
+	return db.WithUserTx(ctx, store.DB, boost.HostID.String(), func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			UPDATE app.listing_boosts SET status = 'ended', updated_at = now()
+			WHERE id = $1 AND status = 'active' AND periods_paid = $2`, boost.ID, boost.PeriodsPaid)
 		if err != nil {
 			return fmt.Errorf("end boost: %w", err)
 		}

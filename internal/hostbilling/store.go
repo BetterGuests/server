@@ -75,9 +75,10 @@ func (store *PostgresStore) Charge(ctx context.Context, hostID, bookingID uuid.U
 	var intent, reason *string
 	err := db.WithUserTx(ctx, store.DB, hostID.String(), func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
-			SELECT base_cents, amount_cents, currency, status, payment_intent_id, failure_reason, attempts, updated_at
+			SELECT base_cents, amount_cents, currency, status, payment_intent_id, failure_reason, attempts,
+			       coalesce(claimed_at > now() - interval '5 minutes', false), created_at, updated_at
 			FROM app.host_fee_charges WHERE booking_id = $1`, bookingID,
-		).Scan(&charge.BaseCents, &charge.AmountCents, &charge.Currency, &charge.Status, &intent, &reason, &charge.Attempts, &charge.UpdatedAt)
+		).Scan(&charge.BaseCents, &charge.AmountCents, &charge.Currency, &charge.Status, &intent, &reason, &charge.Attempts, &charge.Claimed, &charge.CreatedAt, &charge.UpdatedAt)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Charge{}, false, nil
@@ -90,22 +91,60 @@ func (store *PostgresStore) Charge(ctx context.Context, hostID, bookingID uuid.U
 	return charge, true, nil
 }
 
-func (store *PostgresStore) SaveCharge(ctx context.Context, charge Charge) error {
-	return db.WithUserTx(ctx, store.DB, charge.HostID.String(), func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `
-			INSERT INTO app.host_fee_charges
-			    (booking_id, host_id, base_cents, amount_cents, currency, status, payment_intent_id, failure_reason, attempts)
-			VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8, ''), $9)
-			ON CONFLICT (booking_id) DO UPDATE
-			SET status = EXCLUDED.status, payment_intent_id = EXCLUDED.payment_intent_id,
-			    failure_reason = EXCLUDED.failure_reason, attempts = EXCLUDED.attempts, updated_at = now()`,
-			charge.BookingID, charge.HostID, charge.BaseCents, charge.AmountCents, charge.Currency,
-			charge.Status, charge.PaymentIntentID, charge.FailureReason, charge.Attempts)
-		if err != nil {
-			return fmt.Errorf("save host fee charge: %w", err)
-		}
-		return nil
+func (store *PostgresStore) ClaimCharge(ctx context.Context, charge Charge) (bool, error) {
+	return store.changeCharge(ctx, charge.HostID, "claim host fee", `
+		INSERT INTO app.host_fee_charges AS c
+		    (booking_id, host_id, base_cents, amount_cents, currency, status, attempts, claimed_at)
+		SELECT $1, $2, $3, $4, $5, 'failed', $6, now()
+		WHERE NOT EXISTS (SELECT 1 FROM app.bookings b WHERE b.id = $1 AND b.status = 'cancelled')
+		ON CONFLICT (booking_id) DO UPDATE
+		SET attempts = EXCLUDED.attempts, claimed_at = now(), updated_at = now()
+		WHERE c.status = 'failed' AND c.attempts = EXCLUDED.attempts - 1
+		  AND (c.claimed_at IS NULL OR c.claimed_at < now() - interval '5 minutes')`,
+		charge.BookingID, charge.HostID, charge.BaseCents, charge.AmountCents, charge.Currency, charge.Attempts)
+}
+
+func (store *PostgresStore) SettleCharge(ctx context.Context, charge Charge) (bool, error) {
+	return store.changeCharge(ctx, charge.HostID, "settle host fee", `
+		UPDATE app.host_fee_charges
+		SET status = $3, payment_intent_id = NULLIF($4, ''), failure_reason = NULLIF($5, ''),
+		    claimed_at = NULL, updated_at = now()
+		WHERE booking_id = $1 AND status = 'failed' AND attempts = $2`,
+		charge.BookingID, charge.Attempts, charge.Status, charge.PaymentIntentID, charge.FailureReason)
+}
+
+func (store *PostgresStore) MarkReversed(ctx context.Context, charge Charge) (bool, error) {
+	return store.changeCharge(ctx, charge.HostID, "reverse host fee", `
+		UPDATE app.host_fee_charges
+		SET status = 'reversed', refund_due = true, updated_at = now()
+		WHERE booking_id = $1 AND status = $2 AND coalesce(payment_intent_id, '') = $3`,
+		charge.BookingID, charge.Status, charge.PaymentIntentID)
+}
+
+func (store *PostgresStore) FinishRefund(ctx context.Context, charge Charge) error {
+	_, err := store.changeCharge(ctx, charge.HostID, "finish host fee refund", `
+		UPDATE app.host_fee_charges
+		SET refund_due = false, claimed_at = NULL, updated_at = now()
+		WHERE booking_id = $1 AND status = 'reversed'`, charge.BookingID)
+	return err
+}
+
+func (store *PostgresStore) DueRefunds(ctx context.Context, limit int, minAge time.Duration) ([]FailedCharge, error) {
+	return store.listCharges(ctx, "query due host fee refunds",
+		`SELECT booking_id, host_id FROM app.due_host_fee_refunds($1, $2)`, limit, int(minAge.Seconds()))
+}
+
+func (store *PostgresStore) changeCharge(ctx context.Context, hostID uuid.UUID, action, query string, args ...any) (bool, error) {
+	var changed bool
+	err := db.WithUserTx(ctx, store.DB, hostID.String(), func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, query, args...)
+		changed = tag.RowsAffected() == 1
+		return err
 	})
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", action, err)
+	}
+	return changed, nil
 }
 
 func (store *PostgresStore) OnHold(ctx context.Context, hostID uuid.UUID) (bool, error) {
@@ -121,18 +160,22 @@ func (store *PostgresStore) FailedCharges(ctx context.Context, limit int, minAge
 	if onlyHost != uuid.Nil {
 		host = &onlyHost
 	}
-	rows, err := store.DB.Query(ctx,
+	return store.listCharges(ctx, "query failed host fees",
 		`SELECT booking_id, host_id FROM app.failed_host_fee_charges($1, $2, $3)`,
 		limit, int(minAge.Seconds()), host)
+}
+
+func (store *PostgresStore) listCharges(ctx context.Context, action, query string, args ...any) ([]FailedCharge, error) {
+	rows, err := store.DB.Query(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("query failed host fees: %w", err)
+		return nil, fmt.Errorf("%s: %w", action, err)
 	}
 	defer rows.Close()
 	var failed []FailedCharge
 	for rows.Next() {
 		var item FailedCharge
 		if err := rows.Scan(&item.BookingID, &item.HostID); err != nil {
-			return nil, fmt.Errorf("scan failed host fee: %w", err)
+			return nil, fmt.Errorf("%s: %w", action, err)
 		}
 		failed = append(failed, item)
 	}

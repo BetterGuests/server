@@ -15,6 +15,10 @@ import (
 const (
 	renewEvery     = 10 * time.Minute
 	renewBatchSize = 50
+	paymentTimeout = 50 * time.Second
+	// Stripe remembers a repeated charge for 24 hours. Past that, retrying a
+	// renewal whose outcome is unknown could charge twice, so stop well before.
+	renewalRetryWindow = 20 * time.Hour
 )
 
 type Service struct {
@@ -80,9 +84,15 @@ func (service *Service) Purchase(ctx context.Context, hostID, listingID uuid.UUI
 		EndsAt:      now.Add(Period),
 		PeriodsPaid: 1,
 	}
+	// A closed tab must not leave the host charged without a boost.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), paymentTimeout)
+	defer cancel()
 	reference := "boost-" + boost.ID.String()
 	intent, err := service.charger.ChargeOnce(ctx, service.charge(boost, tier, reference))
 	if err != nil {
+		if errors.Is(err, hostbilling.ErrOutcomeUnknown) {
+			slog.Error("Boost charge outcome unknown, check Stripe and refund if it was taken", "reference", reference, "host_id", hostID, "error", err)
+		}
 		return Boost{}, translateChargeError(err)
 	}
 	boost.PaymentIntentID = intent
@@ -121,20 +131,28 @@ func (service *Service) renewOne(ctx context.Context, item DueBoost) error {
 	if err != nil || !found || boost.Status != StatusActive {
 		return err
 	}
-	if !boost.AutoRenew || service.requireBillingReady(ctx, boost.HostID) != nil {
-		return service.store.End(ctx, boost.HostID, boost.ID)
+	if !boost.AutoRenew {
+		return service.store.End(ctx, boost)
+	}
+	if err := service.requireBillingReady(ctx, boost.HostID); errors.Is(err, ErrNoCard) || errors.Is(err, ErrOnHold) {
+		return service.store.End(ctx, boost)
+	} else if err != nil {
+		return err
 	}
 	tier, ok := TierByLevel(boost.TierLevel)
 	if !ok {
-		return service.store.End(ctx, boost.HostID, boost.ID)
+		return service.store.End(ctx, boost)
 	}
 	reference := "boost-" + boost.ID.String() + "-" + strconv.Itoa(boost.PeriodsPaid+1)
 	intent, err := service.charger.ChargeOnce(ctx, service.charge(boost, tier, reference))
 	if err != nil {
+		if errors.Is(err, hostbilling.ErrOutcomeUnknown) && service.now().Sub(boost.EndsAt) < renewalRetryWindow {
+			return fmt.Errorf("renewal left for the next run: %w", err)
+		}
 		slog.Warn("Boost renewal charge failed", "boost_id", boost.ID, "error", err)
-		return service.store.End(ctx, boost.HostID, boost.ID)
+		return service.store.End(ctx, boost)
 	}
-	return service.store.Extend(ctx, boost.HostID, boost.ID, nextEnd(boost.EndsAt, service.now()), intent)
+	return service.store.Extend(ctx, boost, nextEnd(boost.EndsAt, service.now()), intent)
 }
 
 func nextEnd(endsAt, now time.Time) time.Time {

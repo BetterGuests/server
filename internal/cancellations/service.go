@@ -30,6 +30,8 @@ var (
 	ErrInvalidReason   = errors.New("give a reason of 1-200 characters")
 )
 
+const cancelTimeout = time.Minute
+
 type CancellationService struct {
 	store     Store
 	publisher Publisher
@@ -98,6 +100,9 @@ func (service *CancellationService) Cancel(ctx context.Context, actorID, booking
 		cancellation.CancelledBy = ByHost
 		other = booking.GuestID
 	}
+	// The cancellation and its fee refund finish together.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cancelTimeout)
+	defer cancel()
 	if err := service.store.Cancel(ctx, actorID, cancellation, now.Add(-HostCancellationPeriod)); err != nil {
 		return Options{}, err
 	}
