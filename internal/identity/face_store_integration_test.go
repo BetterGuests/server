@@ -69,6 +69,44 @@ func (f fixture) photosLeft(t *testing.T, sessionID uuid.UUID) int {
 	return count
 }
 
+func namesTheComparison(value any) bool {
+	switch value := value.(type) {
+	case map[string]any:
+		for key, nested := range value {
+			if namesTheComparison(key) || namesTheComparison(nested) {
+				return true
+			}
+		}
+	case []any:
+		return slices.ContainsFunc(value, namesTheComparison)
+	case string:
+		if uuid.Validate(value) == nil {
+			return false
+		}
+		text := strings.ToLower(value)
+		return strings.Contains(text, "face") || strings.Contains(text, "score")
+	}
+	return false
+}
+
+func TestTheComparisonIsFoundInNamesAndValuesButNotInIDs(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"id":"6f1c2a9e-3b7d-4c18-9a52-ffaceb2211c3"}`: false,
+		`{"face_status":"compared"}`:                    true,
+		`{"match":{"Score":0.9}}`:                       true,
+		`{"review_reasons":["face_mismatch"]}`:          true,
+		`{"decision_reason":"low score"}`:               true,
+	} {
+		var decoded any
+		if err := json.Unmarshal([]byte(body), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if got := namesTheComparison(decoded); got != want {
+			t.Errorf("%s: got %v, want %v", body, got, want)
+		}
+	}
+}
+
 func TestNativeIdentityFaceMatchOnlyHintsToTheReviewer(t *testing.T) {
 	f := newFixture(t)
 	ids := f.accounts(t, 3)
@@ -81,7 +119,8 @@ func TestNativeIdentityFaceMatchOnlyHintsToTheReviewer(t *testing.T) {
 			t.Fatalf("score %v must wait for a person: %+v", score, session)
 		}
 		body, err := json.Marshal(session)
-		if err != nil || strings.Contains(string(body), "score") || strings.Contains(string(body), "face") {
+		var view map[string]any
+		if err != nil || json.Unmarshal(body, &view) != nil || namesTheComparison(view) {
 			t.Fatalf("the person's own view carries the comparison: %s", body)
 		}
 		if !session.SelfieRequired || !slices.Contains(session.SidesUploaded, SideSelfie) || len(session.ReviewReasons) != 0 {
@@ -110,7 +149,6 @@ func TestNativeIdentityFaceMatchOnlyHintsToTheReviewer(t *testing.T) {
 		if left := f.photosLeft(t, session.ID); left != 0 {
 			t.Fatalf("%d photos kept after the decision", left)
 		}
-		// Erased with the photos once the reviewer has decided (BIPA 15(a)).
 		if status, stored := f.storedScore(t, session.ID); status != nil || stored != nil {
 			t.Fatalf("score kept after the decision: %v, %v", status, stored)
 		}
