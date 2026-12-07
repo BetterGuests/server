@@ -22,13 +22,6 @@ const ALREADY_REFUNDED: &str = "charge_already_refunded";
 const PAGE_LIMIT: &str = "100";
 const PAYMENT_INTENTS: &str = "/v1/payment_intents";
 
-pub fn secret_key_from_env() -> String {
-    std::env::var("STRIPE_SECRET_KEY")
-        .unwrap_or_default()
-        .trim()
-        .to_owned()
-}
-
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Identified {

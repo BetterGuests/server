@@ -140,11 +140,6 @@ impl OwnerRezSource {
         self
     }
 
-    pub fn with_auth_url(mut self, address: impl Into<String>) -> Self {
-        self.auth_address = address.into();
-        self
-    }
-
     fn user_agent(&self) -> String {
         format!("BetterGuests/1.0 ({})", self.client_id)
     }

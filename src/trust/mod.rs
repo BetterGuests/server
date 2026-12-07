@@ -10,7 +10,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 pub use crate::guest_tier::VerificationChecker;
-pub use hash::{HashError, Hasher};
+pub use hash::Hasher;
 pub use http::{
     accept_agreement, link_clearance, listing_requirement, requirements, status, sync_phone,
     team_requirement,

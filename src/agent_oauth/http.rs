@@ -33,10 +33,6 @@ impl OAuthServer {
     pub fn resource_metadata_url(&self) -> String {
         format!("{}/.well-known/oauth-protected-resource", self.api)
     }
-
-    pub fn service(&self) -> &Arc<AgentOAuthService> {
-        &self.service
-    }
 }
 
 fn write_json<T: Serialize + ?Sized>(status: StatusCode, body: &T) -> Response {

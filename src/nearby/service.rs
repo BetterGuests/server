@@ -70,10 +70,6 @@ pub struct GeoapifyConfig {
 }
 
 impl GeoapifyConfig {
-    pub fn from_env() -> Self {
-        Self::from_lookup(|key| std::env::var(key).unwrap_or_default())
-    }
-
     pub fn from_lookup(lookup: impl Fn(&str) -> String) -> Self {
         Self {
             base_url: DEFAULT_GEOAPIFY_URL.to_owned(),

@@ -28,10 +28,6 @@ pub struct ClerkConfig {
 }
 
 impl ClerkConfig {
-    pub fn from_env() -> anyhow::Result<Self> {
-        Self::from_lookup(|key| std::env::var(key).unwrap_or_default())
-    }
-
     pub fn from_lookup(lookup: impl Fn(&str) -> String) -> anyhow::Result<Self> {
         let secret_key = lookup("CLERK_SECRET_KEY").trim().to_owned();
         anyhow::ensure!(!secret_key.is_empty(), "CLERK_SECRET_KEY is required");

@@ -108,7 +108,6 @@ pub trait Store: Send + Sync {
         client_id: &str,
         now: DateTime<Utc>,
     ) -> Result<(), Error>;
-    async fn delete_account(&self, account_id: Uuid) -> Result<(), Error>;
 }
 
 #[cfg(test)]

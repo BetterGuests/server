@@ -15,8 +15,8 @@ use uuid::Uuid;
 pub use http::{finish_setup, start_setup, summary};
 pub use service::Service;
 pub use store::PostgresStore;
-pub use stripe::{StripeGateway, secret_key_from_env};
-pub use stripe_client::{StripeError, StripeFailure};
+pub use stripe::StripeGateway;
+pub use stripe_client::StripeFailure;
 
 pub const STATUS_CHARGED: &str = "charged";
 pub const STATUS_FAILED: &str = "failed";
@@ -179,17 +179,6 @@ pub trait Store: Send + Sync {
         min_age: Duration,
         only_host: Option<Uuid>,
     ) -> Result<Vec<FailedCharge>, Error>;
-}
-
-#[async_trait]
-pub trait HostFees: Send + Sync {
-    async fn charge(
-        &self,
-        host_id: Uuid,
-        booking_id: Uuid,
-        base_cents: i64,
-        currency: &str,
-    ) -> Result<(), Error>;
 }
 
 #[async_trait]

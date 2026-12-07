@@ -4,7 +4,7 @@ mod service;
 
 pub use http::interpret;
 pub use service::{
-    Config, Error, Interpretation, Interpreter, Query, SearchAssistService, config_from_lookup,
+    Error, Interpretation, Interpreter, Query, SearchAssistService, config_from_lookup,
 };
 
 #[cfg(test)]

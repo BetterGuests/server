@@ -210,10 +210,6 @@ impl AgentOAuthService {
             .revoke_client(account_id, client_id, (self.now)())
             .await
     }
-
-    pub async fn forget_account(&self, account_id: Uuid) -> Result<(), Error> {
-        self.store.delete_account(account_id).await
-    }
 }
 
 #[async_trait]

@@ -228,18 +228,4 @@ impl Store for PostgresOAuthStore {
         .map_err(|error| Error::Database("revoke oauth client", error))?;
         Ok(())
     }
-
-    async fn delete_account(&self, account_id: Uuid) -> Result<(), Error> {
-        sqlx::query("DELETE FROM app.oauth_tokens WHERE account_id = $1")
-            .bind(account_id)
-            .execute(&self.pool)
-            .await
-            .map_err(|error| Error::Database("delete oauth tokens", error))?;
-        sqlx::query("DELETE FROM app.oauth_codes WHERE account_id = $1")
-            .bind(account_id)
-            .execute(&self.pool)
-            .await
-            .map_err(|error| Error::Database("delete oauth codes", error))?;
-        Ok(())
-    }
 }

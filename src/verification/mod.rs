@@ -14,16 +14,15 @@ use serde::Serialize;
 use uuid::Uuid;
 
 pub use barcode::{LicenseBarcode, parse_license_barcode};
-pub use barcode_photo::{BarcodeReader, BarcodeScanner, ZxingScanner};
+pub use barcode_photo::{BarcodeReader, BarcodeScanner};
 pub(crate) use barcode_photo::{scratch_folder, write_private};
 pub use current::{
     CompletedReader, CompletedVerification, CurrentChecker, CurrentVerifier, REVERIFY_AFTER,
 };
 pub use deletion::{DeletionResult, DeletionService, DeletionStore, IdDeleter, RequestedDeletion};
 pub use http::{VerificationHttp, delete_id_data, get_status};
-pub use pauses::{PAUSE_GRACE, PauseApplier, VerificationPauseService};
+pub use pauses::{PauseApplier, VerificationPauseService};
 pub use redaction::{
-    DEFAULT_HOLD_CAP_DAYS, DEFAULT_PURGE_BATCH, DEFAULT_PURGE_INTERVAL, DEFAULT_RETENTION_DAYS,
     DueVerification, RedactionConfig, RedactionReport, RedactionService, RedactionStore,
 };
 pub use store::PostgresVerificationStore;

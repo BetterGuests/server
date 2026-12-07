@@ -31,8 +31,8 @@ pub use face::{
     NEVER_FACE_STATES, offered_face_states,
 };
 pub use http::{HttpHandler, ReadyCheck};
-pub use intake::{Accepted, MAX_UPLOAD_BYTES, Quality, accept};
-pub use mrz::{Mrz, MrzError, check_digit, parse_td3};
+pub use intake::{MAX_UPLOAD_BYTES, Quality, accept};
+pub use mrz::{Mrz, check_digit, parse_td3};
 pub use name::{AccountName, NameParts, names_match};
 pub use reader::{CommandTool, DocumentReader, ReaderTool};
 pub use service::{Objects, Reader, Service};
@@ -45,7 +45,7 @@ pub use store::PostgresStore;
 pub use token::{HANDOFF_LIFETIME, Handoff, hash_handoff_token, new_handoff_token};
 pub use worker::{
     AuditPurger, DEFAULT_AUDIT_RETENTION, DeletionCandidate, DocumentMarker, FaceScoreEraser,
-    NonceForgetter, RunReport, WORKER_INTERVAL, Worker, WorkerStore,
+    NonceForgetter, Worker, WorkerStore,
 };
 
 pub const POLICY_VERSION: &str = "native-id-2026-11-29";
@@ -293,8 +293,6 @@ pub enum Error {
     DecisionReason,
     #[error("the ID check isn't available right now")]
     ServiceDisabled,
-    #[error("too many tries; wait a few minutes and try again")]
-    TooManyAttempts,
     #[error("ID document storage is not set up")]
     StorageNotSetUp,
     #[error("the document photos are no longer stored")]
