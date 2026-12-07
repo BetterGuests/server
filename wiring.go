@@ -280,6 +280,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 		accountDeletion:      accountdeletion.NewHTTPHandler(accountDeletionService),
 		accountDeletionJobs:  accountDeletionService,
 		listingPurge:         listingPurge,
+		agentCleanup:         agentoauth.NewCleanupJob(agentoauth.NewPostgresStore(pool)),
 		database:             pool,
 		origins:              origins,
 		authenticate:         authenticator.Middleware,

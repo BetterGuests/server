@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/accounts"
+	"github.com/BetterGuests/BetterGuests-Server/internal/agentapi"
+	"github.com/BetterGuests/BetterGuests-Server/internal/auth"
 	"github.com/BetterGuests/BetterGuests-Server/internal/middleware"
 )
 
@@ -45,6 +47,7 @@ var (
 	oauthTokenBudget     = middleware.RateLimiterConfig{RequestsPerWindow: 120, Window: time.Minute}
 	oauthConsentBudget   = middleware.RateLimiterConfig{RequestsPerWindow: 30, Window: time.Hour}
 	agentCallBudget      = middleware.RateLimiterConfig{RequestsPerWindow: 300, Window: time.Minute}
+	agentBookingBudget   = middleware.RateLimiterConfig{RequestsPerWindow: 5, Window: day}
 	wishlistImportBudget = middleware.RateLimiterConfig{RequestsPerWindow: 20, Window: time.Hour}
 )
 
@@ -61,6 +64,20 @@ func perAccount(budget middleware.RateLimiterConfig, next http.Handler) http.Han
 
 func perAccountFunc(budget middleware.RateLimiterConfig, next http.HandlerFunc) http.Handler {
 	return perAccount(budget, next)
+}
+
+func limitAgentBookings(next http.Handler) http.Handler {
+	limited := perAccount(agentBookingBudget, next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case !auth.IsAgentToken(r.Header.Get("Authorization")):
+			next.ServeHTTP(w, r)
+		case !agentapi.FromTool(r.Context()):
+			http.Error(w, "agents book with the book_stay tool", http.StatusForbidden)
+		default:
+			limited.ServeHTTP(w, r)
+		}
+	})
 }
 
 func limitSearchAssist(next http.HandlerFunc) http.Handler {

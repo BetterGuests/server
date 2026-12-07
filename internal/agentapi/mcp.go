@@ -7,6 +7,7 @@ package agentapi
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -46,6 +47,13 @@ type response struct {
 	ID      json.RawMessage `json:"id"`
 	Result  any             `json:"result,omitempty"`
 	Error   *rpcError       `json:"error,omitempty"`
+}
+
+type toolCallKey struct{}
+
+func FromTool(ctx context.Context) bool {
+	fromTool, _ := ctx.Value(toolCallKey{}).(bool)
+	return fromTool
 }
 
 // Server is an http.Handler speaking MCP. Upstream must be set before use.
@@ -167,8 +175,7 @@ func (s *Server) call(r *http.Request, raw json.RawMessage) (result map[string]a
 		b, _ := json.Marshal(body)
 		reader = bytes.NewReader(b)
 	}
-	inner := httptest.NewRequest(method, target, reader).WithContext(r.Context())
-	// Carry the caller's address so rate limits count the agent, not this server.
+	inner := httptest.NewRequest(method, target, reader).WithContext(context.WithValue(r.Context(), toolCallKey{}, true))
 	inner.RemoteAddr = r.RemoteAddr
 	for _, h := range []string{"X-Real-IP", "X-Forwarded-For", "User-Agent"} {
 		if v := r.Header.Get(h); v != "" {

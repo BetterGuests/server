@@ -73,6 +73,7 @@ func run() error {
 		go superviseJob(jobs, "calendar sync", deps.calendarSync.Run)
 		go superviseJob(jobs, "account deletion", deps.accountDeletionJobs.Run)
 		go superviseJob(jobs, "removed listing cleanup", deps.listingPurge.Run)
+		go superviseJob(jobs, "agent sign-in cleanup", deps.agentCleanup.Run)
 	} else {
 		slog.Warn("Background jobs are off outside a deployment; set BACKGROUND_JOBS_ENABLED=true to run them against this database")
 	}

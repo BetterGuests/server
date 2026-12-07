@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"io"
 	"net/http"
+	"os"
+	"strings"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/accountdeletion"
 	"github.com/BetterGuests/BetterGuests-Server/internal/agentapi"
@@ -54,6 +57,7 @@ type routeDeps struct {
 	accountDeletion      *accountdeletion.HTTPHandler
 	accountDeletionJobs  *accountdeletion.AccountDeletionService
 	listingPurge         *listings.PurgeJob
+	agentCleanup         *agentoauth.CleanupJob
 	listings             *listings.HTTPHandler
 	proofs               *proofs.HTTPHandler
 	nearby               *nearby.HTTPHandler
@@ -130,6 +134,7 @@ func (deps routeDeps) mountAgentAccess(mux *http.ServeMux, upstream http.Handler
 		return
 	}
 	oauth := deps.agentOAuth
+	mountOpenAIChallenge(mux, os.Getenv("OPENAI_APPS_CHALLENGE"))
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource", oauth.ProtectedResource)
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", oauth.ProtectedResource)
 	mux.HandleFunc("GET /.well-known/oauth-authorization-server", oauth.ServerMetadata)
@@ -140,6 +145,17 @@ func (deps routeDeps) mountAgentAccess(mux *http.ServeMux, upstream http.Handler
 	agent := agentapi.New(oauth.ResourceMetadataURL(), deps.agentSecret)
 	agent.SetUpstream(upstream)
 	mux.Handle("/mcp", perAccount(agentCallBudget, agent))
+}
+
+func mountOpenAIChallenge(mux *http.ServeMux, token string) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return
+	}
+	mux.HandleFunc("GET /.well-known/openai-apps-challenge", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, token)
+	})
 }
 
 func (deps routeDeps) mountVerification(mux *http.ServeMux) {
@@ -399,7 +415,7 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.HandleFunc("GET /api/v1/notifications", deps.inbox.List)
 	api.HandleFunc("POST /api/v1/notifications/read", deps.inbox.MarkAllRead)
 	api.HandleFunc("POST /api/v1/notifications/{notification_id}/read", deps.inbox.MarkRead)
-	api.Handle("POST /api/v1/bookings", perAccount(bookingRequestBudget, deps.compliance.RequireAdult(http.HandlerFunc(deps.bookings.CreateBooking))))
+	api.Handle("POST /api/v1/bookings", perAccount(bookingRequestBudget, limitAgentBookings(deps.compliance.RequireAdult(http.HandlerFunc(deps.bookings.CreateBooking)))))
 	api.HandleFunc("GET /api/v1/bookings", deps.bookings.ListMyBookings)
 	api.HandleFunc("GET /api/v1/bookings/{booking_id}", deps.bookings.GetBooking)
 	api.HandleFunc("POST /api/v1/bookings/{booking_id}/cancel", deps.bookings.CancelBooking)

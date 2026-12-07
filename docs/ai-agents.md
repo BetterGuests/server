@@ -14,8 +14,12 @@ Set on the server (both are required, otherwise `/mcp` and `/oauth/*` stay off):
 | `APP_WEB_URL` | Public https address of the website; the consent page is `/oauth/consent` |
 | `AGENT_CONFIRM_SECRET` | Long random string that signs quote confirmations. Set the same value on every instance. |
 
-Run the migrations (`00113_agent_oauth.sql` and `00114_agent_oauth_connections.sql`) and deploy the web app with the
+Run the migrations (`00113_agent_oauth.sql`, `00114_agent_oauth_connections.sql` and
+`00115_agent_oauth_cleanup.sql`) and deploy the web app with the
 `/oauth/consent` page.
+
+For ChatGPT's domain check, set `OPENAI_APPS_CHALLENGE` to the token OpenAI gives you.
+See [directory-submission.md](directory-submission.md) to list the connector.
 
 ## Connect ChatGPT
 
@@ -38,6 +42,10 @@ Run the migrations (`00113_agent_oauth.sql` and `00114_agent_oauth_connections.s
   allowlist; everything else (messages, cancellations, account changes) returns 403.
 - `book_stay` needs a `confirmation_token` that only `get_quote` issues. It is signed for
   that guest, listing, dates and exact price, and expires after 15 minutes.
+- An agent token cannot post to the booking API itself; it has to use `book_stay`.
+- Each guest gets 5 agent booking attempts a day, counted per server instance.
+- Every hour, old sign-ins are removed: codes a day after expiry, tokens 60 days after
+  expiry, and registered apps with neither after 30 days.
 - The booking is a request. Hosts still approve it, and the existing adult check, rate
   limits and price lock apply because tools call the normal API.
 - The server cannot prove a person typed "yes". The consent page and the instructions the
@@ -52,6 +60,5 @@ so an app in regular use stays connected. Deleting an account removes its connec
 
 ## Not built yet
 
-- Cleanup job for expired codes and tokens, and unused registered apps.
 - Separate "search only" and "book" permissions.
-- Tighter daily cap and "requested via ChatGPT" label on agent bookings.
+- "Requested via ChatGPT" label on agent bookings.
