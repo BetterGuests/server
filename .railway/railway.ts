@@ -44,6 +44,7 @@ export default defineRailway((ctx) => {
             "GEOAPIFY_API_KEY",
             "IDENTITY_SERVICE_SECRET",
             "RESEND_API_KEY",
+            "SMART_SEARCH_ENABLED",
             "STRIPE_SECRET_KEY",
             "TEST_SKIP_ACCOUNTS",
           ),
