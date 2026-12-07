@@ -20,6 +20,7 @@ export default defineRailway((ctx) => {
     [`${prefix}S3_REGION`]: ref(store, "REGION"),
     [`${prefix}S3_ACCESS_KEY_ID`]: ref(store, "ACCESS_KEY_ID"),
     [`${prefix}S3_SECRET_ACCESS_KEY`]: ref(store, "SECRET_ACCESS_KEY"),
+    [`${prefix}S3_URL_STYLE`]: "virtual-host",
   });
 
   const api = service("Server | betterguests", {
