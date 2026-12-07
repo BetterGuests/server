@@ -79,4 +79,15 @@ func TestPostgresFlowSingleUseAndRefreshRotation(t *testing.T) {
 	if _, err := s.AccountForToken(ctx, again.AccessToken); err == nil {
 		t.Fatal("token works after disconnect")
 	}
+
+	unused, err := s.Approve(ctx, account, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Disconnect(ctx, account, client.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ExchangeCode(ctx, client.ID, unused, req.RedirectURI, verifier); err == nil {
+		t.Fatal("a code issued before disconnect still connects the app")
+	}
 }

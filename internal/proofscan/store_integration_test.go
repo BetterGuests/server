@@ -30,6 +30,8 @@ func (pdfObjects) Stat(context.Context, string) (proofs.ObjectInfo, error) {
 
 func (pdfObjects) Remove(context.Context, string) error { return nil }
 
+func (pdfObjects) Copy(context.Context, string, string, int64) error { return nil }
+
 type scanFixture struct {
 	ctx   context.Context
 	pool  *pgxpool.Pool

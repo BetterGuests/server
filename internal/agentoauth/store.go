@@ -135,6 +135,9 @@ func (s *PostgresStore) Connections(ctx context.Context, accountID uuid.UUID, no
 }
 
 func (s *PostgresStore) RevokeClient(ctx context.Context, accountID uuid.UUID, clientID string, now time.Time) error {
+	if _, err := s.DB.Exec(ctx, `DELETE FROM app.oauth_codes WHERE account_id = $1 AND client_id = $2`, accountID, clientID); err != nil {
+		return fmt.Errorf("revoke oauth codes: %w", err)
+	}
 	_, err := s.DB.Exec(ctx, `UPDATE app.oauth_tokens SET revoked_at = $3
 		WHERE account_id = $1 AND client_id = $2 AND revoked_at IS NULL`, accountID, clientID, now)
 	if err != nil {

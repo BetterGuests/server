@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/BetterGuests/BetterGuests-Server/internal/auth"
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
 )
@@ -149,6 +150,10 @@ func (handler *HTTPHandler) authenticate(ctx context.Context, conn *websocket.Co
 	var frame authFrame
 	if err := json.Unmarshal(data, &frame); err != nil || frame.Type != FrameAuth || frame.Token == "" {
 		return uuid.Nil, errBadAuthFrame
+	}
+	if auth.IsAgentToken("Bearer " + frame.Token) {
+		slog.Warn("Realtime authentication rejected", "error", errAgentToken)
+		return uuid.Nil, errAgentToken
 	}
 	userID, err := handler.authenticator.Authenticate(readCtx, "Bearer "+frame.Token)
 	if err != nil {

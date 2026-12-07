@@ -69,6 +69,7 @@ func (store *storeStub) Decide(_ context.Context, _, _ uuid.UUID, status Status,
 }
 
 type objectsStub struct {
+	copies     map[string]string
 	info       ObjectInfo
 	statErr    error
 	uploadKey  string
@@ -87,6 +88,14 @@ func (objects *objectsStub) PresignDownload(_ context.Context, key string, _ tim
 
 func (objects *objectsStub) Stat(context.Context, string) (ObjectInfo, error) {
 	return objects.info, objects.statErr
+}
+
+func (objects *objectsStub) Copy(_ context.Context, from, to string, _ int64) error {
+	if objects.copies == nil {
+		objects.copies = map[string]string{}
+	}
+	objects.copies[from] = to
+	return nil
 }
 
 func (objects *objectsStub) Remove(_ context.Context, key string) error {
@@ -154,7 +163,7 @@ func TestSubmit(t *testing.T) {
 		wantSaved   int
 		wantRemoved int
 	}{
-		{"valid upload is saved", ownedBy(hostID), &objectsStub{info: ObjectInfo{Size: 500, ContentType: "application/pdf"}}, Deed, validKey, nil, 1, 0},
+		{"valid upload is saved", ownedBy(hostID), &objectsStub{info: ObjectInfo{Size: 500, ContentType: "application/pdf"}}, Deed, validKey, nil, 1, 1},
 		{"unknown document type", ownedBy(hostID), &objectsStub{}, "passport", validKey, ErrInvalidDocument, 0, 0},
 		{"key from another listing", ownedBy(hostID), &objectsStub{}, Deed, otherListingKey, ErrInvalidObjectKey, 0, 0},
 		{"path traversal in key", ownedBy(hostID), &objectsStub{}, Deed, traversalKey, ErrInvalidObjectKey, 0, 0},
@@ -162,7 +171,7 @@ func TestSubmit(t *testing.T) {
 		{"nothing was uploaded", ownedBy(hostID), &objectsStub{statErr: errors.New("missing")}, Deed, validKey, ErrNotUploaded, 0, 0},
 		{"wrong content type is deleted", ownedBy(hostID), &objectsStub{info: ObjectInfo{Size: 500, ContentType: "text/html"}}, Deed, validKey, ErrDocumentRejected, 0, 1},
 		{"oversized upload is deleted", ownedBy(hostID), &objectsStub{info: ObjectInfo{Size: maxDocumentBytes + 1, ContentType: "application/pdf"}}, Deed, validKey, ErrDocumentRejected, 0, 1},
-		{"pending proof surfaces as conflict", &storeStub{owner: hostID, saveErr: ErrProofPending}, &objectsStub{info: ObjectInfo{Size: 500, ContentType: "application/pdf"}}, Deed, validKey, ErrProofPending, 1, 0},
+		{"pending proof surfaces as conflict", &storeStub{owner: hostID, saveErr: ErrProofPending}, &objectsStub{info: ObjectInfo{Size: 500, ContentType: "application/pdf"}}, Deed, validKey, ErrProofPending, 1, 1},
 	}
 
 	for _, testCase := range cases {
@@ -179,6 +188,9 @@ func TestSubmit(t *testing.T) {
 			}
 			if testCase.wantErr == nil && (proof.Status != Submitted || proof.SizeBytes != 500) {
 				t.Fatalf("unexpected proof: %+v", proof)
+			}
+			if testCase.wantErr == nil && (proof.ObjectKey == testCase.key || proof.ObjectKey != testCase.objects.copies[testCase.key] || testCase.objects.removed[0] != testCase.key) {
+				t.Fatalf("the proof must keep a copy the host cannot overwrite: %+v removed %v", proof, testCase.objects.removed)
 			}
 		})
 	}

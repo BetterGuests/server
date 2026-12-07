@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -139,31 +140,62 @@ func (service *ProofService) SubmitAuthority(ctx context.Context, hostID, listin
 	if err != nil {
 		return Proof{}, err
 	}
-	info, err := service.uploaded(ctx, submission.ObjectKey)
-	if err != nil {
-		return Proof{}, err
-	}
 	proof := Proof{
 		ID: service.newID(), ListingID: listingID, HostID: hostID, DocumentType: submission.DocumentType,
 		Relationship: submission.Relationship, OwnerName: submission.OwnerName,
 		OwnerContact: submission.OwnerContact, ExpiresOn: submission.ExpiresOn,
-		ContentType: info.ContentType, SizeBytes: info.Size, Status: Submitted,
-		CreatedAt: now, UpdatedAt: now, ObjectKey: submission.ObjectKey,
+		Status: Submitted, CreatedAt: now, UpdatedAt: now,
 	}
+	var uploads, sealed []string
+	saved := false
+	defer func() {
+		if !saved {
+			service.discardAll(ctx, sealed)
+		}
+	}()
+	seal := func(key string) (string, ObjectInfo, error) {
+		if _, err := service.uploaded(ctx, key); err != nil {
+			return "", ObjectInfo{}, err
+		}
+		sealedKey := keyPrefix(listingID) + service.newID().String() + path.Ext(key)
+		if err := service.objects.Copy(ctx, key, sealedKey, maxDocumentBytes); err != nil {
+			return "", ObjectInfo{}, fmt.Errorf("seal document: %w", err)
+		}
+		sealed = append(sealed, sealedKey)
+		info, err := service.uploaded(ctx, sealedKey)
+		if err != nil {
+			return "", ObjectInfo{}, err
+		}
+		uploads = append(uploads, key)
+		return sealedKey, info, nil
+	}
+	key, info, err := seal(submission.ObjectKey)
+	if err != nil {
+		return Proof{}, err
+	}
+	proof.ObjectKey, proof.ContentType, proof.SizeBytes = key, info.ContentType, info.Size
 	for _, attachment := range submission.Attachments {
-		info, err := service.uploaded(ctx, attachment.ObjectKey)
+		key, info, err := seal(attachment.ObjectKey)
 		if err != nil {
 			return Proof{}, err
 		}
 		proof.Attachments = append(proof.Attachments, Attachment{
 			ID: service.newID(), Kind: attachment.Kind, ContentType: info.ContentType,
-			SizeBytes: info.Size, ObjectKey: attachment.ObjectKey,
+			SizeBytes: info.Size, ObjectKey: key,
 		})
 	}
 	if err := service.store.Save(ctx, proof); err != nil {
 		return Proof{}, err
 	}
+	saved = true
+	service.discardAll(ctx, uploads)
 	return proof, nil
+}
+
+func (service *ProofService) discardAll(ctx context.Context, keys []string) {
+	for _, key := range keys {
+		service.discard(context.WithoutCancel(ctx), key)
+	}
 }
 
 func (service *ProofService) uploaded(ctx context.Context, objectKey string) (ObjectInfo, error) {
@@ -180,7 +212,7 @@ func (service *ProofService) uploaded(ctx context.Context, objectKey string) (Ob
 
 func (service *ProofService) discard(ctx context.Context, key string) {
 	if err := service.objects.Remove(ctx, key); err != nil {
-		slog.Warn("could not remove rejected document", "error", err)
+		slog.Warn("could not remove document", "error", err)
 	}
 }
 
