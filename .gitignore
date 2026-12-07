@@ -1,5 +1,9 @@
 .env
 .clerk/
-internal/facematch/models/
 
 .env.identity
+/target
+src/face_match/models/
+/server
+/identity
+/migrate

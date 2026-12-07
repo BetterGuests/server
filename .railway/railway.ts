@@ -10,7 +10,7 @@ const preserved = <Name extends string>(...names: Name[]) =>
 export default defineRailway(() => {
   const api = service("Server | betterguests", {
     source,
-    build: "go build -o server .",
+    build: "cargo build --release --locked --bin betterguests && cp target/release/betterguests server",
     start: "./server",
     healthcheck: "/ready",
     healthcheckTimeout: 120,
@@ -56,7 +56,7 @@ export default defineRailway(() => {
 
   const identity = service("identity-verification", {
     source,
-    build: "go run ./cmd/facemodels && go build -tags facemodels -o identity ./cmd/identity",
+    build: "cargo run --locked --bin facemodels && cargo build --release --locked --features facemodels --bin identity && cp target/release/identity identity",
     start: "./identity",
     healthcheck: "/ready",
     healthcheckTimeout: 120,
@@ -83,7 +83,7 @@ export default defineRailway(() => {
 
   const migrations = service("Migrations | betterguests", {
     source,
-    build: "go build -o migrate ./cmd/migrate",
+    build: "cargo build --release --locked --bin migrate && cp target/release/migrate migrate",
     start: "./migrate up",
     deploy: { restartPolicyType: "NEVER" },
     replicas: { "us-east4-eqdc4a": 1 },

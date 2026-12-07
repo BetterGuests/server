@@ -1,6 +1,5 @@
 name: CodeQL
 
-# Security linter: reads the Go code for unsafe patterns on every change and weekly.
 on:
   push:
     branches: [main]
@@ -19,11 +18,10 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
       - uses: github/codeql-action/init@v3
         with:
-          languages: go
-          build-mode: autobuild
+          languages: rust
+          build-mode: none
       - uses: github/codeql-action/analyze@v3
