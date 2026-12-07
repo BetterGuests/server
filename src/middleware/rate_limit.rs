@@ -203,7 +203,7 @@ mod tests {
         let app = limited(1, by_account);
         for (account, status) in [("a", 200), ("b", 200), ("a", 429)] {
             let answer = send(&app, &[("x-account", account)]).await;
-            assert_eq!(answer.status().as_u16(), status, "{account}");
+            assert_eq!(answer.status().as_u16(), status);
         }
     }
 

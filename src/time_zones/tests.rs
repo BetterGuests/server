@@ -144,11 +144,11 @@ fn zone_at_matches_the_previous_server_beside_borders_that_newer_map_data_moved(
         (40.0080027, -101.3225638, "America/Denver"),
         (45.5040689, -67.4703889, "America/New_York"),
     ];
-    for (latitude, longitude, want) in cases {
+    for (case, (latitude, longitude, want)) in cases.into_iter().enumerate() {
         assert_eq!(
             service.zone_at(latitude, longitude).as_deref(),
             Some(want),
-            "{latitude} {longitude}"
+            "case {case}"
         );
     }
 }

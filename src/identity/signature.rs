@@ -130,8 +130,8 @@ impl Verifier {
         let header = |name: &str| {
             headers
                 .get(name)
-                .map(|value| value.to_str().map_err(|_| Error::BadSignature))
-                .unwrap_or(Ok(""))
+                .and_then(|value| value.to_str().ok())
+                .ok_or(Error::BadSignature)
         };
         let timestamp = header(HEADER_TIMESTAMP)?;
         let account_header = header(HEADER_ACCOUNT)?;
