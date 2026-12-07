@@ -139,3 +139,10 @@ impl Service {
         .await
     }
 }
+
+#[async_trait::async_trait]
+impl crate::listings::HostCards for Service {
+    async fn has_card(&self, host_id: Uuid) -> Result<bool, crate::listings::BoxError> {
+        Ok(Service::has_card(self, host_id).await?)
+    }
+}

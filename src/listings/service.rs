@@ -13,7 +13,7 @@ use super::house_rules::{HOUSE_RULE_OPTIONS, validate_rules};
 use super::photo::bounded_card_version_of;
 use super::public::PHOTO_URL_LIFETIME;
 use super::{
-    Address, Amenity, BackgroundRunner, CreateListingInput, Error, HostPms, HostVerifier,
+    Address, Amenity, BackgroundRunner, CreateListingInput, Error, HostCards, HostVerifier,
     HouseRule, Listing, ListingCreator, ListingDeleter, ListingPhoto, ListingPublishStore,
     ListingPublisher, ListingStatus, ListingStore, ListingType, MediaManager, MediaStore,
     PhotoFileWriter, PhotoFingerprint, PhotoObjects, PhotoRefusal, PhotoScreener, PhotoScreening,
@@ -133,8 +133,8 @@ impl BackgroundRunner for SpawnedWork {
 pub struct ListingService {
     pub(super) store: Arc<dyn ListingStore>,
     publish_store: Option<Arc<dyn ListingPublishStore>>,
-    pms: Option<Arc<dyn HostPms>>,
     verifier: Option<Arc<dyn HostVerifier>>,
+    cards: Option<Arc<dyn HostCards>>,
     media: Option<Arc<dyn MediaStore>>,
     objects: Option<Arc<dyn PhotoObjects>>,
     screener: Option<Arc<dyn PhotoScreener>>,
@@ -149,8 +149,8 @@ impl ListingService {
         Self {
             store,
             publish_store: None,
-            pms: None,
             verifier: None,
+            cards: None,
             media: None,
             objects: None,
             screener: None,
@@ -166,8 +166,8 @@ impl ListingService {
         self
     }
 
-    pub fn with_pms_requirement(mut self, pms: Arc<dyn HostPms>) -> Self {
-        self.pms = Some(pms);
+    pub fn with_card_requirement(mut self, cards: Arc<dyn HostCards>) -> Self {
+        self.cards = Some(cards);
         self
     }
 
@@ -256,13 +256,13 @@ impl ListingService {
         if verified.is_none() {
             return Err(Error::VerificationRequired);
         }
-        if let Some(pms) = &self.pms {
-            let connected = pms
-                .connected(host_id)
+        if let Some(cards) = &self.cards {
+            let saved = cards
+                .has_card(host_id)
                 .await
-                .map_err(|error| Error::context("check property system connection", error))?;
-            if !connected {
-                return Err(Error::PmsRequired);
+                .map_err(|error| Error::context("check host card", error))?;
+            if !saved {
+                return Err(Error::CardRequired);
             }
         }
         self.screen_pending_photos(host_id, listing_id).await?;

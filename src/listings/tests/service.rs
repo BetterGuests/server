@@ -226,6 +226,50 @@ async fn publishing_needs_a_current_verification() {
     }
 }
 
+struct CardStub(Result<bool, &'static str>);
+
+#[async_trait]
+impl HostCards for CardStub {
+    async fn has_card(&self, _: Uuid) -> Result<bool, BoxError> {
+        self.0.map_err(Into::into)
+    }
+}
+
+#[tokio::test]
+async fn publishing_needs_a_saved_card() {
+    for (name, card, expected) in [
+        ("saved card", Ok(true), None),
+        ("no card", Ok(false), Some("add a card before publishing")),
+        (
+            "card check failure",
+            Err("billing down"),
+            Some("check host card: billing down"),
+        ),
+    ] {
+        let store = Arc::new(PublishStoreStub::default());
+        let verifier = VerifierStub {
+            verified: true,
+            down: false,
+        };
+        let service = service_without_media()
+            .with_publishing(store.clone(), Arc::new(verifier))
+            .with_card_requirement(Arc::new(CardStub(card)));
+        let outcome = service
+            .publish_listing(Uuid::new_v4(), Uuid::new_v4())
+            .await;
+        assert_eq!(
+            outcome.err().map(|error| error.to_string()).as_deref(),
+            expected,
+            "{name}"
+        );
+        assert_eq!(
+            lock(&store.calls).len(),
+            usize::from(expected.is_none()),
+            "{name}"
+        );
+    }
+}
+
 struct PublisherStub(Mutex<Option<Error>>);
 
 #[async_trait]
@@ -253,6 +297,7 @@ async fn publishing_over_http_maps_each_outcome_to_a_status() {
         (Some(Error::ListingNotFound), StatusCode::NOT_FOUND),
         (Some(Error::NotListingOwner), StatusCode::FORBIDDEN),
         (Some(Error::VerificationRequired), StatusCode::FORBIDDEN),
+        (Some(Error::CardRequired), StatusCode::FORBIDDEN),
         (Some(Error::DuplicateListing), StatusCode::CONFLICT),
         (
             Some(Error::Other("boom".into())),

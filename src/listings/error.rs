@@ -32,8 +32,8 @@ pub enum Error {
     VerificationRequired,
     #[error("set a nightly price before publishing")]
     PriceRequired,
-    #[error("connect your property system to publish a listing")]
-    PmsRequired,
+    #[error("add a card before publishing")]
+    CardRequired,
     #[error("add at least 5 photos before publishing")]
     PhotoRequired,
     #[error("photo uploads are not available")]

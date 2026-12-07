@@ -346,7 +346,7 @@ pub async fn publish_listing(State(api): Api, user: MaybeUser, Path(params): Par
         | Error::VerificationRequired
         | Error::PriceRequired
         | Error::PhotoRequired
-        | Error::PmsRequired => StatusCode::FORBIDDEN,
+        | Error::CardRequired => StatusCode::FORBIDDEN,
         Error::DuplicateListing => StatusCode::CONFLICT,
         Error::PhotosRefused => StatusCode::UNPROCESSABLE_ENTITY,
         Error::PhotoCheckFailed(_) => {

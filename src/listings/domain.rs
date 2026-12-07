@@ -479,6 +479,11 @@ pub trait HostPms: Send + Sync {
 }
 
 #[async_trait]
+pub trait HostCards: Send + Sync {
+    async fn has_card(&self, host_id: Uuid) -> Result<bool, BoxError>;
+}
+
+#[async_trait]
 pub trait HostVerifier: Send + Sync {
     async fn current_verification_id(&self, account_id: Uuid) -> Result<Option<Uuid>, BoxError>;
 }
