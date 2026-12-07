@@ -3,6 +3,9 @@ package agentapi
 type schema = map[string]any
 
 func obj(required []string, props schema) schema {
+	if required == nil {
+		required = []string{}
+	}
 	return schema{"type": "object", "properties": props, "required": required}
 }
 

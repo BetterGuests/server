@@ -21,6 +21,24 @@ Run the migrations (`00113_agent_oauth.sql`, `00114_agent_oauth_connections.sql`
 For ChatGPT's domain check, set `OPENAI_APPS_CHALLENGE` to the token OpenAI gives you.
 See [directory-submission.md](directory-submission.md) to list the connector.
 
+## The Rust agent service
+
+`agent-service/` serves the same six tools. The Go API forwards `/mcp` to it when
+`AGENT_SERVICE_URL` is set, and serves `/mcp` itself when it is not. Sign-in, token checks
+and bookings stay in Go.
+
+Deploy it as its own Railway service with root directory `agent-service`, private
+networking only and no public domain.
+
+| Variable | Set on |
+| --- | --- |
+| `AGENT_SERVICE_URL` | Go API, e.g. `http://agent-service.railway.internal:8080` |
+| `AGENT_SERVICE_SECRET` | Both, same value, at least 32 characters |
+| `API_INTERNAL_URL` | Agent service, the Go API's private address |
+| `API_PUBLIC_URL` | Agent service, same value as on the API |
+| `AGENT_CONFIRM_SECRET` | Both, same value |
+| `PORT` | Agent service, `8080` |
+
 ## Connect ChatGPT
 
 1. ChatGPT: Settings, Apps (Connectors), enable Developer mode, then Create.

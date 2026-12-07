@@ -50,6 +50,7 @@ import (
 type routeDeps struct {
 	agentOAuth           *agentoauth.HTTPHandler
 	agentSecret          []byte
+	agentService         agentService
 	database             databasePinger
 	origins              []string
 	authenticate         func(http.Handler) http.Handler
@@ -142,9 +143,16 @@ func (deps routeDeps) mountAgentAccess(mux *http.ServeMux, upstream http.Handler
 	mux.Handle("POST /oauth/token", perAccountFunc(oauthTokenBudget, oauth.Token))
 	mux.HandleFunc("GET /oauth/authorize", oauth.Authorize)
 	mux.Handle("GET /api/v1/oauth/authorization", perAccountFunc(oauthRegisterBudget, oauth.Describe))
-	agent := agentapi.New(oauth.ResourceMetadataURL(), deps.agentSecret)
+	mux.Handle("/mcp", perAccount(agentCallBudget, deps.mcpHandler(oauth.ResourceMetadataURL(), upstream)))
+}
+
+func (deps routeDeps) mcpHandler(metadataURL string, upstream http.Handler) http.Handler {
+	if deps.agentService.proxy != nil {
+		return deps.agentService.proxy
+	}
+	agent := agentapi.New(metadataURL, deps.agentSecret)
 	agent.SetUpstream(upstream)
-	mux.Handle("/mcp", perAccount(agentCallBudget, agent))
+	return agent
 }
 
 func mountOpenAIChallenge(mux *http.ServeMux, token string) {
@@ -415,7 +423,7 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 	api.HandleFunc("GET /api/v1/notifications", deps.inbox.List)
 	api.HandleFunc("POST /api/v1/notifications/read", deps.inbox.MarkAllRead)
 	api.HandleFunc("POST /api/v1/notifications/{notification_id}/read", deps.inbox.MarkRead)
-	api.Handle("POST /api/v1/bookings", perAccount(bookingRequestBudget, limitAgentBookings(deps.compliance.RequireAdult(http.HandlerFunc(deps.bookings.CreateBooking)))))
+	api.Handle("POST /api/v1/bookings", perAccount(bookingRequestBudget, limitAgentBookings(deps.agentService, deps.compliance.RequireAdult(http.HandlerFunc(deps.bookings.CreateBooking)))))
 	api.HandleFunc("GET /api/v1/bookings", deps.bookings.ListMyBookings)
 	api.HandleFunc("GET /api/v1/bookings/{booking_id}", deps.bookings.GetBooking)
 	api.HandleFunc("POST /api/v1/bookings/{booking_id}/cancel", deps.bookings.CancelBooking)

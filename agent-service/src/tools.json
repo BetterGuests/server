@@ -1,0 +1,227 @@
+[
+  {
+    "annotations": {
+      "readOnlyHint": true,
+      "title": "Search stays"
+    },
+    "description": "Search BetterGuests stays by destination, optionally filtered by dates and party size.",
+    "inputSchema": {
+      "properties": {
+        "check_in": {
+          "description": "Check-in date, YYYY-MM-DD",
+          "type": "string"
+        },
+        "check_out": {
+          "description": "Check-out date, YYYY-MM-DD",
+          "type": "string"
+        },
+        "guests": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "query": {
+          "description": "Destination, e.g. 'Lisbon' or 'Austin, TX'",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "name": "search_stays",
+    "securitySchemes": [
+      {
+        "type": "noauth"
+      },
+      {
+        "scopes": [
+          "stays"
+        ],
+        "type": "oauth2"
+      }
+    ],
+    "title": "Search stays"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": true,
+      "title": "Stay details"
+    },
+    "description": "Get full details for one stay.",
+    "inputSchema": {
+      "properties": {
+        "listing_id": {
+          "description": "Listing UUID from search_stays",
+          "type": "string"
+        }
+      },
+      "required": [
+        "listing_id"
+      ],
+      "type": "object"
+    },
+    "name": "get_listing",
+    "securitySchemes": [
+      {
+        "type": "noauth"
+      },
+      {
+        "scopes": [
+          "stays"
+        ],
+        "type": "oauth2"
+      }
+    ],
+    "title": "Stay details"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": true,
+      "title": "Price a stay"
+    },
+    "description": "Get the exact price for a stay. Show total_cents to the guest before booking. Signed-in guests also get a confirmation_token needed by book_stay.",
+    "inputSchema": {
+      "properties": {
+        "check_in": {
+          "description": "Check-in date, YYYY-MM-DD",
+          "type": "string"
+        },
+        "check_out": {
+          "description": "Check-out date, YYYY-MM-DD",
+          "type": "string"
+        },
+        "listing_id": {
+          "description": "Listing UUID",
+          "type": "string"
+        }
+      },
+      "required": [
+        "listing_id",
+        "check_in",
+        "check_out"
+      ],
+      "type": "object"
+    },
+    "name": "get_quote",
+    "securitySchemes": [
+      {
+        "type": "noauth"
+      },
+      {
+        "scopes": [
+          "stays"
+        ],
+        "type": "oauth2"
+      }
+    ],
+    "title": "Price a stay"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "readOnlyHint": false,
+      "title": "Request a booking"
+    },
+    "description": "Request a booking as the signed-in guest. Only call after the guest has seen the quote and explicitly agreed. The price is locked: it fails if the total changed since the quote.",
+    "inputSchema": {
+      "properties": {
+        "check_in": {
+          "description": "Check-in date, YYYY-MM-DD",
+          "type": "string"
+        },
+        "check_out": {
+          "description": "Check-out date, YYYY-MM-DD",
+          "type": "string"
+        },
+        "confirmation_token": {
+          "description": "confirmation_token from get_quote, unchanged",
+          "type": "string"
+        },
+        "expected_total_cents": {
+          "description": "total_cents from get_quote",
+          "type": "integer"
+        },
+        "guest_confirmed": {
+          "description": "True only if the guest explicitly approved this exact booking and price",
+          "type": "boolean"
+        },
+        "listing_id": {
+          "description": "Listing UUID",
+          "type": "string"
+        }
+      },
+      "required": [
+        "listing_id",
+        "check_in",
+        "check_out",
+        "expected_total_cents",
+        "confirmation_token",
+        "guest_confirmed"
+      ],
+      "type": "object"
+    },
+    "name": "book_stay",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "stays"
+        ],
+        "type": "oauth2"
+      }
+    ],
+    "title": "Request a booking"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": true,
+      "title": "Booking status"
+    },
+    "description": "Check the status of a booking (pending host approval, confirmed, declined, cancelled).",
+    "inputSchema": {
+      "properties": {
+        "booking_id": {
+          "description": "Booking UUID",
+          "type": "string"
+        }
+      },
+      "required": [
+        "booking_id"
+      ],
+      "type": "object"
+    },
+    "name": "get_booking",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "stays"
+        ],
+        "type": "oauth2"
+      }
+    ],
+    "title": "Booking status"
+  },
+  {
+    "annotations": {
+      "readOnlyHint": true,
+      "title": "My bookings"
+    },
+    "description": "List the signed-in guest's bookings.",
+    "inputSchema": {
+      "properties": {},
+      "required": [],
+      "type": "object"
+    },
+    "name": "list_my_bookings",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "stays"
+        ],
+        "type": "oauth2"
+      }
+    ],
+    "title": "My bookings"
+  }
+]

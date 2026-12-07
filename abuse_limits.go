@@ -66,13 +66,13 @@ func perAccountFunc(budget middleware.RateLimiterConfig, next http.HandlerFunc) 
 	return perAccount(budget, next)
 }
 
-func limitAgentBookings(next http.Handler) http.Handler {
+func limitAgentBookings(service agentService, next http.Handler) http.Handler {
 	limited := perAccount(agentBookingBudget, next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case !auth.IsAgentToken(r.Header.Get("Authorization")):
 			next.ServeHTTP(w, r)
-		case !agentapi.FromTool(r.Context()):
+		case !agentapi.FromTool(r.Context()) && !service.sent(r):
 			http.Error(w, "agents book with the book_stay tool", http.StatusForbidden)
 		default:
 			limited.ServeHTTP(w, r)

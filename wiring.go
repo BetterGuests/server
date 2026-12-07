@@ -94,6 +94,10 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 	if err != nil {
 		return routeDeps{}, err
 	}
+	agentService, err := buildAgentService(os.Getenv)
+	if err != nil {
+		return routeDeps{}, err
+	}
 	authenticator := auth.NewAuthenticator(authService).WithAgentAllowlist(agentoauth.AllowedForAgent)
 	realtimeService := realtime.NewRealtimeService()
 
@@ -274,6 +278,7 @@ func buildRouteDeps(pool *pgxpool.Pool) (routeDeps, error) {
 	return routeDeps{
 		agentOAuth:           agentOAuth,
 		agentSecret:          agentSecret,
+		agentService:         agentService,
 		searchAssist:         searchAssistHandler,
 		identity:             identityHandler,
 		trust:                trustHandler,
