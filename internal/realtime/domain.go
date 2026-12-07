@@ -34,6 +34,7 @@ const (
 var (
 	ErrTooManyConnections = errors.New("too many open connections for this account")
 	errBadAuthFrame       = errors.New("first frame must be an auth frame with a token")
+	errAgentToken         = errors.New("agent tokens cannot open a realtime connection")
 )
 
 type Frame struct {

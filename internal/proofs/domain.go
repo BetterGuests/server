@@ -105,6 +105,7 @@ type ObjectStore interface {
 	PresignDownload(ctx context.Context, key string, expires time.Duration) (string, error)
 	Stat(ctx context.Context, key string) (ObjectInfo, error)
 	Remove(ctx context.Context, key string) error
+	Copy(ctx context.Context, from, to string, maxBytes int64) error
 }
 
 type Store interface {

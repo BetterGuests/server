@@ -34,7 +34,7 @@ func newSocketFixture(t *testing.T) socketFixture {
 	t.Helper()
 	userID := uuid.New()
 	service := NewRealtimeService()
-	handler := NewHTTPHandler(service, tokenAuthenticator{"good": userID}, []string{"https://app.example.test"})
+	handler := NewHTTPHandler(service, tokenAuthenticator{"good": userID, "bgat_agent": userID}, []string{"https://app.example.test"})
 	server := httptest.NewServer(http.HandlerFunc(handler.Connect))
 	t.Cleanup(server.Close)
 	return socketFixture{server: server, service: service, userID: userID}
@@ -118,6 +118,26 @@ func TestSocketWithBadTokenIsClosedWithoutSubscribing(t *testing.T) {
 	}
 	if fixture.service.OpenConnections(fixture.userID) != 0 {
 		t.Fatal("a rejected socket must not be subscribed")
+	}
+}
+
+func TestSocketRefusesAgentTokensEvenWhenTheyResolveToAnAccount(t *testing.T) {
+	fixture := newSocketFixture(t)
+	conn, err := fixture.dial(t, "https://app.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sendText(t, conn, `{"type":"auth","token":"bgat_agent"}`)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _, err = conn.Read(ctx)
+	if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatalf("expected policy violation close, got %v", err)
+	}
+	if fixture.service.OpenConnections(fixture.userID) != 0 {
+		t.Fatal("an agent token must not subscribe")
 	}
 }
 

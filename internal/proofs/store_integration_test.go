@@ -25,6 +25,8 @@ func (verifiedHosts) CurrentVerificationID(context.Context, uuid.UUID) (uuid.UUI
 
 type uploadedObjects struct{ objectsStub }
 
+func (objects *uploadedObjects) Copy(context.Context, string, string, int64) error { return nil }
+
 func (objects *uploadedObjects) Stat(context.Context, string) (ObjectInfo, error) {
 	return ObjectInfo{Size: 2048, ContentType: "application/pdf"}, nil
 }
@@ -501,16 +503,16 @@ func TestManagerPermissionIsReviewedWithItsPapersAndEnds(t *testing.T) {
 	adminID := f.makeAdmin(t)
 	listing := f.draft(t, uuid.New())
 	key := func() string { return keyPrefix(listing.ID) + uuid.NewString() + ".pdf" }
-	agreement := key()
 	proof, err := f.proofs.SubmitAuthority(f.ctx, listing.HostID, listing.ID, Submission{
 		Relationship: PropertyManager, DocumentType: Deed, ObjectKey: key(),
-		Attachments: []SubmittedAttachment{{Kind: ManagementAgreement, ObjectKey: agreement}},
+		Attachments: []SubmittedAttachment{{Kind: ManagementAgreement, ObjectKey: key()}},
 		OwnerName:   "Sam Owner", OwnerContact: "sam@example.test",
 		ExpiresOn: time.Now().UTC().AddDate(1, 0, 0).Format(time.DateOnly),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	agreement := proof.Attachments[0].ObjectKey
 	items, err := f.proofs.ListSubmitted(f.ctx, adminID)
 	if err != nil {
 		t.Fatal(err)

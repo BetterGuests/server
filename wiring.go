@@ -525,6 +525,22 @@ func (objects proofObjects) Stat(ctx context.Context, key string) (proofs.Object
 	return proofs.ObjectInfo{Size: info.Size, ContentType: info.ContentType}, nil
 }
 
+func (objects proofObjects) Copy(ctx context.Context, from, to string, maxBytes int64) error {
+	content, ok := objects.store.(objectContent)
+	if !ok {
+		return errors.New("object storage cannot copy documents")
+	}
+	info, err := objects.store.Stat(ctx, from)
+	if err != nil {
+		return err
+	}
+	data, err := content.Read(ctx, from, maxBytes)
+	if err != nil {
+		return err
+	}
+	return content.Write(ctx, to, info.ContentType, data)
+}
+
 func (objects proofObjects) Remove(ctx context.Context, key string) error {
 	remover, ok := objects.store.(objectRemover)
 	if !ok {

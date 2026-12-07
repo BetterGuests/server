@@ -35,7 +35,7 @@ func (gateway *StripeGateway) CreateCustomer(ctx context.Context, hostID uuid.UU
 	params.SetIdempotencyKey("host-customer-" + hostID.String())
 	created, err := customer.Client{B: gateway.backend(), Key: gateway.secretKey}.New(params)
 	if err != nil {
-		return "", fmt.Errorf("stripe create customer: %w", err)
+		return "", fmt.Errorf("stripe create customer: %w", withoutSecrets(err))
 	}
 	return created.ID, nil
 }
@@ -49,7 +49,7 @@ func (gateway *StripeGateway) CreateSetupIntent(ctx context.Context, customerID 
 	params.Context = ctx
 	created, err := setupintent.Client{B: gateway.backend(), Key: gateway.secretKey}.New(params)
 	if err != nil {
-		return "", fmt.Errorf("stripe create setup intent: %w", err)
+		return "", fmt.Errorf("stripe create setup intent: %w", withoutSecrets(err))
 	}
 	return created.ClientSecret, nil
 }
@@ -60,7 +60,7 @@ func (gateway *StripeGateway) CompletedSetup(ctx context.Context, setupIntentID 
 	params.AddExpand("payment_method")
 	intent, err := setupintent.Client{B: gateway.backend(), Key: gateway.secretKey}.Get(setupIntentID, params)
 	if err != nil {
-		return CardSetup{}, fmt.Errorf("stripe get setup intent: %w", err)
+		return CardSetup{}, fmt.Errorf("stripe get setup intent: %w", withoutSecrets(err))
 	}
 	if intent.Status != stripe.SetupIntentStatusSucceeded || intent.PaymentMethod == nil || intent.Customer == nil {
 		return CardSetup{}, ErrSetupNotComplete
@@ -88,7 +88,7 @@ func (gateway *StripeGateway) ChargeFee(ctx context.Context, account Account, ch
 	params.SetIdempotencyKey(idempotencyKey)
 	intent, err := paymentintent.Client{B: gateway.backend(), Key: gateway.secretKey}.New(params)
 	if err != nil {
-		return FeeResult{}, fmt.Errorf("stripe charge host fee: %w", err)
+		return FeeResult{}, fmt.Errorf("stripe charge host fee: %w", withoutSecrets(err))
 	}
 	if intent.Status != stripe.PaymentIntentStatusSucceeded {
 		return FeeResult{}, errors.New("the card needs another step before it can be charged")
@@ -112,7 +112,7 @@ func (gateway *StripeGateway) ChargeOnce(ctx context.Context, account Account, c
 	params.SetIdempotencyKey(idempotencyKey)
 	intent, err := paymentintent.Client{B: gateway.backend(), Key: gateway.secretKey}.New(params)
 	if err != nil {
-		return FeeResult{}, fmt.Errorf("stripe charge host: %w", err)
+		return FeeResult{}, fmt.Errorf("stripe charge host: %w", withoutSecrets(err))
 	}
 	if intent.Status != stripe.PaymentIntentStatusSucceeded {
 		return FeeResult{}, errors.New("the card needs another step before it can be charged")
@@ -125,7 +125,7 @@ func (gateway *StripeGateway) Refund(ctx context.Context, paymentIntentID, idemp
 	params.Context = ctx
 	params.SetIdempotencyKey(idempotencyKey)
 	if _, err := (refund.Client{B: gateway.backend(), Key: gateway.secretKey}).New(params); err != nil {
-		return fmt.Errorf("stripe refund host fee: %w", err)
+		return fmt.Errorf("stripe refund host fee: %w", withoutSecrets(err))
 	}
 	return nil
 }
