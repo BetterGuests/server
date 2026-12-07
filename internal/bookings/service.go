@@ -56,6 +56,11 @@ type LinkChecker interface {
 	LinkedToBan(ctx context.Context, accountID uuid.UUID) (bool, error)
 }
 
+// CalendarSyncer re-reads the other sites' calendars connected to a listing.
+type CalendarSyncer interface {
+	SyncListing(ctx context.Context, hostID, listingID uuid.UUID) error
+}
+
 // GuestGate decides, on the server, whether a guest may make this booking
 // (progressive verification, internal/trust). Without one, the old rule
 // applies: every guest needs a current ID check.
@@ -85,6 +90,7 @@ type BookingService struct {
 	verified  VerificationChecker
 	gate      GuestGate
 	links     LinkChecker
+	calendars CalendarSyncer
 	publisher Publisher
 	bans      BanChecker
 	discounts GuestDiscounts
@@ -113,6 +119,13 @@ func (service *BookingService) WithGate(gate GuestGate) *BookingService {
 // WithLinkCheck refuses approval for a guest linked to a banned account.
 func (service *BookingService) WithLinkCheck(links LinkChecker) *BookingService {
 	service.links = links
+	return service
+}
+
+// WithCalendars re-reads a listing's connected calendars before the host
+// approves, so a stay booked on another site since the request is caught.
+func (service *BookingService) WithCalendars(calendars CalendarSyncer) *BookingService {
+	service.calendars = calendars
 	return service
 }
 
@@ -349,6 +362,11 @@ func (service *BookingService) Approve(ctx context.Context, hostID, bookingID uu
 		}
 		if linked {
 			return Detail{}, ErrBookingRefused
+		}
+	}
+	if detail.Status == StatusRequested && service.calendars != nil {
+		if err := service.calendars.SyncListing(ctx, hostID, detail.ListingID); err != nil {
+			slog.Warn("Sync calendars before approval", "listing_id", detail.ListingID, "error", err)
 		}
 	}
 	switch detail.Status {

@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	clerk "github.com/clerk/clerk-sdk-go/v2"
 	"github.com/clerk/clerk-sdk-go/v2/user"
+	"golang.org/x/text/unicode/norm"
 )
 
 const (
@@ -160,8 +162,8 @@ func (fetcher *ClerkNameFetcher) VerifiedPhone(ctx context.Context, clerkUserID 
 }
 
 func PublicName(first, last string) string {
-	first = clip(strings.TrimSpace(first))
-	last = strings.TrimSpace(last)
+	first = clip(strings.TrimSpace(visible(first)))
+	last = strings.TrimSpace(visible(last))
 	switch {
 	case first == "" && last == "":
 		return namePlaceholder
@@ -172,6 +174,23 @@ func PublicName(first, last string) string {
 	}
 	initial, _ := utf8.DecodeRuneInString(last)
 	return first + " " + strings.ToUpper(string(initial)) + "."
+}
+
+// visible composes a name one way (NFC) and drops characters that change how
+// it looks without being seen: text-direction overrides, zero-width spaces and
+// control characters. Otherwise another member could pass for "Maria S." with
+// a name that only renders like it. Zero-width joiners stay, because Persian
+// and Indic names need them.
+func visible(part string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '‌' || r == '‍' {
+			return r
+		}
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, norm.NFC.String(part))
 }
 
 func clip(part string) string {
