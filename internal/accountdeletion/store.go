@@ -84,7 +84,14 @@ func (store *PostgresAccountDeletionStore) DeleteData(ctx context.Context, accou
 		// Progressive verification's phone and card hashes go too, except for
 		// a banned account: keeping those is what stops a banned guest from
 		// returning, a fraud-prevention purpose privacy laws allow.
-		_, err := tx.Exec(ctx, `DELETE FROM app.account_identifiers WHERE account_id = $1 AND NOT app.is_banned($1)`, accountID)
+		if _, err := tx.Exec(ctx, `DELETE FROM app.account_identifiers WHERE account_id = $1 AND NOT app.is_banned($1)`, accountID); err != nil {
+			return err
+		}
+		// Apps the guest connected (ChatGPT, Claude) lose access and their records go.
+		if _, err := tx.Exec(ctx, `DELETE FROM app.oauth_tokens WHERE account_id = $1`, accountID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM app.oauth_codes WHERE account_id = $1`, accountID)
 		return err
 	})
 	var pgError *pgconn.PgError

@@ -41,6 +41,10 @@ var (
 	waitlistJoinBudget   = middleware.RateLimiterConfig{RequestsPerWindow: 5, Window: time.Hour}
 	searchAssistBudget   = middleware.RateLimiterConfig{RequestsPerWindow: 30, Window: time.Hour}
 	searchAssistCeiling  = middleware.RateLimiterConfig{RequestsPerWindow: 2000, Window: day}
+	oauthRegisterBudget  = middleware.RateLimiterConfig{RequestsPerWindow: 20, Window: time.Hour}
+	oauthTokenBudget     = middleware.RateLimiterConfig{RequestsPerWindow: 120, Window: time.Minute}
+	oauthConsentBudget   = middleware.RateLimiterConfig{RequestsPerWindow: 30, Window: time.Hour}
+	agentCallBudget      = middleware.RateLimiterConfig{RequestsPerWindow: 300, Window: time.Minute}
 	wishlistImportBudget = middleware.RateLimiterConfig{RequestsPerWindow: 20, Window: time.Hour}
 )
 

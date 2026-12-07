@@ -133,6 +133,10 @@ func TestDeletingAHostCancelsStaysAheadAndRemovesPersonalData(t *testing.T) {
 	w.sql(`UPDATE app.accounts SET banner_key = $2 WHERE id = $1`, w.host, "banners/"+uuid.NewString())
 	w.sql(`INSERT INTO app.age_confirmations (account_id, date_of_birth) VALUES ($1, '1990-01-01')`, w.host)
 	w.sql(`INSERT INTO app.waitlist_signups (id, email, country) VALUES ($1, 'gone@example.test', 'US')`, uuid.New())
+	oauthClient := "bgc_" + uuid.NewString()
+	w.sql(`INSERT INTO app.oauth_clients (id, name, redirect_uris) VALUES ($1, 'Test app', ARRAY['https://x.test/cb'])`, oauthClient)
+	w.sql(`INSERT INTO app.oauth_tokens (token_hash, kind, client_id, account_id, family_id, expires_at)
+	       VALUES ($3, 'refresh', $4, $1, $2, now() + interval '1 day')`, w.host, uuid.New(), uuid.NewString(), oauthClient)
 
 	w.sql(`INSERT INTO app.listing_suspensions (listing_id, host_id, reason, paused_by, lifted_at, lifted_by)
 	       VALUES ($1, $2, 'An earlier pause', 'team', now(), $2)`, w.listing, w.host)
@@ -149,6 +153,7 @@ func TestDeletingAHostCancelsStaysAheadAndRemovesPersonalData(t *testing.T) {
 		`SELECT count(*)::text FROM app.listing_photos WHERE listing_id = '` + w.listing.String() + `'`:                        "0",
 		`SELECT count(*)::text FROM app.released_documents WHERE host_id = '` + w.host.String() + `'`:                          "2",
 		`SELECT count(*)::text FROM app.age_confirmations WHERE account_id = '` + w.host.String() + `'`:                        "0",
+		`SELECT count(*)::text FROM app.oauth_tokens WHERE account_id = '` + w.host.String() + `'`:                             "0",
 		`SELECT count(*)::text FROM app.waitlist_signups WHERE lower(email::text) = 'gone@example.test'`:                       "0",
 		`SELECT (signin_removed_at IS NOT NULL)::text FROM app.account_deletions WHERE account_id = '` + w.host.String() + `'`: "true",
 	}

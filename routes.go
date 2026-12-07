@@ -5,6 +5,8 @@ import (
 	"net/http"
 
 	"github.com/BetterGuests/BetterGuests-Server/internal/accountdeletion"
+	"github.com/BetterGuests/BetterGuests-Server/internal/agentapi"
+	"github.com/BetterGuests/BetterGuests-Server/internal/agentoauth"
 	"github.com/BetterGuests/BetterGuests-Server/internal/automessages"
 	"github.com/BetterGuests/BetterGuests-Server/internal/availability"
 	"github.com/BetterGuests/BetterGuests-Server/internal/bans"
@@ -43,6 +45,8 @@ import (
 )
 
 type routeDeps struct {
+	agentOAuth           *agentoauth.HTTPHandler
+	agentSecret          []byte
 	database             databasePinger
 	origins              []string
 	authenticate         func(http.Handler) http.Handler
@@ -114,7 +118,28 @@ func routes(deps routeDeps) http.Handler {
 	deps.mountCalendarExport(mux)
 	deps.mountEmailUnsubscribe(mux)
 	deps.mountAuthenticatedAPI(mux)
-	return withMiddleware(mux, deps.origins)
+	handler := withMiddleware(mux, deps.origins)
+	deps.mountAgentAccess(mux, handler)
+	return handler
+}
+
+// mountAgentAccess serves the MCP endpoint and the OAuth sign-in agents use. The
+// MCP tools call back into the finished handler, so every normal rule applies.
+func (deps routeDeps) mountAgentAccess(mux *http.ServeMux, upstream http.Handler) {
+	if deps.agentOAuth == nil {
+		return
+	}
+	oauth := deps.agentOAuth
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource", oauth.ProtectedResource)
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", oauth.ProtectedResource)
+	mux.HandleFunc("GET /.well-known/oauth-authorization-server", oauth.ServerMetadata)
+	mux.Handle("POST /oauth/register", perAccountFunc(oauthRegisterBudget, oauth.Register))
+	mux.Handle("POST /oauth/token", perAccountFunc(oauthTokenBudget, oauth.Token))
+	mux.HandleFunc("GET /oauth/authorize", oauth.Authorize)
+	mux.Handle("GET /api/v1/oauth/authorization", perAccountFunc(oauthRegisterBudget, oauth.Describe))
+	agent := agentapi.New(oauth.ResourceMetadataURL(), deps.agentSecret)
+	agent.SetUpstream(upstream)
+	mux.Handle("/mcp", perAccount(agentCallBudget, agent))
 }
 
 func (deps routeDeps) mountVerification(mux *http.ServeMux) {
@@ -229,6 +254,11 @@ func (deps routeDeps) mountAuthenticatedAPI(mux *http.ServeMux) {
 		return
 	}
 	api := http.NewServeMux()
+	if deps.agentOAuth != nil {
+		api.Handle("POST /api/v1/oauth/consent", perAccountFunc(oauthConsentBudget, deps.agentOAuth.Consent))
+		api.HandleFunc("GET /api/v1/oauth/connections", deps.agentOAuth.Connections)
+		api.Handle("DELETE /api/v1/oauth/connections/{client_id}", perAccountFunc(oauthConsentBudget, deps.agentOAuth.Disconnect))
+	}
 	api.HandleFunc("GET /api/v1/compliance/status", deps.compliance.GetStatus)
 	api.HandleFunc("POST /api/v1/compliance/age", deps.compliance.ConfirmAge)
 	api.HandleFunc("POST /api/v1/compliance/consents", deps.compliance.GrantConsent)
