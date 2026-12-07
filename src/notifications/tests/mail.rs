@@ -339,6 +339,7 @@ async fn the_picks_email_carries_a_way_out_and_our_postal_address() {
             Some(&true)
         );
         let stay_url = format!("https://app.example.com/stays/{listing_id}");
+        assert!(message.html.contains("Stays in Phoenix, AZ"));
         for wanted in [
             "Desert House",
             "$180.00 a night",

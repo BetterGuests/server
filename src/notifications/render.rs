@@ -12,7 +12,9 @@ const LONG_DAY_FORMAT: &str = "%a, %b %-d";
 const EMAIL_LOGO_PATH: &str = "/email/stamp.png";
 const EMAIL_LEATHER_PATH: &str = "/email/leather.jpg";
 const MAPS_SEARCH_URL: &str = "https://www.google.com/maps/search/?api=1&query=";
-const PICKS_SUBJECT: &str = "Stays you might like";
+const PICKS_SUBJECT: &str = "Personalized picks for your next trip";
+const PICKS_HEADLINE: &str = "Trip ideas just for you";
+const PICKS_PER_ROW: usize = 2;
 const BROWSE_PATH: &str = "/map";
 const UNSAFE_URL: &str = "#ZgotmplZ";
 
@@ -38,7 +40,7 @@ pub(super) struct Letter {
 struct Card {
     photo_url: String,
     title: String,
-    subtitle: String,
+    place: String,
     price: String,
     url: String,
 }
@@ -138,8 +140,10 @@ pub(super) fn render_letter(content: &Letter) -> String {
         write_trip(&mut page, trip);
     }
     page.push_str("\n\n");
-    for card in &content.cards {
-        write_card(&mut page, card);
+    if !content.cards.is_empty() {
+        write_picks(&mut page, content);
+        write_footer(&mut page, content);
+        return page;
     }
     write_buttons(&mut page, content);
     for fact in &content.facts {
@@ -159,6 +163,11 @@ fn write_head(page: &mut String, content: &Letter) {
     let home = address_attribute(&content.home_url);
     let logo = address_attribute(&content.logo_url);
     let headline = escape(&content.headline);
+    let align = if content.cards.is_empty() {
+        "left"
+    } else {
+        "center"
+    };
     let _ = write!(
         page,
         r##"<!doctype html>
@@ -175,12 +184,12 @@ fn write_head(page: &mut String, content: &Letter) {
 <tr><td align="center" style="padding:32px 20px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;text-align:left;">
 
-<tr><td style="padding-bottom:28px;">
+<tr><td align="{align}" style="padding-bottom:28px;">
 <a href="{home}" style="text-decoration:none;color:#ea580c;font-size:22px;font-weight:700;letter-spacing:-0.04em;">
 <img src="{logo}" width="30" height="30" alt="" style="vertical-align:middle;border:0;margin-right:8px;"><span style="vertical-align:middle;">better-guests</span></a>
 </td></tr>
 
-<tr><td>
+<tr><td align="{align}">
 <h1 style="margin:0;font-size:30px;line-height:1.2;font-weight:700;letter-spacing:-0.02em;">{headline}</h1>
 "##
     );
@@ -243,39 +252,100 @@ fn write_trip(page: &mut String, trip: &Trip) {
     );
 }
 
+fn write_picks(page: &mut String, content: &Letter) {
+    write_buttons(page, content);
+    for (place, cards) in by_place(&content.cards) {
+        write_section(page, place, &cards);
+    }
+    let _ = write!(
+        page,
+        r##"
+<tr><td align="center" style="padding-top:28px;">
+<a href="{}" style="display:inline-block;padding:13px 28px;border:1px solid #1f1b16;border-radius:999px;font-size:15px;font-weight:600;color:#1f1b16;text-decoration:none;">Show more</a>
+</td></tr>
+"##,
+        address_attribute(&content.primary.url)
+    );
+}
+
+fn by_place(cards: &[Card]) -> Vec<(&str, Vec<&Card>)> {
+    let mut sections: Vec<(&str, Vec<&Card>)> = Vec::new();
+    for card in cards {
+        match sections.iter_mut().find(|(place, _)| *place == card.place) {
+            Some((_, grouped)) => grouped.push(card),
+            None => sections.push((&card.place, vec![card])),
+        }
+    }
+    sections
+}
+
+fn write_section(page: &mut String, place: &str, cards: &[&Card]) {
+    let heading = if place.is_empty() {
+        "Picked for you".to_owned()
+    } else {
+        format!("Stays in {place}")
+    };
+    let _ = write!(
+        page,
+        r##"
+<tr><td style="padding-top:36px;">
+<h2 style="margin:0;font-size:13px;line-height:1.4;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;">{}</h2>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="table-layout:fixed;">
+"##,
+        escape(&heading)
+    );
+    for row in cards.chunks(PICKS_PER_ROW) {
+        page.push_str("<tr>\n");
+        for column in 0..PICKS_PER_ROW {
+            let padding = if column == 0 {
+                "16px 6px 0 0"
+            } else {
+                "16px 0 0 6px"
+            };
+            let _ = write!(
+                page,
+                r##"<td width="50%" valign="top" style="padding:{padding};">"##
+            );
+            if let Some(card) = row.get(column) {
+                write_card(page, card);
+            }
+            page.push_str("</td>\n");
+        }
+        page.push_str("</tr>\n");
+    }
+    page.push_str("</table>\n</td></tr>\n");
+}
+
 fn write_card(page: &mut String, card: &Card) {
     let url = address_attribute(&card.url);
     let title = escape(&card.title);
     let _ = write!(
         page,
-        r##"
-<tr><td style="padding-top:24px;">
-<a href="{url}" style="display:block;color:#1f1b16;text-decoration:none;">
-"##
+        r##"<a href="{url}" style="display:block;color:#1f1b16;text-decoration:none;">"##
     );
-    if !card.photo_url.is_empty() {
-        let photo = address_attribute(&card.photo_url);
-        let _ = write!(
-            page,
-            r##"<div role="img" aria-label="Photo of {title}" style="height:240px;border-radius:16px;background-color:#f2ede4;background-image:url('{photo}');background-size:cover;background-position:center;"></div>"##
-        );
-    }
+    let photo = if card.photo_url.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "background-image:url('{}');background-size:cover;background-position:center;",
+            address_attribute(&card.photo_url)
+        )
+    };
     let _ = write!(
         page,
         r##"
-<div style="margin-top:12px;font-size:17px;line-height:1.35;font-weight:600;">{title}</div>
-<div style="margin-top:2px;font-size:14px;color:#5e574d;">{}</div>
-"##,
-        escape(&card.subtitle)
+<div role="img" aria-label="Photo of {title}" style="height:180px;border-radius:12px;background-color:#f2ede4;{photo}"></div>
+<div style="margin-top:10px;font-size:14px;line-height:1.35;font-weight:600;">{title}</div>
+"##
     );
     if !card.price.is_empty() {
         let _ = write!(
             page,
-            r##"<div style="margin-top:4px;font-size:15px;font-weight:600;">{}</div>"##,
+            r##"<div style="margin-top:4px;font-size:14px;font-weight:600;">{}</div>"##,
             escape(&card.price)
         );
     }
-    page.push_str("\n</a>\n</td></tr>\n");
+    page.push_str("\n</a>");
 }
 
 fn write_buttons(page: &mut String, content: &Letter) {
@@ -613,7 +683,7 @@ impl MailService {
             .iter()
             .map(|pick| Card {
                 title: pick.title.clone(),
-                subtitle: join_filled(", ", &[&pick.city, &pick.region]),
+                place: join_filled(", ", &[&pick.city, &pick.region]),
                 url: format!("{}/stays/{}", self.web_url, pick.listing_id),
                 price: if pick.currency.eq_ignore_ascii_case("usd") {
                     format!("{} a night", dollars(pick.nightly_cents))
@@ -629,13 +699,13 @@ impl MailService {
             .collect();
         Letter {
             subject: PICKS_SUBJECT.to_owned(),
-            headline: PICKS_SUBJECT.to_owned(),
-            intro: "Picked from places you searched for or looked at lately.".to_owned(),
+            headline: PICKS_HEADLINE.to_owned(),
+            intro: "Stays picked from places you searched for or looked at lately.".to_owned(),
             home_url: self.web_url.clone(),
             logo_url: format!("{}{EMAIL_LOGO_PATH}", self.web_url),
             leather_url: format!("{}{EMAIL_LEATHER_PATH}", self.web_url),
             primary: Link {
-                label: "Explore more stays".to_owned(),
+                label: "Start exploring".to_owned(),
                 url: format!("{}{BROWSE_PATH}", self.web_url),
             },
             postal_address: vec![
@@ -655,7 +725,7 @@ pub(super) fn picks_text(content: &Letter) -> String {
     lines.extend(content.cards.iter().map(|card| {
         format!(
             "{}\n{}",
-            join_filled(" · ", &[&card.title, &card.subtitle, &card.price]),
+            join_filled(" · ", &[&card.title, &card.place, &card.price]),
             card.url
         )
     }));
