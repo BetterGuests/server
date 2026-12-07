@@ -5,7 +5,8 @@ export const partial = "betterguests-server";
 const preserved = <Name extends string>(...names: Name[]) =>
   Object.fromEntries(names.map((name) => [name, preserve()])) as Record<Name, ReturnType<typeof preserve>>;
 
-const localWeb = "http://localhost:5173";
+const localWeb = "http://localhost:5177";
+const localWebOrigins = ["http://localhost:5173", localWeb];
 
 export default defineRailway((ctx) => {
   const staging = ctx.isEnvironment("staging");
@@ -49,7 +50,7 @@ export default defineRailway((ctx) => {
             "TEST_SKIP_ACCOUNTS",
           ),
           ...storage("", files),
-          ALLOWED_ORIGINS: JSON.stringify([localWeb]),
+          ALLOWED_ORIGINS: JSON.stringify(localWebOrigins),
           API_PUBLIC_URL: "https://${{RAILWAY_PUBLIC_DOMAIN}}",
           APP_WEB_URL: localWeb,
           DB_EXPECTED_MIGRATOR_ROLE: "betterguests_migrator",
