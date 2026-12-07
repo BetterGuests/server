@@ -34,7 +34,7 @@ Run the migrations (`00113_agent_oauth.sql` and `00114_agent_oauth_connections.s
 ## How it stays safe
 
 - Agents get their own token (`bgat_...`, 1 hour, refreshable for 30 days). It only works
-  on search, listing, quote, and booking endpoints. `agentoauth.AllowedForAgent` is the
+  on search, listing, quote, and booking endpoints. `agent_oauth::allowed_for_agent` is the
   allowlist; everything else (messages, cancellations, account changes) returns 403.
 - `book_stay` needs a `confirmation_token` that only `get_quote` issues. It is signed for
   that guest, listing, dates and exact price, and expires after 15 minutes.

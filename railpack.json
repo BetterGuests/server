@@ -1,5 +1,6 @@
 {
   "$schema": "https://schema.railpack.com",
+  "provider": "rust",
   "deploy": {
     "aptPackages": ["...", "tesseract-ocr", "poppler-utils", "zxing-cpp-tools"]
   }

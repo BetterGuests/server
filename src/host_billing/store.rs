@@ -1,0 +1,312 @@
+use std::time::Duration;
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use sqlx::postgres::{PgArguments, PgRow};
+use sqlx::query::Query;
+use sqlx::{PgPool, Postgres, Row};
+use uuid::Uuid;
+
+use super::{Account, Card, CardSetup, Charge, Error, FailedCharge, Store};
+use crate::db;
+
+#[derive(Clone)]
+pub struct PostgresStore {
+    pub pool: PgPool,
+}
+
+impl PostgresStore {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    async fn change_charge<'q>(
+        &self,
+        host_id: Uuid,
+        action: &'static str,
+        query: Query<'q, Postgres, PgArguments>,
+    ) -> Result<bool, Error> {
+        async {
+            let mut tx = db::user_tx(&self.pool, host_id).await?;
+            let changed = query.execute(&mut *tx).await?.rows_affected() == 1;
+            tx.commit().await?;
+            Ok(changed)
+        }
+        .await
+        .map_err(failed(action))
+    }
+}
+
+fn failed(action: &'static str) -> impl FnOnce(sqlx::Error) -> Error {
+    move |source| Error::Database { action, source }
+}
+
+fn integer(action: &'static str, value: i64) -> Result<i32, Error> {
+    i32::try_from(value).map_err(|error| Error::Database {
+        action,
+        source: sqlx::Error::Encode(Box::new(error)),
+    })
+}
+
+fn failed_charge(row: &PgRow) -> Result<FailedCharge, sqlx::Error> {
+    Ok(FailedCharge {
+        booking_id: row.try_get(0)?,
+        host_id: row.try_get(1)?,
+    })
+}
+
+fn failed_charges(
+    action: &'static str,
+    rows: Result<Vec<PgRow>, sqlx::Error>,
+) -> Result<Vec<FailedCharge>, Error> {
+    rows.and_then(|rows| rows.iter().map(failed_charge).collect())
+        .map_err(failed(action))
+}
+
+fn seconds(age: Duration) -> i32 {
+    i32::try_from(age.as_secs()).unwrap_or(i32::MAX)
+}
+
+fn charge_from(host_id: Uuid, booking_id: Uuid, row: &PgRow) -> Result<Charge, sqlx::Error> {
+    Ok(Charge {
+        booking_id,
+        host_id,
+        base_cents: row.try_get::<i32, _>(0)?.into(),
+        amount_cents: row.try_get::<i32, _>(1)?.into(),
+        currency: row.try_get(2)?,
+        status: row.try_get(3)?,
+        payment_intent_id: row.try_get::<Option<String>, _>(4)?.unwrap_or_default(),
+        failure_reason: row.try_get::<Option<String>, _>(5)?.unwrap_or_default(),
+        attempts: row.try_get::<i32, _>(6)?.into(),
+        claimed: row.try_get(7)?,
+        created_at: Some(row.try_get::<DateTime<Utc>, _>(8)?),
+        updated_at: Some(row.try_get::<DateTime<Utc>, _>(9)?),
+    })
+}
+
+fn account_from(host_id: Uuid, row: &PgRow) -> Result<Account, sqlx::Error> {
+    let text = |index: usize| -> Result<String, sqlx::Error> {
+        Ok(row.try_get::<Option<String>, _>(index)?.unwrap_or_default())
+    };
+    let number = |index: usize| -> Result<i64, sqlx::Error> {
+        Ok(row
+            .try_get::<Option<i32>, _>(index)?
+            .unwrap_or_default()
+            .into())
+    };
+    Ok(Account {
+        host_id,
+        stripe_customer_id: row.try_get(0)?,
+        payment_method_id: text(1)?,
+        card: Card {
+            brand: text(2)?,
+            last4: text(3)?,
+            exp_month: number(4)?,
+            exp_year: number(5)?,
+        },
+    })
+}
+
+#[async_trait]
+impl Store for PostgresStore {
+    async fn account(&self, host_id: Uuid) -> Result<Option<Account>, Error> {
+        async {
+            let mut tx = db::user_tx(&self.pool, host_id).await?;
+            let row = sqlx::query(
+                "
+			SELECT stripe_customer_id, payment_method_id, card_brand, card_last4, card_exp_month, card_exp_year
+			FROM app.host_billing_accounts WHERE host_id = $1",
+            )
+            .bind(host_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let account = account_from(host_id, &row)?;
+            tx.commit().await?;
+            Ok(Some(account))
+        }
+        .await
+        .map_err(failed("select host billing account"))
+    }
+
+    async fn save_customer(&self, host_id: Uuid, customer_id: &str) -> Result<Account, Error> {
+        async {
+            let mut tx = db::user_tx(&self.pool, host_id).await?;
+            sqlx::query("INSERT INTO app.accounts (id) VALUES ($1) ON CONFLICT (id) DO NOTHING")
+                .bind(host_id)
+                .execute(&mut *tx)
+                .await?;
+            let stripe_customer_id = sqlx::query_scalar(
+                "
+			INSERT INTO app.host_billing_accounts (host_id, stripe_customer_id) VALUES ($1, $2)
+			ON CONFLICT (host_id) DO UPDATE SET host_id = EXCLUDED.host_id
+			RETURNING stripe_customer_id",
+            )
+            .bind(host_id)
+            .bind(customer_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            Ok(Account {
+                host_id,
+                stripe_customer_id,
+                ..Account::default()
+            })
+        }
+        .await
+        .map_err(failed("save host billing customer"))
+    }
+
+    async fn save_card(&self, host_id: Uuid, setup: &CardSetup) -> Result<(), Error> {
+        const ACTION: &str = "save host card";
+        let month = integer(ACTION, setup.card.exp_month)?;
+        let year = integer(ACTION, setup.card.exp_year)?;
+        async {
+            let mut tx = db::user_tx(&self.pool, host_id).await?;
+            sqlx::query(
+                "
+			UPDATE app.host_billing_accounts
+			SET payment_method_id = $2, card_brand = $3, card_last4 = $4, card_exp_month = $5, card_exp_year = $6,
+			    updated_at = now()
+			WHERE host_id = $1",
+            )
+            .bind(host_id)
+            .bind(&setup.payment_method_id)
+            .bind(&setup.card.brand)
+            .bind(&setup.card.last4)
+            .bind(month)
+            .bind(year)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await
+        }
+        .await
+        .map_err(failed(ACTION))
+    }
+
+    async fn charge(&self, host_id: Uuid, booking_id: Uuid) -> Result<Option<Charge>, Error> {
+        async {
+            let mut tx = db::user_tx(&self.pool, host_id).await?;
+            let row = sqlx::query(
+                "
+			SELECT base_cents, amount_cents, currency, status, payment_intent_id, failure_reason, attempts,
+			       coalesce(claimed_at > now() - interval '5 minutes', false), created_at, updated_at
+			FROM app.host_fee_charges WHERE booking_id = $1",
+            )
+            .bind(booking_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let charge = charge_from(host_id, booking_id, &row)?;
+            tx.commit().await?;
+            Ok(Some(charge))
+        }
+        .await
+        .map_err(failed("select host fee charge"))
+    }
+
+    async fn claim_charge(&self, charge: &Charge) -> Result<bool, Error> {
+        const ACTION: &str = "claim host fee";
+        let query = sqlx::query(
+            "
+		INSERT INTO app.host_fee_charges AS c
+		    (booking_id, host_id, base_cents, amount_cents, currency, status, attempts, claimed_at)
+		SELECT $1, $2, $3, $4, $5, 'failed', $6, now()
+		WHERE NOT EXISTS (SELECT 1 FROM app.bookings b WHERE b.id = $1 AND b.status = 'cancelled')
+		ON CONFLICT (booking_id) DO UPDATE
+		SET attempts = EXCLUDED.attempts, claimed_at = now(), updated_at = now()
+		WHERE c.status = 'failed' AND c.attempts = EXCLUDED.attempts - 1
+		  AND (c.claimed_at IS NULL OR c.claimed_at < now() - interval '5 minutes')",
+        )
+        .bind(charge.booking_id)
+        .bind(charge.host_id)
+        .bind(integer(ACTION, charge.base_cents)?)
+        .bind(integer(ACTION, charge.amount_cents)?)
+        .bind(&charge.currency)
+        .bind(integer(ACTION, charge.attempts)?);
+        self.change_charge(charge.host_id, ACTION, query).await
+    }
+
+    async fn settle_charge(&self, charge: &Charge) -> Result<bool, Error> {
+        const ACTION: &str = "settle host fee";
+        let query = sqlx::query(
+            "
+		UPDATE app.host_fee_charges
+		SET status = $3, payment_intent_id = NULLIF($4, ''), failure_reason = NULLIF($5, ''),
+		    claimed_at = NULL, updated_at = now()
+		WHERE booking_id = $1 AND status = 'failed' AND attempts = $2",
+        )
+        .bind(charge.booking_id)
+        .bind(integer(ACTION, charge.attempts)?)
+        .bind(&charge.status)
+        .bind(&charge.payment_intent_id)
+        .bind(&charge.failure_reason);
+        self.change_charge(charge.host_id, ACTION, query).await
+    }
+
+    async fn mark_reversed(&self, charge: &Charge) -> Result<bool, Error> {
+        let query = sqlx::query(
+            "
+		UPDATE app.host_fee_charges
+		SET status = 'reversed', refund_due = true, updated_at = now()
+		WHERE booking_id = $1 AND status = $2 AND coalesce(payment_intent_id, '') = $3",
+        )
+        .bind(charge.booking_id)
+        .bind(&charge.status)
+        .bind(&charge.payment_intent_id);
+        self.change_charge(charge.host_id, "reverse host fee", query)
+            .await
+    }
+
+    async fn finish_refund(&self, charge: &Charge) -> Result<(), Error> {
+        let query = sqlx::query(
+            "
+		UPDATE app.host_fee_charges
+		SET refund_due = false, claimed_at = NULL, updated_at = now()
+		WHERE booking_id = $1 AND status = 'reversed'",
+        )
+        .bind(charge.booking_id);
+        self.change_charge(charge.host_id, "finish host fee refund", query)
+            .await?;
+        Ok(())
+    }
+
+    async fn due_refunds(&self, limit: i64, min_age: Duration) -> Result<Vec<FailedCharge>, Error> {
+        const ACTION: &str = "query due host fee refunds";
+        let rows = sqlx::query("SELECT booking_id, host_id FROM app.due_host_fee_refunds($1, $2)")
+            .bind(integer(ACTION, limit)?)
+            .bind(seconds(min_age))
+            .fetch_all(&self.pool)
+            .await;
+        failed_charges(ACTION, rows)
+    }
+
+    async fn on_hold(&self, host_id: Uuid) -> Result<bool, Error> {
+        sqlx::query_scalar("SELECT app.host_billing_on_hold($1)")
+            .bind(host_id)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(failed("check host billing hold"))
+    }
+
+    async fn failed_charges(
+        &self,
+        limit: i64,
+        min_age: Duration,
+        only_host: Option<Uuid>,
+    ) -> Result<Vec<FailedCharge>, Error> {
+        const ACTION: &str = "query failed host fees";
+        let rows =
+            sqlx::query("SELECT booking_id, host_id FROM app.failed_host_fee_charges($1, $2, $3)")
+                .bind(integer(ACTION, limit)?)
+                .bind(seconds(min_age))
+                .bind(only_host.filter(|host| !host.is_nil()))
+                .fetch_all(&self.pool)
+                .await;
+        failed_charges(ACTION, rows)
+    }
+}

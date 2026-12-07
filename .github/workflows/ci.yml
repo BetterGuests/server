@@ -1,17 +1,15 @@
 name: CI
 
-# Runs on every push and pull request against main so a broken build or a
-# failing test can never reach the branch that a Railway deploy builds
-# from. See SECURITY.md: "Run automated tests before deployment".
 on:
   push:
     branches: [main]
-  # Every pull request, including ones stacked on another branch, so a
-  # stack is tested before it reaches main.
   pull_request:
 
 permissions:
   contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
 
 jobs:
   test:
@@ -19,50 +17,52 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v5
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - uses: actions/cache@v4
         with:
-          go-version-file: go.mod
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-test-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: cargo-test-${{ runner.os }}-
 
       - name: Check formatting
-        run: |
-          unformatted="$(gofmt -l .)"
-          if [ -n "$unformatted" ]; then
-            echo "gofmt found unformatted files:"
-            echo "$unformatted"
-            exit 1
-          fi
+        run: cargo fmt --all --check
 
-      - name: Vet
-        run: go vet ./...
+      - name: Lint
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Build
-        run: go build ./...
+        run: cargo build --locked --all-targets
 
-      - name: govulncheck
+      - name: cargo audit
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
-          govulncheck ./...
+          rustup toolchain install stable --profile minimal
+          cargo +stable install --locked cargo-audit
+          cargo audit
 
-      # cmd/dev test starts its own disposable PostgreSQL via Docker Compose
-      # (ubuntu-latest ships Docker), applies every migration to it, and runs
-      # the full suite — unit and integration — against it, then tears it
-      # down. This is the same command a contributor runs locally; CI runs
-      # nothing bespoke.
       - name: Run full test suite (unit + integration)
-        run: go run ./cmd/dev test
+        run: cargo run --locked --bin dev -- test
 
-  # The native ID check reads license barcodes with ZXingReader and passport
-  # MRZ lines with tesseract, the same packages the Railway image installs
-  # (railpack.json). This runs the production readers on the synthetic
-  # documents in internal/identity/testdata.
   real-id-readers:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v5
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - uses: actions/cache@v4
         with:
-          go-version-file: go.mod
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-id-readers-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: cargo-id-readers-${{ runner.os }}-
 
       - name: Install document readers
         run: |
@@ -74,24 +74,32 @@ jobs:
       - name: Read synthetic documents with the real tools
         env:
           IDENTITY_REAL_TOOLS: "1"
-        run: go test -count=1 -v -run 'TestRealReadersOnSyntheticDocuments|TestRepair' ./internal/identity/
+        run: cargo test --locked --lib -- identity::tests::reader_real_tools identity::tests::mrz_repair
 
   face-models:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v5
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - uses: actions/cache@v4
         with:
-          go-version-file: go.mod
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-face-models-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: cargo-face-models-${{ runner.os }}-
 
       - name: Fetch and verify the face models
-        run: go run ./cmd/facemodels
+        run: cargo run --locked --bin facemodels
 
       - name: Compare faces with the real models
         env:
           FACEMATCH_REQUIRE_MODELS: "1"
-        run: go test -count=1 -v ./internal/facematch/
+        run: cargo test --locked --lib -- face_match
 
       - name: Build the identity service as Railway does
-        run: CGO_ENABLED=0 go build -tags facemodels -o /dev/null ./cmd/identity
+        run: cargo build --release --locked --features facemodels --bin identity
