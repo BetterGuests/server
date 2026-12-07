@@ -14,7 +14,7 @@ Set on the server (both are required, otherwise `/mcp` and `/oauth/*` stay off):
 | `APP_WEB_URL` | Public https address of the website; the consent page is `/oauth/consent` |
 | `AGENT_CONFIRM_SECRET` | Long random string that signs quote confirmations. Set the same value on every instance. |
 
-Run the migration (`00112_agent_oauth.sql`) and deploy the web app with the
+Run the migrations (`00113_agent_oauth.sql` and `00114_agent_oauth_connections.sql`) and deploy the web app with the
 `/oauth/consent` page.
 
 ## Connect ChatGPT
