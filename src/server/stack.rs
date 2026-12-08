@@ -10,12 +10,13 @@ use futures_util::FutureExt;
 use super::cors::{Cors, cors};
 use super::panics;
 use crate::middleware::{
-    Budget, RateLimiter, by_client_ip, compress, limit, require_https, security_headers,
+    Budget, RateLimiter, by_client_ip, compress, limit, loggable_path, require_https,
+    security_headers,
 };
 
 async fn recover(request: Request, next: Next) -> Response {
     let method = request.method().clone();
-    let path = request.uri().path().to_owned();
+    let path = loggable_path(request.uri().path());
     match AssertUnwindSafe(next.run(request)).catch_unwind().await {
         Ok(response) => response,
         Err(panic) => {

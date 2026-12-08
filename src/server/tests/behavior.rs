@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use axum::routing::any;
 
 use super::*;
+use crate::logging::captured::Captured;
 use crate::middleware::Budget;
 use crate::nearby;
 use crate::server::adapters::ListingLocations;
@@ -243,4 +244,43 @@ fn allowed_origins_are_a_json_list() {
         Err("unexpected end of JSON input".to_owned())
     );
     assert!(allowed_origins("http://localhost:3000").is_err());
+}
+
+#[tokio::test]
+async fn a_calendar_link_secret_never_reaches_the_logs() {
+    let router = with_middleware(
+        Router::new()
+            .route(
+                "/api/v1/calendars/{file}",
+                any(|| async {
+                    if true {
+                        panic!("export failed");
+                    }
+                }),
+            )
+            .fallback(|| async { StatusCode::NOT_FOUND }),
+        &[],
+    );
+    let captured = Captured::default();
+    let guard = captured.install();
+
+    for path in [
+        "/api/v1/calendars/top-secret.ics",
+        "/api/v1/%63alendars/top-secret.ics",
+        "//api/v1//calendars/top-secret.ics",
+    ] {
+        for _ in 0..90 {
+            answer(&router, request("GET", path, &[], "")).await;
+        }
+    }
+    drop(guard);
+
+    let mut lines = captured.lines("Panic recovered");
+    assert!(!lines.is_empty());
+    let limited = captured.lines("Rate limit hit");
+    assert!(!limited.is_empty());
+    lines.extend(limited);
+    for line in lines {
+        assert!(!line.to_string().contains("top-secret"), "{line}");
+    }
 }

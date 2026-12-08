@@ -1,54 +1,6 @@
-use std::io::Write;
-use std::sync::{Arc, Mutex};
-
-use serde_json::Value;
-use tracing_subscriber::fmt::MakeWriter;
-
 use super::{open_as, setting};
 use crate::db;
-use crate::logging::JsonLines;
-
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Captured {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> MakeWriter<'a> for Captured {
-    type Writer = Self;
-
-    fn make_writer(&'a self) -> Self {
-        self.clone()
-    }
-}
-
-impl Captured {
-    fn lines(&self, message: &str) -> Vec<Value> {
-        String::from_utf8(self.0.lock().unwrap().clone())
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap())
-            .filter(|line| line["message"] == message)
-            .collect()
-    }
-
-    fn install(&self) -> ::tracing::subscriber::DefaultGuard {
-        ::tracing::subscriber::set_default(
-            tracing_subscriber::fmt()
-                .event_format(JsonLines)
-                .with_writer(self.clone())
-                .finish(),
-        )
-    }
-}
+use crate::logging::captured::Captured;
 
 #[tokio::test]
 async fn slow_queries_are_logged_with_their_sql_and_never_their_arguments() {

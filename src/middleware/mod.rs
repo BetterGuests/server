@@ -8,8 +8,24 @@ use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
+use crate::server::mux::unescape;
+
 pub use compress::compress;
 pub use rate_limit::{Budget, Key, RateLimiter, by_client_ip, client_ip, everyone, limit};
+
+pub fn loggable_path(path: &str) -> String {
+    let mut shown = String::new();
+    for segment in path.split('/').filter(|segment| !segment.is_empty()) {
+        shown.push('/');
+        shown.push_str(segment);
+        let decoded = unescape(segment);
+        if decoded.is_some_and(|name| name.eq_ignore_ascii_case(b"calendars")) {
+            shown.push_str("/[hidden]");
+            return shown;
+        }
+    }
+    path.to_owned()
+}
 
 pub fn panic_response(panic: Box<dyn Any + Send + 'static>) -> Response {
     let reason = panic

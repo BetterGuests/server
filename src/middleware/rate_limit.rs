@@ -8,6 +8,8 @@ use axum::http::{StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
+use super::loggable_path;
+
 const MAX_TRACKED_CLIENTS: usize = 10_000;
 const RAILWAY_CLIENT_IP_HEADER: &str = "x-real-ip";
 
@@ -92,7 +94,7 @@ pub async fn limit(
     }
     tracing::warn!(
         method = %request.method(),
-        path = request.uri().path(),
+        path = loggable_path(request.uri().path()),
         limit = limiter.budget.requests,
         window = written_like_before(limiter.budget.window),
         "Rate limit hit"

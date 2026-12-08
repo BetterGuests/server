@@ -332,3 +332,17 @@ fn photo_types_are_told_apart_by_their_first_bytes() {
     assert_eq!(detect_content_type(b"RIFF0000WEBPVP8 "), "image/webp");
     assert_eq!(detect_content_type(b"<html>"), "application/octet-stream");
 }
+
+#[tokio::test]
+async fn a_failed_photo_download_never_names_the_address() {
+    let fetcher = WebPhotoFetcher::new(public_web::Client::unrestricted(reqwest::Client::new()));
+
+    let error = fetcher
+        .download("https://127.0.0.1:1/a.jpg?signature=top-secret")
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, PhotoError::Download(_)));
+    assert!(!error.to_string().contains("top-secret"), "{error}");
+    assert!(!format!("{error:?}").contains("top-secret"), "{error:?}");
+}

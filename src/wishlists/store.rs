@@ -143,8 +143,7 @@ async fn select_wishlist(
     wishlist_id: Uuid,
     operation: &'static str,
 ) -> Result<Wishlist, Error> {
-    let only = Some(wishlist_id).filter(|id| !id.is_nil());
-    select_wishlists(connection, owner_id, only, operation)
+    select_wishlists(connection, owner_id, Some(wishlist_id), operation)
         .await?
         .into_iter()
         .next()

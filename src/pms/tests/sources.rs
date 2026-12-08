@@ -399,3 +399,31 @@ async fn ownerrez_follows_only_relative_next_pages_up_to_ten() {
 
     assert_eq!(log.lock().unwrap().len(), 11);
 }
+
+#[tokio::test]
+async fn a_slow_guesty_sign_in_does_not_hold_up_another_host() {
+    let router = axum::Router::new().fallback(|body: String| async move {
+        if body.contains("client_id=slow") {
+            std::future::pending::<()>().await;
+        }
+        r#"{"token_type":"Bearer","expires_in":86400,"access_token":"t","results":[]}"#
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let source = std::sync::Arc::new(GuestySource::new().with_base_url(address));
+    let stuck = tokio::spawn({
+        let source = source.clone();
+        async move { source.properties(&account("slow", "secret"), soon()).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    let other = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        source.properties(&account("quick", "secret"), soon()),
+    )
+    .await;
+
+    stuck.abort();
+    assert!(other.expect("waited behind another sign-in").is_ok());
+}

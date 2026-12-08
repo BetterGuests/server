@@ -46,9 +46,27 @@ impl ToolRunner for FakeTools {
 }
 
 async fn extract(tools: &Arc<FakeTools>, data: &str, content_type: &str) -> Result<String, Error> {
+    let image = image_of(8, 8, content_type);
+    let data = if content_type == "application/pdf" {
+        data.as_bytes()
+    } else {
+        &image
+    };
     CommandExtractor::with_runner(tools.clone(), Duration::from_secs(90))
-        .extract(data.as_bytes(), content_type)
+        .extract(data, content_type)
         .await
+}
+
+fn image_of(width: u32, height: u32, content_type: &str) -> Vec<u8> {
+    let format = match content_type {
+        "image/jpeg" => image::ImageFormat::Jpeg,
+        _ => image::ImageFormat::Png,
+    };
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_luma8(width, height)
+        .write_to(&mut bytes, format)
+        .unwrap();
+    bytes.into_inner()
 }
 
 #[tokio::test]
@@ -83,8 +101,8 @@ async fn a_scanned_pdf_falls_back_to_ocr() {
             "-".into(),
         ],
         vec![
-            "-r".into(),
-            "200".into(),
+            "-scale-to".into(),
+            "2800".into(),
             "-l".into(),
             "3".into(),
             "-png".into(),
@@ -174,4 +192,43 @@ async fn a_failing_tool_is_described() {
         missing.to_string(),
         "betterguests-missing-tool: exec: \"betterguests-missing-tool\": executable file not found in $PATH: "
     );
+}
+
+#[tokio::test]
+async fn tools_do_not_inherit_the_server_environment() {
+    let seen = CommandRunner
+        .run("sh", &["-c".into(), "env".into()])
+        .await
+        .unwrap();
+
+    let seen = String::from_utf8(seen).unwrap();
+    assert!(seen.contains("PATH="));
+    assert!(!seen.contains("CARGO_MANIFEST_DIR="), "{seen}");
+}
+
+#[tokio::test]
+async fn a_tool_that_prints_without_end_is_stopped() {
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(20),
+        CommandRunner.run("sh", &["-c".into(), "exec yes".into()]),
+    )
+    .await
+    .expect("the output was never capped");
+
+    assert_eq!(outcome.unwrap_err().to_string(), "sh: too much output: ");
+}
+
+#[tokio::test]
+async fn an_oversized_or_disguised_picture_is_not_given_to_ocr() {
+    let tools = FakeTools::answering(&[("tesseract", UTILITY_BILL)]);
+    let extractor = CommandExtractor::with_runner(tools.clone(), Duration::from_secs(90));
+
+    let huge = extractor
+        .extract(&image_of(8_000, 7_000, "image/png"), "image/png")
+        .await;
+    let disguised = extractor.extract(b"/etc/hostname\n", "image/png").await;
+
+    assert!(matches!(huge, Err(Error::UnsupportedType)));
+    assert!(matches!(disguised, Err(Error::UnsupportedType)));
+    assert!(tools.names().is_empty());
 }

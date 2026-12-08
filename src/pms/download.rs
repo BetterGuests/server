@@ -48,7 +48,7 @@ impl WebPhotoFetcher {
             .header(ACCEPT_ENCODING, "gzip")
             .send()
             .await
-            .map_err(|error| PhotoError::Download(error.into()))?;
+            .map_err(|error| PhotoError::Download(error.without_url().into()))?;
         if response.status() != StatusCode::OK {
             return Err(PhotoError::Status(response.status().as_u16()));
         }
@@ -61,7 +61,7 @@ impl WebPhotoFetcher {
             match response.chunk().await {
                 Ok(Some(chunk)) => body.extend_from_slice(&chunk),
                 Ok(None) => break,
-                Err(error) => return Err(PhotoError::Read(error.into())),
+                Err(error) => return Err(PhotoError::Read(error.without_url().into())),
             }
         }
         let data = if compressed { inflate(&body)? } else { body };

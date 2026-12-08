@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant as Clock};
 
 use async_trait::async_trait;
@@ -31,10 +32,12 @@ struct CachedToken {
     expires: Clock,
 }
 
+type TokenSlot = Arc<Mutex<Option<CachedToken>>>;
+
 pub struct GuestySource {
     client: reqwest::Client,
     address: String,
-    tokens: Mutex<HashMap<[u8; 32], CachedToken>>,
+    tokens: Mutex<HashMap<[u8; 32], TokenSlot>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -170,9 +173,9 @@ impl GuestySource {
     }
 
     async fn token(&self, credentials: &Credentials, deadline: Instant) -> Result<String, Error> {
-        let key = token_key(credentials);
-        let mut tokens = self.tokens.lock().await;
-        if let Some(held) = tokens.get(&key)
+        let slot = self.slot(token_key(credentials)).await;
+        let mut cached = slot.lock().await;
+        if let Some(held) = cached.as_ref()
             && Clock::now() < held.expires
         {
             return Ok(held.value.clone());
@@ -189,9 +192,6 @@ impl GuestySource {
             .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
             .body(form);
         let token = fetch_token(&self.client, request, deadline).await?;
-        if tokens.len() >= MAX_CACHED_TOKENS {
-            tokens.clear();
-        }
         let granted = u64::try_from(token.expires_in)
             .ok()
             .filter(|seconds| *seconds > 0)
@@ -201,8 +201,16 @@ impl GuestySource {
             .checked_add(granted.saturating_sub(TOKEN_EXPIRY_MARGIN))
             .unwrap_or(now);
         let value = token.access_token.clone();
-        tokens.insert(key, CachedToken { value, expires });
+        *cached = Some(CachedToken { value, expires });
         Ok(token.access_token)
+    }
+
+    async fn slot(&self, key: [u8; 32]) -> TokenSlot {
+        let mut tokens = self.tokens.lock().await;
+        if tokens.len() >= MAX_CACHED_TOKENS && !tokens.contains_key(&key) {
+            tokens.clear();
+        }
+        tokens.entry(key).or_default().clone()
     }
 
     async fn forget(&self, credentials: &Credentials) {

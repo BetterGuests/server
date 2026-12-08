@@ -9,6 +9,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::{AuthError, AuthService, is_agent_token};
+use crate::middleware::loggable_path;
 use crate::web::{self, CurrentUser, FromAgentTool};
 
 const BANNED_CODE: &str = "account_banned";
@@ -111,7 +112,7 @@ pub async fn require_sign_in(
             tracing::warn!(
                 %error,
                 method = %request.method(),
-                path = request.uri().path(),
+                path = loggable_path(request.uri().path()),
                 remote_addr = remote_address(&request),
                 "Authentication rejected"
             );

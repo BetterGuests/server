@@ -576,3 +576,27 @@ async fn deleting_the_account_erases_its_wishlists() {
         "a deleted account must not gain a wishlist"
     );
 }
+
+#[tokio::test]
+async fn the_all_zero_id_names_no_wishlist() {
+    let Some(w) = new_world().await else {
+        return;
+    };
+    let listing_id = w.listing(true).await;
+    w.create(w.guest, "Newest", &[listing_id]).await;
+
+    assert!(matches!(
+        w.service.rename(w.guest, Uuid::nil(), "Renamed").await,
+        Err(Error::WishlistNotFound)
+    ));
+    assert!(matches!(
+        w.add(w.guest, Uuid::nil(), listing_id).await,
+        Err(Error::WishlistNotFound)
+    ));
+    assert!(matches!(
+        w.service
+            .remove_stay(w.guest, Uuid::nil(), listing_id)
+            .await,
+        Err(Error::WishlistNotFound)
+    ));
+}

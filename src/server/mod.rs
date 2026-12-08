@@ -5,7 +5,7 @@ mod adapters;
 mod cors;
 mod limits;
 mod listener;
-mod mux;
+pub(crate) mod mux;
 mod panics;
 mod routes;
 mod stack;

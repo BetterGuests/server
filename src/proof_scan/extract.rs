@@ -1,4 +1,5 @@
 use std::ffi::OsString;
+use std::io::Cursor;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -7,6 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use image::{ImageFormat, ImageReader};
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::time::{Instant, timeout_at};
 
 use super::{Error, TextExtractor};
@@ -15,7 +18,22 @@ use crate::verification;
 const EXTRACT_DEADLINE: Duration = Duration::from_secs(90);
 const MIN_USEFUL_TEXT_LENGTH: usize = 40;
 const OCR_PAGE_LIMIT: &str = "3";
-const OCR_RESOLUTION: &str = "200";
+const OCR_PAGE_PIXELS: &str = "2800";
+const MAX_PICTURE_PIXELS: u64 = 50_000_000;
+const MAX_TOOL_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+const MAX_TOOL_ERROR_BYTES: usize = 64 * 1024;
+const TOOL_ENVIRONMENT: [&str; 10] = [
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "LD_LIBRARY_PATH",
+    "TESSDATA_PREFIX",
+    "FONTCONFIG_PATH",
+    "FONTCONFIG_FILE",
+    "OMP_THREAD_LIMIT",
+];
 const REQUIRED_TOOLS: [&str; 3] = ["pdftotext", "pdftoppm", "tesseract"];
 
 #[async_trait]
@@ -44,23 +62,51 @@ fn start_failure(name: &str, error: &std::io::Error) -> String {
 #[async_trait]
 impl ToolRunner for CommandRunner {
     async fn run(&self, name: &str, arguments: &[OsString]) -> Result<Vec<u8>, Error> {
-        let output = tokio::process::Command::new(name)
+        let kept = TOOL_ENVIRONMENT
+            .into_iter()
+            .filter_map(|key| std::env::var_os(key).map(|value| (key, value)));
+        let mut child = tokio::process::Command::new(name)
             .args(arguments)
+            .env_clear()
+            .envs(kept)
             .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .kill_on_drop(true)
-            .output()
-            .await
+            .spawn()
             .map_err(|error| Error::Tool(start_failure(name, &error)))?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = capped(child.stdout.take(), MAX_TOOL_OUTPUT_BYTES);
+        let stderr = capped(child.stderr.take(), MAX_TOOL_ERROR_BYTES);
+        let (stdout, stderr) = tokio::try_join!(stdout, stderr)
+            .map_err(|error| Error::Tool(format!("{name}: {error}: ")))?;
+        let status = child
+            .wait()
+            .await
+            .map_err(|error| Error::Tool(format!("{name}: {error}: ")))?;
+        if !status.success() {
+            let stderr = String::from_utf8_lossy(&stderr);
             return Err(Error::Tool(format!(
                 "{name}: {}: {}",
-                exit_description(output.status),
+                exit_description(status),
                 stderr.trim()
             )));
         }
-        Ok(output.stdout)
+        Ok(stdout)
     }
+}
+
+async fn capped(stream: Option<impl AsyncRead + Unpin>, limit: usize) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    if let Some(stream) = stream {
+        stream
+            .take(limit as u64 + 1)
+            .read_to_end(&mut bytes)
+            .await?;
+    }
+    if bytes.len() > limit {
+        return Err(std::io::Error::other("too much output"));
+    }
+    Ok(bytes)
 }
 
 fn on_path(tool: &str) -> bool {
@@ -77,6 +123,16 @@ pub fn missing_tools() -> Vec<&'static str> {
         .into_iter()
         .filter(|tool| !on_path(tool))
         .collect()
+}
+
+fn safe_to_read(data: &[u8], content_type: &str) -> bool {
+    ImageFormat::from_mime_type(content_type)
+        .and_then(|format| {
+            ImageReader::with_format(Cursor::new(data), format)
+                .into_dimensions()
+                .ok()
+        })
+        .is_some_and(|(width, height)| u64::from(width) * u64::from(height) <= MAX_PICTURE_PIXELS)
 }
 
 fn image_extension(content_type: &str) -> Option<&'static str> {
@@ -139,8 +195,8 @@ impl Run<'_> {
         self.tool(
             "pdftoppm",
             &[
-                "-r".into(),
-                OCR_RESOLUTION.into(),
+                "-scale-to".into(),
+                OCR_PAGE_PIXELS.into(),
                 "-l".into(),
                 OCR_PAGE_LIMIT.into(),
                 "-png".into(),
@@ -220,6 +276,9 @@ impl TextExtractor for CommandExtractor {
             return run.read_pdf(folder.path(), data).await;
         }
         let extension = image_extension(content_type).ok_or(Error::UnsupportedType)?;
+        if !safe_to_read(data, content_type) {
+            return Err(Error::UnsupportedType);
+        }
         let image = folder.path().join(format!("document{extension}"));
         write(&image, data, "write image")?;
         run.ocr(&[image]).await
