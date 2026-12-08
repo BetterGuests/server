@@ -80,10 +80,8 @@ async fn verification_store_lifecycle() {
 
     store.record_pass(account_id, &reference, at).await.unwrap();
     assert!(store.record_pass(account_id, &reference, at).await.is_err());
-    assert!(store.has_completed(account_id).await.unwrap());
     let latest = store.latest_completed(account_id).await.unwrap().unwrap();
     assert_eq!(latest.completed_at, at);
-    assert!(!store.has_completed(other).await.unwrap());
     assert!(store.latest_completed(other).await.unwrap().is_none());
 }
 

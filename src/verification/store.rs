@@ -30,25 +30,6 @@ impl PostgresVerificationStore {
         Self { pool }
     }
 
-    pub async fn has_completed(&self, account_id: Uuid) -> Result<bool, Error> {
-        let completed = async {
-            let mut tx = db::user_tx(&self.pool, account_id).await?;
-            let completed: bool = sqlx::query_scalar(concat!(
-                "SELECT EXISTS (SELECT 1 FROM app.identity_verifications WHERE account_id = $1 AND ",
-                passed_verification!(),
-                ")"
-            ))
-            .bind(account_id)
-            .fetch_one(&mut *tx)
-            .await?;
-            tx.commit().await?;
-            Ok(completed)
-        };
-        completed
-            .await
-            .map_err(context("check completed verification"))
-    }
-
     pub async fn record_pass(
         &self,
         account_id: Uuid,
