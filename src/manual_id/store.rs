@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 use super::{Error, Request, Store};
 use crate::db;
+use crate::verification::insert_pass;
 
 const OPEN_LIMIT: i64 = 200;
 
@@ -79,10 +80,11 @@ impl Store for PostgresManualIdStore {
         open.await.map_err(context("list manual ID checks"))
     }
 
-    async fn mark_verified(
+    async fn verify(
         &self,
         admin_id: Uuid,
         account_id: Uuid,
+        reference: &str,
         at: DateTime<Utc>,
     ) -> Result<(), Error> {
         let outer = context("close manual ID check");
@@ -100,6 +102,14 @@ impl Store for PostgresManualIdStore {
         if updated.rows_affected() == 0 {
             return Err(Error::NotFound);
         }
+        sqlx::query("SELECT set_config('app.user_id', $1, true)")
+            .bind(account_id.to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(&outer)?;
+        insert_pass(&mut tx, account_id, reference, at)
+            .await
+            .map_err(|error| Error::RecordPass(error.into()))?;
         tx.commit().await.map_err(&outer)
     }
 }

@@ -3,12 +3,11 @@ use std::sync::Arc;
 use chrono::Utc;
 use uuid::Uuid;
 
-use super::{AdminChecker, EmailLookup, Error, PASS_PREFIX, PassRecorder, Request, Store};
+use super::{AdminChecker, EmailLookup, Error, PASS_PREFIX, Request, Store};
 use crate::identity;
 
 pub struct ManualIdService {
     store: Arc<dyn Store>,
-    passes: Arc<dyn PassRecorder>,
     admins: Arc<dyn AdminChecker>,
     emails: Arc<dyn EmailLookup>,
 }
@@ -16,13 +15,11 @@ pub struct ManualIdService {
 impl ManualIdService {
     pub fn new(
         store: Arc<dyn Store>,
-        passes: Arc<dyn PassRecorder>,
         admins: Arc<dyn AdminChecker>,
         emails: Arc<dyn EmailLookup>,
     ) -> Self {
         Self {
             store,
-            passes,
             admins,
             emails,
         }
@@ -56,17 +53,10 @@ impl ManualIdService {
 
     pub async fn verify(&self, admin_id: Uuid, account_id: Uuid) -> Result<(), Error> {
         self.require_admin(admin_id).await?;
-        let open = self.store.open(admin_id).await?;
-        if !open.iter().any(|request| request.account_id == account_id) {
-            return Err(Error::NotFound);
-        }
-        let at = Utc::now();
         let reference = format!("{PASS_PREFIX}{}", Uuid::new_v4().simple());
-        self.passes
-            .record_pass(account_id, &reference, at)
-            .await
-            .map_err(Error::RecordPass)?;
-        self.store.mark_verified(admin_id, account_id, at).await?;
+        self.store
+            .verify(admin_id, account_id, &reference, Utc::now())
+            .await?;
         tracing::info!(
             account_id = %account_id,
             admin_id = %admin_id,

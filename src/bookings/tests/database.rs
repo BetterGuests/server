@@ -535,3 +535,25 @@ async fn the_database_never_discounts_a_hosts_own_booking() {
     .unwrap();
     assert_eq!([0, 1].map(|column| row.get::<i32, _>(column)), [0, 0]);
 }
+
+#[tokio::test]
+async fn racing_requests_cannot_pass_the_open_request_limit() {
+    let Some(pool) = testing::pool().await else {
+        return;
+    };
+    let (_, listing_id) = priced_listing(&pool, "Open Request Limit House").await;
+    let guest = testing::signed_up_account(&pool).await;
+    let service = service(&pool);
+
+    let outcomes = futures_util::future::join_all(
+        (0..8).map(|stay| service.create_booking(guest, input(listing_id, 10 + stay * 5, 2))),
+    )
+    .await;
+
+    let succeeded = outcomes.iter().filter(|outcome| outcome.is_ok()).count();
+    let refused = outcomes
+        .iter()
+        .filter(|outcome| matches!(outcome, Err(Error::TooManyOpenRequests)))
+        .count();
+    assert_eq!((succeeded, refused), (5, 3), "{outcomes:?}");
+}

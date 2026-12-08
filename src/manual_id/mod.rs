@@ -8,7 +8,6 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::auth::BoxError;
-use crate::verification::PostgresVerificationStore;
 use crate::web;
 
 pub use crate::user_map::AdminChecker;
@@ -47,35 +46,13 @@ pub trait Store: Send + Sync {
     async fn request(&self, account_id: Uuid, issuer: &str, at: DateTime<Utc>)
     -> Result<(), Error>;
     async fn open(&self, admin_id: Uuid) -> Result<Vec<Request>, Error>;
-    async fn mark_verified(
+    async fn verify(
         &self,
         admin_id: Uuid,
         account_id: Uuid,
+        reference: &str,
         at: DateTime<Utc>,
     ) -> Result<(), Error>;
-}
-
-#[async_trait]
-pub trait PassRecorder: Send + Sync {
-    async fn record_pass(
-        &self,
-        account_id: Uuid,
-        reference: &str,
-        at: DateTime<Utc>,
-    ) -> Result<(), BoxError>;
-}
-
-#[async_trait]
-impl PassRecorder for PostgresVerificationStore {
-    async fn record_pass(
-        &self,
-        account_id: Uuid,
-        reference: &str,
-        at: DateTime<Utc>,
-    ) -> Result<(), BoxError> {
-        PostgresVerificationStore::record_pass(self, account_id, reference, at).await?;
-        Ok(())
-    }
 }
 
 #[async_trait]

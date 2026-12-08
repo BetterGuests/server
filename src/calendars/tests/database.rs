@@ -227,3 +227,69 @@ async fn synced_dates_block_bookings_and_our_bookings_are_exported() {
     assert!(removed.feeds.is_empty());
     assert!(removed.blocks.is_empty());
 }
+
+struct TogetherFeed(tokio::sync::Barrier);
+
+#[async_trait]
+impl Fetcher for TogetherFeed {
+    async fn fetch(&self, _: &str) -> Result<Vec<u8>, Error> {
+        self.0.wait().await;
+        Ok(calendar_of(&[]))
+    }
+}
+
+#[tokio::test]
+async fn racing_additions_cannot_pass_the_calendar_limit() {
+    let Some(pool) = testing::pool().await else {
+        return;
+    };
+    let host_id = testing::signed_up_account(&pool).await;
+    let listing = ListingService::new(Arc::new(PostgresListingStore::new(pool.clone())))
+        .create_listing(
+            host_id,
+            CreateListingInput {
+                title: "Calendar Limit House".to_owned(),
+                description: "A complete listing used by the calendar limit test.".to_owned(),
+                address: Address {
+                    line1: format!("9 Test Way {}", testing::unique_street_code()),
+                    city: "Phoenix".to_owned(),
+                    country_code: "US".to_owned(),
+                    latitude: 33.4,
+                    longitude: -112.1,
+                    ..Address::default()
+                },
+                listing_type: ListingType::ENTIRE_PLACE,
+                property_type: PropertyType::HOUSE,
+                max_guests: 4,
+                minimum_age_to_book: 21,
+                bedrooms: 2,
+                beds: 2,
+                bathrooms: 1.5,
+                ..CreateListingInput::default()
+            },
+        )
+        .await
+        .expect("create listing");
+    let service = CalendarService::new(
+        Arc::new(PostgresCalendarStore::new(pool.clone())),
+        Arc::new(TogetherFeed(tokio::sync::Barrier::new(12))),
+    );
+    let addresses: Vec<String> = (0..12)
+        .map(|_| format!("https://other.test/{}.ics", Uuid::new_v4()))
+        .collect();
+
+    let outcomes = futures_util::future::join_all(
+        addresses
+            .iter()
+            .map(|address| service.add_feed(host_id, listing.id, "Other site", address)),
+    )
+    .await;
+
+    let refused = outcomes
+        .iter()
+        .filter(|outcome| matches!(outcome, Err(Error::TooManyFeeds)))
+        .count();
+    assert_eq!(refused, 2, "{outcomes:?}");
+    let kept = service.overview(host_id, listing.id).await.unwrap();
+    assert_eq!(kept.feeds.len(), 10);
+}

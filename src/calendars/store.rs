@@ -4,7 +4,9 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
-use super::{Block, DueFeed, Error, Feed, Overview, Range, Reservation, Store};
+use super::{
+    Block, DueFeed, Error, Feed, MAX_FEEDS_PER_LISTING, Overview, Range, Reservation, Store,
+};
 use crate::db;
 
 const UNIQUE_VIOLATION_CODE: &str = "23505";
@@ -237,6 +239,23 @@ impl Store for PostgresCalendarStore {
         synced_at: DateTime<Utc>,
     ) -> Result<(), Error> {
         let mut tx = self.host_tx(host_id, listing_id).await?;
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtextextended('calendar-feeds:' || $1::uuid::text, 0))",
+        )
+        .bind(listing_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(failed("lock calendars"))?;
+        let held: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM app.listing_calendar_feeds WHERE listing_id = $1",
+        )
+        .bind(listing_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(failed("count calendars"))?;
+        if usize::try_from(held).is_ok_and(|held| held >= MAX_FEEDS_PER_LISTING) {
+            return Err(Error::TooManyFeeds);
+        }
         sqlx::query(
             "
 			INSERT INTO app.listing_calendar_feeds (id, listing_id, host_id, name, url, last_attempt_at, last_synced_at)

@@ -4,7 +4,10 @@ use sqlx::postgres::PgRow;
 use sqlx::{AssertSqlSafe, PgConnection, PgPool, Row};
 use uuid::Uuid;
 
-use super::{Booking, BookingStore, Detail, DetailStore, Error, ListingRules, Role, Status};
+use super::{
+    Booking, BookingStore, Detail, DetailStore, Error, ListingRules, MAX_OPEN_REQUESTS, Role,
+    Status,
+};
 use crate::db;
 
 const EXCLUSION_VIOLATION_CODE: &str = "23P01";
@@ -149,6 +152,22 @@ impl BookingStore for PostgresBookingStore {
         .map_err(|error| Error::Database("check listing owner", error))?;
         if own {
             return Err(Error::OwnListing);
+        }
+
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 0))")
+            .bind(booking.guest_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| Error::Database("lock guest requests", error))?;
+        let open_requests: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM app.bookings WHERE guest_id = $1 AND status = 'requested'",
+        )
+        .bind(booking.guest_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|error| Error::Database("count open requests", error))?;
+        if open_requests >= MAX_OPEN_REQUESTS {
+            return Err(Error::TooManyOpenRequests);
         }
 
         let total_cents: i32 = sqlx::query_scalar(

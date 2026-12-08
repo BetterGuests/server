@@ -10,13 +10,13 @@ use tower::ServiceExt;
 
 use super::*;
 use crate::testing;
-use crate::verification::CompletedReader;
+use crate::verification::{CompletedReader, PostgresVerificationStore};
 use crate::web::CurrentUser;
 
 #[derive(Default)]
 struct FakeStore {
     requests: Mutex<HashMap<Uuid, String>>,
-    verified: Mutex<HashMap<Uuid, Uuid>>,
+    verified: Mutex<HashMap<Uuid, (Uuid, String)>>,
 }
 
 #[async_trait]
@@ -46,34 +46,20 @@ impl Store for FakeStore {
             .collect())
     }
 
-    async fn mark_verified(
+    async fn verify(
         &self,
         admin_id: Uuid,
         account_id: Uuid,
-        _: DateTime<Utc>,
-    ) -> Result<(), Error> {
-        self.verified.lock().unwrap().insert(account_id, admin_id);
-        Ok(())
-    }
-}
-
-#[derive(Default)]
-struct FakePasses {
-    references: Mutex<HashMap<Uuid, String>>,
-}
-
-#[async_trait]
-impl PassRecorder for FakePasses {
-    async fn record_pass(
-        &self,
-        account_id: Uuid,
         reference: &str,
         _: DateTime<Utc>,
-    ) -> Result<(), BoxError> {
-        self.references
-            .lock()
-            .unwrap()
-            .insert(account_id, reference.to_owned());
+    ) -> Result<(), Error> {
+        let mut verified = self.verified.lock().unwrap();
+        if !self.requests.lock().unwrap().contains_key(&account_id)
+            || verified.contains_key(&account_id)
+        {
+            return Err(Error::NotFound);
+        }
+        verified.insert(account_id, (admin_id, reference.to_owned()));
         Ok(())
     }
 }
@@ -99,24 +85,20 @@ impl EmailLookup for FakeEmails {
 struct Fixture {
     service: Arc<ManualIdService>,
     store: Arc<FakeStore>,
-    passes: Arc<FakePasses>,
     admin: Uuid,
 }
 
 fn fixture() -> Fixture {
     let admin = Uuid::new_v4();
     let store = Arc::new(FakeStore::default());
-    let passes = Arc::new(FakePasses::default());
     let service = Arc::new(ManualIdService::new(
         store.clone(),
-        passes.clone(),
         Arc::new(OneAdmin(admin)),
         Arc::new(FakeEmails("guest@example.test")),
     ));
     Fixture {
         service,
         store,
-        passes,
         admin,
     }
 }
@@ -143,13 +125,10 @@ async fn the_team_verifies_an_open_request_with_a_marked_pass() {
     assert_eq!(open.len(), 1);
     assert_eq!(open[0].email, "guest@example.test");
     fixture.service.verify(fixture.admin, guest).await.unwrap();
-    let reference = fixture.passes.references.lock().unwrap()[&guest].clone();
+    let (verifier, reference) = fixture.store.verified.lock().unwrap()[&guest].clone();
     assert!(reference.starts_with(PASS_PREFIX));
     assert_eq!(reference.len(), PASS_PREFIX.len() + 32);
-    assert_eq!(
-        fixture.store.verified.lock().unwrap()[&guest],
-        fixture.admin
-    );
+    assert_eq!(verifier, fixture.admin);
     assert!(matches!(
         fixture.service.verify(fixture.admin, guest).await,
         Err(Error::NotFound)
@@ -169,7 +148,7 @@ async fn only_the_team_can_see_or_verify_requests() {
         fixture.service.verify(guest, guest).await,
         Err(Error::NotFound)
     ));
-    assert!(fixture.passes.references.lock().unwrap().is_empty());
+    assert!(fixture.store.verified.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -179,7 +158,7 @@ async fn the_team_cannot_verify_someone_who_never_asked() {
         fixture.service.verify(fixture.admin, Uuid::new_v4()).await,
         Err(Error::NotFound)
     ));
-    assert!(fixture.passes.references.lock().unwrap().is_empty());
+    assert!(fixture.store.verified.lock().unwrap().is_empty());
 }
 
 async fn call(user: Uuid, fixture: &Fixture, uri: &str, body: &'static str) -> Response {
@@ -237,7 +216,6 @@ async fn a_manual_check_is_seen_and_passed_only_by_the_team() {
     let passes = Arc::new(PostgresVerificationStore::new(pool.clone()));
     let service = ManualIdService::new(
         store.clone(),
-        passes.clone(),
         testing::proof_service(pool.clone()),
         Arc::new(FakeEmails("")),
     );
@@ -247,7 +225,9 @@ async fn a_manual_check_is_seen_and_passed_only_by_the_team() {
 
     assert!(store.open(other).await.unwrap().is_empty());
     assert!(matches!(
-        store.mark_verified(guest, guest, Utc::now()).await,
+        store
+            .verify(guest, guest, "manual_call_x", Utc::now())
+            .await,
         Err(Error::NotFound)
     ));
 
@@ -278,4 +258,50 @@ async fn a_manual_check_is_seen_and_passed_only_by_the_team() {
         .execute(&superuser)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn two_team_members_verifying_at_once_record_one_pass() {
+    let (Some(pool), Some(superuser)) = (testing::pool().await, testing::superuser_pool().await)
+    else {
+        return;
+    };
+    let guest = testing::signed_up_account(&pool).await;
+    let mut admins = Vec::new();
+    for _ in 0..6 {
+        let admin = testing::signed_up_account(&pool).await;
+        sqlx::query("INSERT INTO app.admin_accounts (account_id, email) VALUES ($1, $2)")
+            .bind(admin)
+            .bind(format!("{admin}@example.test"))
+            .execute(&superuser)
+            .await
+            .unwrap();
+        admins.push(admin);
+    }
+    let service = ManualIdService::new(
+        Arc::new(PostgresManualIdStore::new(pool.clone())),
+        testing::proof_service(pool.clone()),
+        Arc::new(FakeEmails("")),
+    );
+    service.ask(guest, "NH").await.unwrap();
+
+    let outcomes =
+        futures_util::future::join_all(admins.iter().map(|admin| service.verify(*admin, guest)))
+            .await;
+
+    let passes: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM app.identity_verifications WHERE account_id = $1")
+            .bind(guest)
+            .fetch_one(&superuser)
+            .await
+            .unwrap();
+    for admin in &admins {
+        sqlx::query("DELETE FROM app.admin_accounts WHERE account_id = $1")
+            .bind(admin)
+            .execute(&superuser)
+            .await
+            .unwrap();
+    }
+    assert_eq!(outcomes.iter().filter(|outcome| outcome.is_ok()).count(), 1);
+    assert_eq!(passes, 1);
 }

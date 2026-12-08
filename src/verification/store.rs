@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::{
@@ -39,30 +39,40 @@ impl PostgresVerificationStore {
         let mut tx = db::user_tx(&self.pool, account_id)
             .await
             .map_err(context("begin"))?;
-        sqlx::query("INSERT INTO app.accounts (id) VALUES ($1) ON CONFLICT (id) DO NOTHING")
-            .bind(account_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(context("ensure account"))?;
-        let id = Uuid::new_v4();
-        sqlx::query("INSERT INTO app.identity_verifications (id, account_id, persona_inquiry_id, status, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$5)")
+        insert_pass(&mut tx, account_id, reference, at).await?;
+        tx.commit().await.map_err(context("commit"))
+    }
+}
+
+pub(crate) async fn insert_pass(
+    connection: &mut PgConnection,
+    account_id: Uuid,
+    reference: &str,
+    at: DateTime<Utc>,
+) -> Result<(), Error> {
+    sqlx::query("INSERT INTO app.accounts (id) VALUES ($1) ON CONFLICT (id) DO NOTHING")
+        .bind(account_id)
+        .execute(&mut *connection)
+        .await
+        .map_err(context("ensure account"))?;
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO app.identity_verifications (id, account_id, persona_inquiry_id, status, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$5)")
             .bind(id)
             .bind(account_id)
             .bind(reference)
             .bind(Status::Created.as_str())
             .bind(at)
-            .execute(&mut *tx)
+            .execute(&mut *connection)
             .await
             .map_err(context("insert verification"))?;
-        sqlx::query("UPDATE app.identity_verifications SET status = $2, last_event_at = $3, updated_at = now() WHERE id = $1")
+    sqlx::query("UPDATE app.identity_verifications SET status = $2, last_event_at = $3, updated_at = now() WHERE id = $1")
             .bind(id)
             .bind(Status::Completed.as_str())
             .bind(at)
-            .execute(&mut *tx)
+            .execute(&mut *connection)
             .await
             .map_err(context("record passed verification"))?;
-        tx.commit().await.map_err(context("commit"))
-    }
+    Ok(())
 }
 
 #[async_trait]

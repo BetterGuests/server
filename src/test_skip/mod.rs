@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::auth::BoxError;
 use crate::stays::StayService;
 
-pub use crate::manual_id::PassRecorder;
+use crate::verification::PostgresVerificationStore;
 pub use http::{skip_time, time_skip_stages};
 pub use identity::{IdSkipService, id_skip_available, skip_id_check};
 pub use service::{TimeSkipService, enabled};
@@ -93,6 +93,29 @@ impl StayCompleter for StayService {
 }
 
 pub type Clock = fn() -> DateTime<Utc>;
+
+#[async_trait]
+pub trait PassRecorder: Send + Sync {
+    async fn record_pass(
+        &self,
+        account_id: Uuid,
+        reference: &str,
+        at: DateTime<Utc>,
+    ) -> Result<(), BoxError>;
+}
+
+#[async_trait]
+impl PassRecorder for PostgresVerificationStore {
+    async fn record_pass(
+        &self,
+        account_id: Uuid,
+        reference: &str,
+        at: DateTime<Utc>,
+    ) -> Result<(), BoxError> {
+        PostgresVerificationStore::record_pass(self, account_id, reference, at).await?;
+        Ok(())
+    }
+}
 
 #[cfg(test)]
 mod tests;

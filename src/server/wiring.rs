@@ -610,7 +610,6 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     )));
     deps.manual_id = Some(Arc::new(ManualIdService::new(
         Arc::new(PostgresManualIdStore::new(pool.clone())),
-        verification_store,
         proof_service,
         Arc::new(ManualCheckEmails(AccountEmails::new(account_store, clerk))),
     )));
