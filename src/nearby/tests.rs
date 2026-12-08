@@ -231,6 +231,10 @@ fn every_advertised_category_exists() {
         "groceries",
         "pharmacy",
         "gas",
+        "beaches",
+        "shopping",
+        "transit",
+        "attractions",
     ] {
         let found = category(id).unwrap();
         assert_eq!(found.id, id);
