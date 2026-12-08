@@ -16,7 +16,7 @@ const DEFAULT_GEOAPIFY_URL: &str = "https://api.geoapify.com";
 const DEFAULT_USER_AGENT: &str = "BetterGuests-Server/1.0";
 const EARTH_RADIUS_KM: f64 = 6371.0;
 
-const CATEGORIES: [Category; 7] = [
+const CATEGORIES: [Category; 11] = [
     Category {
         id: "drinks",
         keys: &[
@@ -55,6 +55,22 @@ const CATEGORIES: [Category; 7] = [
     Category {
         id: "gas",
         keys: &["service.vehicle.fuel"],
+    },
+    Category {
+        id: "beaches",
+        keys: &["beach"],
+    },
+    Category {
+        id: "shopping",
+        keys: &["commercial.shopping_mall", "commercial.department_store"],
+    },
+    Category {
+        id: "transit",
+        keys: &["public_transport"],
+    },
+    Category {
+        id: "attractions",
+        keys: &["tourism.attraction", "tourism.sights"],
     },
 ];
 
