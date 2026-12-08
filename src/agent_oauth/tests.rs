@@ -162,13 +162,6 @@ impl Store for MemoryStore {
         memory.revoked.extend(held);
         Ok(())
     }
-
-    async fn delete_account(&self, account_id: Uuid) -> Result<(), Error> {
-        self.memory()
-            .tokens
-            .retain(|_, token| token.account_id != account_id);
-        Ok(())
-    }
 }
 
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -564,7 +557,6 @@ async fn postgres_flow_single_use_and_refresh_rotation() {
             .is_err(),
         "a code issued before disconnect still connects the app"
     );
-    service.forget_account(account).await.unwrap();
 }
 
 fn app(server: Arc<OAuthServer>) -> Router {

@@ -36,7 +36,6 @@ rusty-s3 = "0.12.0"
 sentry = { version = "0.49.6", default-features = false, features = ["reqwest", "rustls", "backtrace", "contexts", "panic"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
-sha1 = "0.10"
 sha2 = "0.10"
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring-webpki", "uuid", "chrono", "json", "derive", "macros"] }
 subtle = "2.6.1"

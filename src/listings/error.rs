@@ -12,8 +12,6 @@ pub enum Error {
     ListingNotFound,
     #[error("listing search is not set up")]
     SearchUnavailable,
-    #[error("this listing cannot be deleted")]
-    ListingInUse,
     #[error("a paused listing cannot be deleted")]
     DeletePaused,
     #[error("a listing with bookings cannot be deleted")]
@@ -84,8 +82,7 @@ impl Error {
     pub fn is_listing_in_use(&self) -> bool {
         matches!(
             self,
-            Self::ListingInUse
-                | Self::DeletePaused
+            Self::DeletePaused
                 | Self::DeleteHasBookings
                 | Self::RemoveUpcoming
                 | Self::DeleteHasMessages

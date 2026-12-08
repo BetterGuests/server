@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-pub use s3::{S3Store, config_from_env, config_from_lookup};
+pub use s3::{S3Store, config_from_lookup};
 
 const DEFAULT_REGION: &str = "auto";
 

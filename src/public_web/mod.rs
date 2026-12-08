@@ -1,6 +1,6 @@
 mod client;
 
-pub use client::{Client, is_public, refuse_private_address};
+pub use client::{Client, refuse_private_address};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

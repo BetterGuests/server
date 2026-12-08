@@ -14,9 +14,7 @@ pub use http::{
     ProfileHandlers, get_banner, get_own_profile, get_public_profile, remove_banner,
     request_upload, save_banner,
 };
-pub use public::{
-    PublicProfile, PublicProfileService, PublicReader, PublicReview, PublicReviews, PublicStore,
-};
+pub use public::{PublicProfileService, PublicReader};
 pub use service::ProfileService;
 pub use store::PostgresProfileStore;
 

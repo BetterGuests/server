@@ -20,10 +20,7 @@ pub use http::{
     react_to_message, send_message, typing,
 };
 pub use service::{MessageService, conversation_topic};
-pub use store::{
-    PostgresMessageStore, lock_participants, require_message_in, require_participant,
-    resolve_target, select_message,
-};
+pub use store::PostgresMessageStore;
 
 pub const MESSAGE_EVENT_KIND: &str = "message";
 pub const MESSAGE_DELETED_EVENT_KIND: &str = "message_deleted";

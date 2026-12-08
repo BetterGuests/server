@@ -4,9 +4,9 @@ mod names;
 mod service;
 mod verifier;
 
-pub use clerk::{AccountSignIn, ClerkError, ClerkUsers, PublicProfile, public_name};
+pub use clerk::{ClerkUsers, PublicProfile};
 pub use layer::{Authenticator, optional_sign_in, require_sign_in};
-pub use names::{NameFetcher, NamingProvisioner};
+pub use names::NamingProvisioner;
 pub use service::{
     AccountProvisioner, AgentTokens, AuthError, AuthService, BanChecker, DeletionChecker,
     is_agent_token,

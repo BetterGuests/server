@@ -44,10 +44,6 @@ impl HttpHandler {
         self
     }
 
-    pub fn client(&self) -> &Client {
-        &self.client
-    }
-
     async fn get(&self, account: Uuid, path: &str) -> Response {
         self.client
             .forward(account, Method::GET, path, "", Bytes::new())

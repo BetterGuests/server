@@ -54,10 +54,6 @@ fn private_or_tls(raw: &str) -> Option<String> {
 }
 
 impl Config {
-    pub fn from_env() -> Result<Option<Self>, Error> {
-        Self::from_lookup(|name| std::env::var(name).unwrap_or_default())
-    }
-
     pub fn from_lookup(lookup: impl Fn(&str) -> String) -> Result<Option<Self>, Error> {
         let raw = lookup("IDENTITY_SERVICE_URL");
         let raw = raw.trim();

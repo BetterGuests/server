@@ -98,10 +98,6 @@ impl Worker {
         self
     }
 
-    pub fn wake(&self) {
-        self.wake.notify_one();
-    }
-
     pub fn waker(&self) -> impl Fn() + Send + Sync + 'static {
         let wake = self.wake.clone();
         move || wake.notify_one()

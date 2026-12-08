@@ -162,10 +162,6 @@ impl RedactionService {
         Self { store, config }
     }
 
-    pub fn enabled(&self) -> bool {
-        self.config.enabled
-    }
-
     pub async fn run_once(&self) -> Result<RedactionReport, Error> {
         let due = self
             .store

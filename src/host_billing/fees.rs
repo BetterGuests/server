@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use super::service::{detached, finish_even_if_caller_leaves, within_stripe_timeout};
 use super::{
-    Account, Charge, Error, FailedCharge, FeeResult, HostFeeReverser, HostFees, STATUS_CHARGED,
+    Account, Charge, Error, FailedCharge, FeeResult, HostFeeReverser, STATUS_CHARGED,
     STATUS_FAILED, STATUS_REVERSED, Service,
 };
 use crate::fees;
@@ -284,19 +284,6 @@ impl Service {
                 tracing::error!(error = %error, "Retry host fee refunds");
             }
         }
-    }
-}
-
-#[async_trait]
-impl HostFees for Service {
-    async fn charge(
-        &self,
-        host_id: Uuid,
-        booking_id: Uuid,
-        base_cents: i64,
-        currency: &str,
-    ) -> Result<(), Error> {
-        Service::charge(self, host_id, booking_id, base_cents, currency).await
     }
 }
 

@@ -46,10 +46,6 @@ impl PostgresStore {
             now: Utc::now,
         }
     }
-
-    pub fn pool(&self) -> &PgPool {
-        &self.pool
-    }
 }
 
 fn decoded<T>(parsed: Option<T>, column: &str) -> Result<T, sqlx::Error> {
