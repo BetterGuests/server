@@ -1,12 +1,4 @@
 -- +goose Up
--- Selfie comparison: erase face results as soon as the check is decided,
--- instead of after 3 years (00090). The score's only purpose is the
--- reviewer's decision; BIPA (740 ILCS 14/15(a)) requires destroying
--- biometric data once the purpose of collecting it is satisfied. A legal
--- hold still keeps them. Not reviewed by a lawyer.
---
--- Numbered after 00097 (progressive verification, server #33): merge #33
--- first.
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION app.identity_erase_face_scores()

@@ -1,8 +1,5 @@
 -- +goose Up
 
--- The identity provider changed from Firebase to Clerk. Clerk also issues
--- string user IDs, so the column is repurposed in place rather than adding a
--- second identity column next to it.
 ALTER TABLE app.accounts
     RENAME COLUMN firebase_uid TO clerk_user_id;
 

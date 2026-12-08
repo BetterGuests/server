@@ -1,9 +1,4 @@
 -- +goose Up
--- Legal holds: an admin can keep a session's photos from being deleted while
--- counsel or an investigation needs them. Holds are recorded and audited,
--- and only an admin can set or release one.
--- Audit retention: the worker deletes audit events past a limit, except for
--- held sessions.
 
 ALTER TABLE app.identity_sessions
     ADD COLUMN legal_hold_at     timestamptz,

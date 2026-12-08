@@ -1,8 +1,4 @@
 -- +goose Up
--- Native identity check (docs/identity/ARCHITECTURE.md). Sessions, phone
--- handoff tokens, document metadata and an audit trail. Document images live
--- in a private bucket; only their keys and capture-quality numbers are here.
--- No document fields (name, number, birth date) are stored.
 
 CREATE TABLE app.identity_sessions (
     id                uuid PRIMARY KEY,
@@ -44,7 +40,6 @@ CREATE INDEX identity_sessions_verification_id_idx ON app.identity_sessions (ver
 CREATE INDEX identity_sessions_review_queue_idx ON app.identity_sessions (submitted_at) WHERE state = 'manual_review';
 CREATE INDEX identity_sessions_open_expiry_idx ON app.identity_sessions (expires_at)
     WHERE state IN ('awaiting_document', 'document_received');
--- One open session per account, so two tabs can't race each other.
 CREATE UNIQUE INDEX identity_sessions_one_open_idx ON app.identity_sessions (account_id)
     WHERE state IN ('awaiting_document', 'document_received', 'processing', 'manual_review');
 
@@ -97,9 +92,6 @@ ALTER TABLE app.identity_documents FORCE ROW LEVEL SECURITY;
 ALTER TABLE app.identity_audit_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.identity_audit_events FORCE ROW LEVEL SECURITY;
 
--- Sessions: a person sees and moves their own session, but can never write
--- verified or revoked, a decision, or the verification record. Only an admin
--- who isn't the subject can decide.
 CREATE POLICY identity_sessions_select ON app.identity_sessions
     FOR SELECT TO __APP_ROLE__
     USING (account_id = app.current_user_id() OR app.is_admin());
@@ -173,8 +165,6 @@ CREATE POLICY identity_audit_events_select ON app.identity_audit_events
 CREATE POLICY identity_audit_events_migrator_insert ON app.identity_audit_events
     FOR INSERT TO __MIGRATOR_ROLE__ WITH CHECK (actor_id IS NULL);
 
--- A native approval writes the same identity_verifications row every other
--- check uses, so existing "passed" checks keep working.
 CREATE POLICY identity_verifications_migrator_insert_native ON app.identity_verifications
     FOR INSERT TO __MIGRATOR_ROLE__
     WITH CHECK (persona_inquiry_id LIKE 'native\_%');
@@ -243,10 +233,6 @@ END;
 $$;
 -- +goose StatementEnd
 
--- Worker: expire unfinished sessions, close reviews nobody decided within
--- the retention limit, and close every open session of a deleted account
--- (account deletion is soft, so FK cascades don't fire), so their documents
--- can be deleted.
 -- +goose StatementBegin
 CREATE FUNCTION app.identity_close_stale_sessions(review_limit interval)
 RETURNS integer
@@ -279,7 +265,6 @@ END;
 $$;
 -- +goose StatementEnd
 
--- Documents whose session is finished (decided, expired, cancelled).
 -- +goose StatementBegin
 CREATE FUNCTION app.identity_documents_to_delete(batch_size integer)
 RETURNS TABLE (document_id uuid, session_id uuid, object_key text)

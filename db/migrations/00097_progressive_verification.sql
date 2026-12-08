@@ -1,13 +1,4 @@
 -- +goose Up
--- Progressive guest verification (docs/trust/PROGRESSIVE_VERIFICATION.md).
--- Off unless the API runs with GUEST_VERIFICATION=progressive.
---
--- Every guest gives a verified mobile number and accepts the guest
--- agreement. The in-house ID check is asked for only when a booking's risk
--- calls for it. Nothing here stores a phone number, card number, license
--- data or face data: phones and Stripe card fingerprints are kept only as
--- keyed hashes (HMAC-SHA-256 with a server key), enough to notice the same
--- phone or card on several accounts, or on a banned one.
 
 CREATE TABLE app.guest_agreements (
     account_id  uuid NOT NULL REFERENCES app.accounts(id) ON DELETE CASCADE,
@@ -25,8 +16,6 @@ CREATE TABLE app.account_identifiers (
 );
 CREATE INDEX account_identifiers_lookup_idx ON app.account_identifiers (kind, value_hash);
 
--- A team decision that this account needs the ID check before its next
--- booking (after a complaint, a damage claim, or anything else).
 CREATE TABLE app.account_id_requirements (
     account_id  uuid PRIMARY KEY REFERENCES app.accounts(id) ON DELETE CASCADE,
     reason      text NOT NULL CHECK (length(reason) BETWEEN 1 AND 300),
@@ -35,10 +24,6 @@ CREATE TABLE app.account_id_requirements (
 );
 CREATE INDEX account_id_requirements_required_by_idx ON app.account_id_requirements (required_by);
 
--- A person reviewed a refused account and found the phone or card match was
--- innocent (a shared family card, a reassigned number): the account's links
--- are ignored from then on. Human review on request is what California's
--- and Colorado's automated-decision rules expect.
 CREATE TABLE app.account_link_clearances (
     account_id  uuid PRIMARY KEY REFERENCES app.accounts(id) ON DELETE CASCADE,
     reason      text NOT NULL CHECK (length(reason) BETWEEN 1 AND 300),
@@ -47,11 +32,8 @@ CREATE TABLE app.account_link_clearances (
 );
 CREATE INDEX account_link_clearances_cleared_by_idx ON app.account_link_clearances (cleared_by);
 
--- A host may require the ID check from every guest of a listing.
 ALTER TABLE app.listings ADD COLUMN require_guest_id boolean NOT NULL DEFAULT false;
 
--- What the server decided a booking needed when it was made. NULL = made
--- under the old rule (every guest verified), so existing rows are unchanged.
 ALTER TABLE app.bookings ADD COLUMN verification_level text
     CHECK (verification_level IN ('basic', 'id_check'));
 
@@ -80,17 +62,12 @@ CREATE POLICY guest_agreements_select ON app.guest_agreements
 CREATE POLICY guest_agreements_insert ON app.guest_agreements
     FOR INSERT TO __APP_ROLE__ WITH CHECK (account_id = app.current_user_id());
 
--- Identifiers: a person sees and adds only their own. The server writes the
--- hash after reading the verified phone from Clerk or the card fingerprint
--- from Stripe; the client never sends a number or a hash.
 CREATE POLICY account_identifiers_select ON app.account_identifiers
     FOR SELECT TO __APP_ROLE__ USING (account_id = app.current_user_id());
 CREATE POLICY account_identifiers_insert ON app.account_identifiers
     FOR INSERT TO __APP_ROLE__ WITH CHECK (account_id = app.current_user_id());
 CREATE POLICY account_identifiers_delete ON app.account_identifiers
     FOR DELETE TO __APP_ROLE__ USING (account_id = app.current_user_id());
--- The yes/no overlap check below runs as the table owner and must see every
--- account's hashes to compare them; it returns only booleans.
 CREATE POLICY account_identifiers_migrator_select ON app.account_identifiers
     FOR SELECT TO __MIGRATOR_ROLE__ USING (true);
 
@@ -106,10 +83,6 @@ GRANT SELECT, INSERT, DELETE ON app.guest_agreements TO __APP_ROLE__;
 GRANT SELECT, INSERT, DELETE ON app.account_identifiers TO __APP_ROLE__;
 GRANT SELECT, INSERT, DELETE ON app.account_id_requirements TO __APP_ROLE__;
 
--- Second lock, in the database: a booking made under the progressive rule
--- needs a verified phone and an accepted agreement, and one that needed the
--- ID check must carry a verification. Restrictive, so it adds to the
--- existing bookings_insert rule instead of replacing it.
 CREATE POLICY bookings_insert_progressive ON app.bookings
     AS RESTRICTIVE FOR INSERT TO __APP_ROLE__
     WITH CHECK (
@@ -118,9 +91,6 @@ CREATE POLICY bookings_insert_progressive ON app.bookings
             EXISTS (SELECT 1 FROM app.account_identifiers i
                     WHERE i.account_id = guest_id AND i.kind = 'phone')
             AND EXISTS (SELECT 1 FROM app.guest_agreements a WHERE a.account_id = guest_id)
-            -- The same "current" rule as the app (verification/store.go
-            -- passedVerification + ReverifyAfter): passed, not revoked, not
-            -- rejected on review, and under a year old.
             AND (verification_level = 'basic' OR EXISTS (
                 SELECT 1 FROM app.identity_verifications v
                 WHERE v.id = verification_id AND v.account_id = guest_id
@@ -130,9 +100,6 @@ CREATE POLICY bookings_insert_progressive ON app.bookings
         )
     );
 
--- Cross-account checks, answered only as yes/no for the caller's own
--- account (or by an admin): is one of its phones or cards also on another
--- account, and is it on a banned one? Never says whose.
 -- +goose StatementBegin
 CREATE FUNCTION app.identifier_overlap(target_account uuid)
 RETURNS TABLE (shared boolean, banned boolean)

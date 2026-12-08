@@ -1,9 +1,5 @@
 -- +goose Up
 
--- OAuth for AI agents (ChatGPT, Claude). Secrets are stored only as SHA-256 hashes.
--- These tables are read before anyone is signed in (the token endpoint), so the app
--- role gets plain access; nothing here is exposed by any user-facing query.
-
 CREATE TABLE app.oauth_clients (
     id            text PRIMARY KEY,
     name          text        NOT NULL CHECK (length(name) BETWEEN 1 AND 100),

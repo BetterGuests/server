@@ -1,7 +1,4 @@
 -- +goose Up
--- Indexes for the five foreign keys that had none (README rule 3). Without
--- them, deleting a listing scans every notification (ON DELETE CASCADE), and
--- deleting an account scans the reviewer columns below.
 CREATE INDEX notifications_listing_id_idx ON app.notifications (listing_id);
 CREATE INDEX identity_verifications_reviewed_by_idx ON app.identity_verifications (reviewed_by);
 CREATE INDEX property_proofs_reviewed_by_idx ON app.property_proofs (reviewed_by);

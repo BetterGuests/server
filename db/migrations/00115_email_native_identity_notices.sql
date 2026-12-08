@@ -1,10 +1,4 @@
 -- +goose Up
--- Email the native ID check's notices. They were only shown in the app:
---   * native_id_review: every admin, when a check is waiting for review;
---   * native_id_result: the person, once their ID is accepted or turned down.
--- (identity_in_review, "we are checking your ID", was already emailed.)
--- The result notice also stops saying a team member looked at an ID that the
--- automatic check accepted.
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION app.notifications_awaiting_email(batch_size integer)

@@ -1,17 +1,9 @@
 -- +goose Up
 
--- ============================================================
--- Accounts
--- ============================================================
-
 CREATE TABLE app.accounts (
     id          uuid PRIMARY KEY,
     created_at  timestamptz NOT NULL DEFAULT now()
 );
-
--- ============================================================
--- Amenities (static reference table)
--- ============================================================
 
 CREATE TABLE app.amenities (
     key         text PRIMARY KEY CHECK (key ~ '^[a-z0-9_]+$' AND length(key) <= 64),
@@ -20,7 +12,6 @@ CREATE TABLE app.amenities (
 );
 
 INSERT INTO app.amenities (key, title) VALUES
-    -- Outdoor / parking
     ('bbq_area', 'BBQ area'),
     ('free_parking', 'Free parking'),
     ('outdoor_kitchen', 'Outdoor kitchen'),
@@ -34,7 +25,6 @@ INSERT INTO app.amenities (key, title) VALUES
     ('hot_tub', 'Hot tub'),
     ('outdoor_pool', 'Outdoor pool'),
 
-    -- Laundry / safety
     ('washer', 'Washer'),
     ('dryer', 'Dryer'),
     ('carbon_monoxide_detector', 'Carbon monoxide detector'),
@@ -45,7 +35,6 @@ INSERT INTO app.amenities (key, title) VALUES
     ('iron', 'Iron'),
     ('laundromat_nearby', 'Laundromat nearby'),
 
-    -- Bathroom
     ('hair_dryer', 'Hair dryer'),
     ('hot_water', 'Hot water'),
     ('air_conditioning', 'Air conditioning'),
@@ -56,7 +45,6 @@ INSERT INTO app.amenities (key, title) VALUES
     ('conditioner', 'Conditioner'),
     ('shampoo', 'Shampoo'),
 
-    -- Kitchen / dining
     ('dishwasher', 'Dishwasher'),
     ('baking_sheet', 'Baking sheet'),
     ('blender', 'Blender'),
@@ -78,7 +66,6 @@ INSERT INTO app.amenities (key, title) VALUES
     ('dining_table', 'Dining table'),
     ('high_chair', 'High chair'),
 
-    -- Living / common areas
     ('board_games', 'Board games'),
     ('ceiling_fan', 'Ceiling fan'),
     ('heating', 'Heating'),
@@ -88,20 +75,14 @@ INSERT INTO app.amenities (key, title) VALUES
     ('wifi', 'Wi-Fi'),
     ('long_term_stays_allowed', 'Long-term stays allowed'),
 
-    -- Access / accessibility
     ('luggage_drop_off_allowed', 'Luggage drop-off allowed'),
     ('wheelchair_accessible', 'Wheelchair accessible'),
 
-    -- Bedroom
     ('bed_linens', 'Bed linens'),
     ('safe', 'Safe'),
     ('closet', 'Closet'),
     ('extra_pillows', 'Extra pillows'),
     ('hangers', 'Hangers');
-
--- ============================================================
--- Listings
--- ============================================================
 
 CREATE TABLE app.listings (
     id                   uuid PRIMARY KEY,
@@ -137,10 +118,6 @@ CREATE TABLE app.listings (
 CREATE INDEX listings_host_id_idx ON app.listings (host_id);
 CREATE INDEX listings_status_idx ON app.listings (status);
 
--- ============================================================
--- Listing photos
--- ============================================================
-
 CREATE TABLE app.listing_photos (
     id          uuid PRIMARY KEY,
     listing_id  uuid NOT NULL REFERENCES app.listings(id) ON DELETE CASCADE,
@@ -153,10 +130,6 @@ CREATE TABLE app.listing_photos (
 
 CREATE INDEX listing_photos_listing_id_idx ON app.listing_photos (listing_id);
 
--- ============================================================
--- Listing amenities (join table)
--- ============================================================
-
 CREATE TABLE app.listing_amenities (
     id           uuid PRIMARY KEY,
     listing_id   uuid NOT NULL REFERENCES app.listings(id) ON DELETE CASCADE,
@@ -167,10 +140,6 @@ CREATE TABLE app.listing_amenities (
 
 CREATE INDEX listing_amenities_listing_id_idx ON app.listing_amenities (listing_id);
 CREATE INDEX listing_amenities_key_idx ON app.listing_amenities (amenity_key);
-
--- ============================================================
--- Listing rules
--- ============================================================
 
 CREATE TABLE app.listing_rules (
     id          uuid PRIMARY KEY,
@@ -183,10 +152,6 @@ CREATE TABLE app.listing_rules (
 );
 
 CREATE INDEX listing_rules_listing_id_idx ON app.listing_rules (listing_id);
-
--- ============================================================
--- Bookings
--- ============================================================
 
 CREATE TABLE app.bookings (
     id            uuid PRIMARY KEY,
@@ -205,10 +170,6 @@ CREATE TABLE app.bookings (
 CREATE INDEX bookings_listing_id_idx ON app.bookings (listing_id);
 CREATE INDEX bookings_guest_id_idx ON app.bookings (guest_id);
 
--- ============================================================
--- Listing reviews
--- ============================================================
-
 CREATE TABLE app.listing_reviews (
     id          uuid PRIMARY KEY,
     listing_id  uuid NOT NULL REFERENCES app.listings(id) ON DELETE CASCADE,
@@ -223,10 +184,6 @@ CREATE TABLE app.listing_reviews (
 
 CREATE INDEX listing_reviews_listing_id_idx ON app.listing_reviews (listing_id);
 CREATE INDEX listing_reviews_guest_id_idx ON app.listing_reviews (guest_id);
-
--- ============================================================
--- Row level security
--- ============================================================
 
 ALTER TABLE app.accounts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.accounts FORCE ROW LEVEL SECURITY;
@@ -252,8 +209,6 @@ ALTER TABLE app.bookings FORCE ROW LEVEL SECURITY;
 ALTER TABLE app.listing_reviews ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.listing_reviews FORCE ROW LEVEL SECURITY;
 
--- ---- accounts -------------------------------------------------
-
 CREATE POLICY accounts_select ON app.accounts
     FOR SELECT TO __APP_ROLE__
     USING (id = app.current_user_id());
@@ -262,13 +217,9 @@ CREATE POLICY accounts_insert ON app.accounts
     FOR INSERT TO __APP_ROLE__
     WITH CHECK (id = app.current_user_id());
 
--- ---- amenities --------------------------------------------------
-
 CREATE POLICY amenities_select ON app.amenities
     FOR SELECT TO __APP_ROLE__
     USING (true);
-
--- ---- listings -----------------------------------------------------
 
 CREATE POLICY listings_select ON app.listings
     FOR SELECT TO __APP_ROLE__
@@ -289,8 +240,6 @@ CREATE POLICY listings_update ON app.listings
 CREATE POLICY listings_delete ON app.listings
     FOR DELETE TO __APP_ROLE__
     USING (host_id = app.current_user_id());
-
--- ---- listing_photos -------------------------------------------------
 
 CREATE POLICY listing_photos_select ON app.listing_photos
     FOR SELECT TO __APP_ROLE__
@@ -331,8 +280,6 @@ CREATE POLICY listing_photos_delete ON app.listing_photos
         )
     );
 
--- ---- listing_amenities ----------------------------------------------
-
 CREATE POLICY listing_amenities_select ON app.listing_amenities
     FOR SELECT TO __APP_ROLE__
     USING (
@@ -356,8 +303,6 @@ CREATE POLICY listing_amenities_delete ON app.listing_amenities
             WHERE l.id = listing_id AND l.host_id = app.current_user_id()
         )
     );
-
--- ---- listing_rules ---------------------------------------------------
 
 CREATE POLICY listing_rules_select ON app.listing_rules
     FOR SELECT TO __APP_ROLE__
@@ -398,8 +343,6 @@ CREATE POLICY listing_rules_delete ON app.listing_rules
         )
     );
 
--- ---- bookings ------------------------------------------------------
-
 CREATE POLICY bookings_select ON app.bookings
     FOR SELECT TO __APP_ROLE__
     USING (
@@ -437,8 +380,6 @@ CREATE POLICY bookings_update_host ON app.bookings
         )
     );
 
--- ---- listing_reviews ------------------------------------------------
-
 CREATE POLICY reviews_select ON app.listing_reviews
     FOR SELECT TO __APP_ROLE__
     USING (
@@ -467,10 +408,6 @@ CREATE POLICY reviews_update ON app.listing_reviews
 CREATE POLICY reviews_delete ON app.listing_reviews
     FOR DELETE TO __APP_ROLE__
     USING (guest_id = app.current_user_id());
-
--- ============================================================
--- Grants
--- ============================================================
 
 GRANT SELECT, INSERT ON app.accounts TO __APP_ROLE__;
 GRANT SELECT ON app.amenities TO __APP_ROLE__;

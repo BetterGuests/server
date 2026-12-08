@@ -1,7 +1,4 @@
 -- +goose Up
--- Sessions stuck in processing (the service stopped between submit and
--- recording the result) go to manual review after 15 minutes instead of
--- waiting for the review limit.
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION app.identity_close_stale_sessions(review_limit interval)
@@ -22,8 +19,6 @@ BEGIN
     WHERE state IN ('manual_review', 'processing') AND submitted_at <= now() - least(review_limit, interval '90 days');
     GET DIAGNOSTICS closed = ROW_COUNT;
     expired := expired + closed;
-    -- A session left in processing (the service stopped mid-check) goes to a
-    -- person after 15 minutes. Never to verified; fail closed.
     UPDATE app.identity_sessions
     SET state = 'manual_review',
         review_reasons = (SELECT array_agg(DISTINCT r) FROM unnest(review_reasons || ARRAY['processing_error']) r),

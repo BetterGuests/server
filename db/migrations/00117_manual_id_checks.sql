@@ -1,10 +1,5 @@
 -- +goose Up
 
--- New Hampshire and Rhode Island law limits recording driver's licenses, so
--- the ID check asks residents for a passport (internal/identity/barcode_law.go).
--- A resident without one can ask for a manual check: a short live video call
--- where a team member looks at the license and records nothing about it. This
--- table holds only the request and who marked it verified; no ID data.
 CREATE TABLE app.manual_id_checks (
     account_id   uuid PRIMARY KEY REFERENCES app.accounts(id),
     issuer       text NOT NULL CHECK (issuer IN ('NH', 'RI')),

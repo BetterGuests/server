@@ -1,8 +1,4 @@
 -- +goose Up
--- These update policies checked only the owner column, so an owner could
--- point a row at something they don't own by changing its key or copied
--- columns (for example, move an arrival guide onto another host's listing).
--- Each WITH CHECK now repeats the source check its insert policy already has.
 
 DROP POLICY listing_arrival_guides_update ON app.listing_arrival_guides;
 CREATE POLICY listing_arrival_guides_update ON app.listing_arrival_guides

@@ -6,7 +6,8 @@ connect their BetterGuests account through OAuth.
 
 ## Turn it on
 
-Set on the server (both are required, otherwise `/mcp` and `/oauth/*` stay off):
+`/mcp` and `/oauth/*` stay off unless `API_PUBLIC_URL` and `APP_WEB_URL` are both set. With
+both set, the server does not start without an `AGENT_CONFIRM_SECRET` of at least 32 characters.
 
 | Variable | Meaning |
 | --- | --- |

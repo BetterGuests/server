@@ -1,11 +1,4 @@
 -- +goose Up
--- Notices for the native ID check, in the same style as the vendor ones:
---   * the person, when their check goes to a reviewer (identity_in_review);
---   * every admin except the subject, so checks don't wait unseen
---     (native_id_review, links to /admin/identity);
---   * the person, after a decision (native_id_result).
--- Each notice has an event key, so it's sent once. Only recent sessions are
--- considered, so turning this on doesn't flood old accounts.
 
 ALTER TABLE app.notifications
     DROP CONSTRAINT notifications_subject,

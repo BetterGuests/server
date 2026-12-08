@@ -1,9 +1,4 @@
 -- +goose Up
--- payments and booking_task_submissions copy guest_id (and payments host_id)
--- from the booking, but their policies only checked guest_id = current user.
--- A signed-in account could write a payment or chore photo row for someone
--- else's booking, naming any host. Tie the copied columns to the booking: the
--- guest must be the booking's guest and the host the listing's host.
 
 -- +goose StatementBegin
 CREATE FUNCTION app.is_booking_party(target_booking uuid, target_guest uuid, target_host uuid)

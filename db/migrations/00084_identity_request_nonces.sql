@@ -1,7 +1,4 @@
 -- +goose Up
--- Replay protection for signed calls to the identity-verification service
--- that holds across replicas: each request nonce is recorded once here.
--- The service reaches the table only through the two functions below.
 
 CREATE TABLE app.identity_request_nonces (
     nonce    text PRIMARY KEY CHECK (length(nonce) BETWEEN 1 AND 64),
@@ -12,8 +9,6 @@ CREATE INDEX identity_request_nonces_seen_at_idx ON app.identity_request_nonces 
 ALTER TABLE app.identity_request_nonces ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.identity_request_nonces FORCE ROW LEVEL SECURITY;
 
--- The API role gets no direct access (every table needs an app policy, so
--- this one is an explicit deny).
 CREATE POLICY identity_request_nonces_none ON app.identity_request_nonces
     FOR SELECT TO __APP_ROLE__ USING (false);
 CREATE POLICY identity_request_nonces_migrator ON app.identity_request_nonces
