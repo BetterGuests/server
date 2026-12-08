@@ -877,13 +877,16 @@ async fn opening_someone_elses_chat_announces_nothing() {
 }
 
 #[tokio::test]
-async fn send_blocks_contact_details_from_the_host_only() {
+async fn send_blocks_contact_details_from_both_sides() {
     let people = pair();
     for (sender, text, blocked) in [
         (people.host_id, "Text me at 865-555-1234", true),
         (people.host_id, "Venmo me", true),
         (people.host_id, "The code is 4821", false),
-        (people.guest_id, "I am on 865-555-1234", false),
+        (people.guest_id, "I am on 865-555-1234", true),
+        (people.guest_id, "480-826-2272", true),
+        (people.guest_id, "48982622727", true),
+        (people.guest_id, "Check-in is at 4:00 PM", false),
     ] {
         let setup = setup(with_participants(people));
         let outcome = setup.service.send(sender, Uuid::new_v4(), body(text)).await;
@@ -919,7 +922,7 @@ async fn send_blocks_the_last_piece_of_a_split_number() {
 }
 
 #[tokio::test]
-async fn typing_hides_a_host_number_from_the_guest() {
+async fn typing_hides_a_number_from_the_other_side() {
     let people = pair();
     let setup = setup(with_participants(people));
     setup

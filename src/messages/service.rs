@@ -269,10 +269,7 @@ impl MessageService {
         conversation_id: Uuid,
         body: &str,
     ) -> Result<(), Error> {
-        let participants = self.membership(actor_id, conversation_id).await?;
-        if participants.host_id != actor_id {
-            return Ok(());
-        }
+        self.membership(actor_id, conversation_id).await?;
         if contact_info::found(body) {
             return Err(Error::ContactDetails);
         }
@@ -374,7 +371,7 @@ impl MessageService {
             return Ok(());
         };
         let (role, counterparty, _) = sides(participants, actor_id);
-        if role == Role::Host && contact_info::leaks_while_typing(&draft) {
+        if contact_info::leaks_while_typing(&draft) {
             draft.clear();
         }
         let event = Event::Typing(TypingEvent {

@@ -16,7 +16,7 @@ const SPELLED_DOT: &str =
     r"(?:(?-u:\s)*[\(\[\{](?-u:\s)*dot(?-u:\s)*[\)\]\}](?-u:\s)*|(?-u:\s)+dot(?-u:\s)+)";
 const SPELLED_AT: &str =
     r"(?:(?-u:\s)*@(?-u:\s)*|(?-u:\s)*[\(\[\{](?-u:\s)*at(?-u:\s)*[\)\]\}](?-u:\s)*)";
-const LINK_ENDING: &str = "(?:com|net|org|io|co|app|info|biz|ly|gg|rentals|vacations)";
+const LINK_ENDING: &str = "(?:com|net|org|io|co|app|info|biz|ly|gg|rentals|vacations|us|me|ca|uk|xyz|travel|stay|homes|villas|site|online|dev|page|link|club|vip|fun|cc|tv)";
 
 fn compiled(source: String) -> Regex {
     Regex::new(&source).expect("contact pattern")
@@ -56,7 +56,7 @@ static OWN_LINK: LazyLock<Regex> = LazyLock::new(|| {
 static CONTACT_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
         format!(r"[a-z0-9._%+\-]+{SPELLED_AT}[a-z0-9\-]+(?:\.|{SPELLED_DOT})[a-z]{{2,}}"),
-        r"(?-u:\b)(?:g-?mail|yahoo|hotmail|icloud|aol|proton ?mail)(?-u:\b)".into(),
+        r"(?-u:\b)(?:g-?mail|yahoo|hotmail|outlook|icloud|aol|msn|gmx|zoho|yandex|comcast|proton ?mail)(?-u:\b)".into(),
         r"(?-u:\b)(?:https?://|www\.)[^\t\n\f\r ]+".into(),
         format!(r"(?-u:\b)[a-z0-9\-]+(?:\.|{SPELLED_DOT}){LINK_ENDING}(?-u:\b)"),
         r"(?-u:\b)(?:wa|t|m)\.me(?-u:\b)".into(),
@@ -72,8 +72,8 @@ static OFF_PLATFORM_NAMES: LazyLock<Regex> = LazyLock::new(|| {
     compiled(
         concat!(
             r"(?-u:\b)(?:venmo|zelle|pay ?pal|cash ?app|apple ?pay|google ?pay|western union|money ?gram|wire transfer|bitcoin|crypto|",
-            r"whats ?app|telegram|instagram|(?:on|my) insta|insta:|facebook|snap ?chat|tik ?tok|we ?chat|face ?time|",
-            r"air ?bnb|vrbo|furnished ?finder)(?-u:\b)",
+            r"whats ?app|telegram|signal app|(?:on|my) signal|discord|viber|skype|kik|line app|linkedin|twitter|instagram|(?:on|my) (?:insta|ig|snap|fb|tt)|insta:|facebook|snap ?chat|tik ?tok|we ?chat|face ?time|",
+            r"air ?bnb|vrbo|booking\.com|expedia|furnished ?finder)(?-u:\b)",
         )
         .into(),
     )
