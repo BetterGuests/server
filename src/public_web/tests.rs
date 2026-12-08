@@ -1,3 +1,4 @@
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use super::*;
@@ -15,14 +16,14 @@ fn requests_never_reach_private_addresses() {
         "0.0.0.0:443",
         "224.0.0.1:443",
         "[fe80::1]:443",
-        "not an address",
     ] {
-        assert!(
-            refuse_private_address(address).is_err(),
-            "{address} was allowed"
-        );
+        let target: SocketAddr = address.parse().unwrap();
+        assert!(!is_public(target.ip()), "{address} was allowed");
     }
-    refuse_private_address("93.184.216.34:443").expect("public address refused");
+    assert!(
+        is_public("93.184.216.34".parse().unwrap()),
+        "public address refused"
+    );
 }
 
 #[tokio::test]

@@ -63,4 +63,3 @@ zune-jpeg = "0.5"
 http-body-util = "0.1.5"
 sentry = { version = "0.49.6", default-features = false, features = ["test"] }
 tokio-tungstenite = "0.29"
-tower = "0.5.3"

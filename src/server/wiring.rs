@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::anyhow;
 use sqlx::PgPool;
@@ -73,8 +72,6 @@ use crate::wishlists::{PostgresWishlistStore, WishlistService};
 
 pub type Lookup<'a> = &'a dyn Fn(&str) -> String;
 
-const PHOTO_DOWNLOAD_DEADLINE: Duration = Duration::from_secs(30);
-const CALENDAR_FETCH_DEADLINE: Duration = Duration::from_secs(10);
 const GUEST_VERIFICATION_VARIABLE: &str = "GUEST_VERIFICATION";
 const TRUST_HASH_KEY_VARIABLE: &str = "TRUST_HASH_KEY";
 const MINIMUM_AGENT_SECRET_BYTES: usize = 32;
@@ -195,7 +192,7 @@ fn property_import(
             sources.insert(app.provider.clone(), source.clone());
         }
     }
-    let photos = pms::WebPhotoFetcher::new(public_web::Client::new(PHOTO_DOWNLOAD_DEADLINE)?);
+    let photos = pms::WebPhotoFetcher::new(public_web::Client::new(pms::PHOTO_DOWNLOAD_DEADLINE)?);
     let importer =
         pms::ImportService::new(sources, listing_store, listing_service, Arc::new(photos))
             .with_sign_ins(sign_ins.clone())
@@ -455,7 +452,7 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     let calendar_service = Arc::new(CalendarService::new(
         Arc::new(PostgresCalendarStore::new(pool.clone())),
         Arc::new(calendars::WebFetcher::new(public_web::Client::new(
-            CALENDAR_FETCH_DEADLINE,
+            calendars::CALENDAR_FETCH_DEADLINE,
         )?)),
     ));
 

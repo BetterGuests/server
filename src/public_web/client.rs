@@ -37,13 +37,6 @@ pub fn is_public(address: IpAddr) -> bool {
     }
 }
 
-pub fn refuse_private_address(address: &str) -> Result<(), Error> {
-    match address.parse::<SocketAddr>() {
-        Ok(target) if is_public(target.ip()) => Ok(()),
-        _ => Err(Error::PrivateAddress),
-    }
-}
-
 fn refuse_private_literal(url: &Url) -> Result<(), Error> {
     let literal = match url.host() {
         Some(Host::Ipv4(address)) => IpAddr::V4(address),
