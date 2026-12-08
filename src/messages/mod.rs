@@ -1,4 +1,5 @@
 mod http;
+mod images;
 mod service;
 mod store;
 
@@ -17,8 +18,9 @@ pub(crate) use http::query_values;
 pub use http::{
     MessageApi, TypingReceiver, delete_conversation, delete_message, get_conversation,
     list_conversations, list_messages, mark_read, open_conversation, pin_conversation,
-    react_to_message, send_message, typing,
+    react_to_message, request_image_upload, send_message, typing,
 };
+pub use images::{ChatImages, ImageUpload};
 pub use service::{MessageService, conversation_topic};
 pub use store::PostgresMessageStore;
 
@@ -64,6 +66,12 @@ pub struct Message {
     pub private: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub details: String,
+    #[serde(skip)]
+    pub image_key: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub image_url: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub sticker: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -84,6 +92,8 @@ pub struct Draft {
     pub id: Uuid,
     pub body: String,
     pub reply_to_id: Uuid,
+    pub image_key: String,
+    pub sticker: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -208,6 +218,12 @@ pub enum Error {
     InvalidReaction(String),
     #[error("stay still open")]
     StayStillOpen,
+    #[error("photo refused: {0}")]
+    ImageRefused(String),
+    #[error("photos are turned off")]
+    ImagesOff,
+    #[error("chat photo storage: {0}")]
+    ImageStorage(BoxError),
     #[error("contact details are not allowed")]
     ContactDetails,
     #[error("open private messages: {0}")]
@@ -258,7 +274,7 @@ pub trait Store: Send + Sync {
         actor_id: Uuid,
         conversation_id: Uuid,
         message_id: Uuid,
-    ) -> Result<Participants, Error>;
+    ) -> Result<(Participants, String), Error>;
     #[allow(clippy::too_many_arguments)]
     async fn toggle_reaction(
         &self,
@@ -367,6 +383,13 @@ pub trait Typist: Send + Sync {
 
 #[async_trait]
 pub trait Sender: Typist {
+    async fn image_upload(
+        &self,
+        actor_id: Uuid,
+        conversation_id: Uuid,
+        content_type: &str,
+        size_bytes: i64,
+    ) -> Result<ImageUpload, Error>;
     async fn send(
         &self,
         actor_id: Uuid,

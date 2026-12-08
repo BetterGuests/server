@@ -97,12 +97,12 @@ impl Store for StoreStub {
         Ok((inserted, state.participants, !state.insert_exists))
     }
 
-    async fn delete(&self, _: Uuid, _: Uuid, _: Uuid) -> Result<Participants, Error> {
+    async fn delete(&self, _: Uuid, _: Uuid, _: Uuid) -> Result<(Participants, String), Error> {
         let state = self.0.lock().unwrap();
         if state.delete_refused {
             return Err(Error::MessageNotFound);
         }
-        Ok(state.participants)
+        Ok((state.participants, String::new()))
     }
 
     async fn toggle_reaction(

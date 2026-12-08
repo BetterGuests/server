@@ -7,11 +7,12 @@ use chrono::{DateTime, TimeDelta, Utc};
 use uuid::Uuid;
 
 use super::{
-    DEFAULT_PAGE_SIZE, Draft, Error, Event, FocusTracker, Inbox, MAX_BODY_RUNES, MAX_PAGE_SIZE,
-    MESSAGE_DELETED_EVENT_KIND, MESSAGE_EVENT_KIND, Message, MessageDeletedEvent, MessageEvent,
-    MessagePage, OpenTarget, Opener, PRESENCE_EVENT_KIND, PREVIEW_RUNES, Participants,
-    PresenceEvent, PrivateBodies, Publisher, REACTIONS_EVENT_KIND, Reaction, ReactionsEvent, Role,
-    Sender, Store, Summary, TYPING_EVENT_KIND, TypingEvent, TypingUpdate, Typist,
+    ChatImages, DEFAULT_PAGE_SIZE, Draft, Error, Event, FocusTracker, ImageUpload, Inbox,
+    MAX_BODY_RUNES, MAX_PAGE_SIZE, MESSAGE_DELETED_EVENT_KIND, MESSAGE_EVENT_KIND, Message,
+    MessageDeletedEvent, MessageEvent, MessagePage, OpenTarget, Opener, PRESENCE_EVENT_KIND,
+    PREVIEW_RUNES, Participants, PresenceEvent, PrivateBodies, Publisher, REACTIONS_EVENT_KIND,
+    Reaction, ReactionsEvent, Role, Sender, Store, Summary, TYPING_EVENT_KIND, TypingEvent,
+    TypingUpdate, Typist,
 };
 use crate::contact_info;
 use crate::realtime::FocusListener;
@@ -25,6 +26,9 @@ const SPLIT_NUMBER_LOOKBACK: i64 = 10;
 const SPLIT_NUMBER_WINDOW: TimeDelta = TimeDelta::minutes(15);
 const MISSING_TARGET_MESSAGE: &str = "booking_id or listing_id is required";
 const REACTION_EMOJI: [&str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+const STICKERS: [&str; 8] = [
+    "wave", "laugh", "jump", "shrug", "worry", "joy", "point", "hat_tip",
+];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct TypistKey {
@@ -52,6 +56,7 @@ pub struct MessageService {
     publisher: Option<Arc<dyn Publisher>>,
     focus: Option<Arc<dyn FocusTracker>>,
     private: Option<Arc<dyn PrivateBodies>>,
+    images: Option<ChatImages>,
     now: Clock,
     typing: Mutex<HashMap<TypistKey, TypingSeen>>,
 }
@@ -79,6 +84,7 @@ impl MessageService {
             publisher: None,
             focus: None,
             private: None,
+            images: None,
             now: Arc::new(Utc::now),
             typing: Mutex::new(HashMap::new()),
         }
@@ -96,6 +102,11 @@ impl MessageService {
 
     pub fn with_private_bodies(mut self, private: Arc<dyn PrivateBodies>) -> Self {
         self.private = Some(private);
+        self
+    }
+
+    pub fn with_images(mut self, images: ChatImages) -> Self {
+        self.images = Some(images);
         self
     }
 
@@ -149,6 +160,9 @@ impl MessageService {
         let has_more = fetched.len() > kept;
         fetched.truncate(kept);
         self.unseal(actor_id, &mut fetched).await?;
+        for message in &mut fetched {
+            self.sign_image(message).await?;
+        }
         fetched.reverse();
         Ok(MessagePage {
             messages: fetched,
@@ -184,16 +198,36 @@ impl MessageService {
         conversation_id: Uuid,
         mut draft: Draft,
     ) -> Result<Message, Error> {
-        draft.body = clean_body(&draft.body)?;
-        self.keep_on_platform(actor_id, conversation_id, &draft.body)
-            .await?;
+        draft.body = clean_body(&draft)?;
+        if !draft.sticker.is_empty() && !STICKERS.contains(&draft.sticker.as_str()) {
+            return Err(Error::InvalidMessage(
+                "that sticker does not exist".to_owned(),
+            ));
+        }
+        if !draft.body.is_empty() {
+            self.keep_on_platform(actor_id, conversation_id, &draft.body)
+                .await?;
+        }
+        if !draft.image_key.is_empty() {
+            let images = self.images.as_ref().ok_or(Error::ImagesOff)?;
+            let participants = self.membership(actor_id, conversation_id).await?;
+            draft.image_key = images
+                .check(
+                    conversation_id,
+                    actor_id,
+                    &draft.image_key,
+                    participants.host_id == actor_id,
+                )
+                .await?;
+        }
         if draft.id.is_nil() {
             draft.id = Uuid::new_v4();
         }
-        let (message, participants, created) = self
+        let (mut message, participants, created) = self
             .store
             .insert(actor_id, conversation_id, &draft, self.now())
             .await?;
+        self.sign_image(&mut message).await?;
         if created {
             self.forget_typing(actor_id, conversation_id);
             let event = Event::Message(Box::new(MessageEvent {
@@ -203,6 +237,30 @@ impl MessageService {
             self.publish_to_both(participants, MESSAGE_EVENT_KIND, &event);
         }
         Ok(message)
+    }
+
+    async fn sign_image(&self, message: &mut Message) -> Result<(), Error> {
+        if message.image_key.is_empty() {
+            return Ok(());
+        }
+        if let Some(images) = &self.images {
+            message.image_url = images.url(&message.image_key).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn image_upload(
+        &self,
+        actor_id: Uuid,
+        conversation_id: Uuid,
+        content_type: &str,
+        size_bytes: i64,
+    ) -> Result<ImageUpload, Error> {
+        let images = self.images.as_ref().ok_or(Error::ImagesOff)?;
+        self.membership(actor_id, conversation_id).await?;
+        images
+            .upload(conversation_id, actor_id, content_type, size_bytes)
+            .await
     }
 
     async fn keep_on_platform(
@@ -238,10 +296,13 @@ impl MessageService {
         conversation_id: Uuid,
         message_id: Uuid,
     ) -> Result<(), Error> {
-        let participants = self
+        let (participants, image_key) = self
             .store
             .delete(actor_id, conversation_id, message_id)
             .await?;
+        if let Some(images) = self.images.as_ref().filter(|_| !image_key.is_empty()) {
+            images.discard(&image_key).await;
+        }
         let event = Event::MessageDeleted(MessageDeletedEvent {
             conversation_id,
             message_id,
@@ -433,9 +494,10 @@ fn clean_draft(draft: String) -> String {
     }
 }
 
-fn clean_body(body: &str) -> Result<String, Error> {
-    let body = body.trim();
-    if body.is_empty() {
+fn clean_body(draft: &Draft) -> Result<String, Error> {
+    let body = draft.body.trim();
+    let attached = !draft.image_key.is_empty() || !draft.sticker.is_empty();
+    if body.is_empty() && !attached {
         return Err(Error::InvalidMessage(
             "a message cannot be empty".to_owned(),
         ));
@@ -460,6 +522,16 @@ pub(super) fn preview(body: &str) -> &str {
     match body.char_indices().nth(PREVIEW_RUNES) {
         Some((end, _)) => &body[..end],
         None => body,
+    }
+}
+
+pub(super) fn draft_preview(draft: &Draft) -> &str {
+    if !draft.body.is_empty() {
+        preview(&draft.body)
+    } else if draft.sticker.is_empty() {
+        "Photo"
+    } else {
+        "Sticker"
     }
 }
 
@@ -550,6 +622,17 @@ impl Typist for MessageService {
 
 #[async_trait]
 impl Sender for MessageService {
+    async fn image_upload(
+        &self,
+        actor_id: Uuid,
+        conversation_id: Uuid,
+        content_type: &str,
+        size_bytes: i64,
+    ) -> Result<ImageUpload, Error> {
+        MessageService::image_upload(self, actor_id, conversation_id, content_type, size_bytes)
+            .await
+    }
+
     async fn send(
         &self,
         actor_id: Uuid,

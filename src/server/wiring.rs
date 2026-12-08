@@ -35,7 +35,9 @@ use crate::listings::{
     self, ListingApi, ListingService, PostgresListingStore, PublicListingService, PurgeJob,
 };
 use crate::manual_id::{ManualIdService, PostgresManualIdStore};
-use crate::messages::{self, MessageApi, MessageService, PostgresMessageStore, TypingReceiver};
+use crate::messages::{
+    self, ChatImages, MessageApi, MessageService, PostgresMessageStore, TypingReceiver,
+};
 use crate::nearby::{self, NearbyService};
 use crate::notifications::{
     AccountEmails, EmailPreferenceService, JourneyService, MailService, NotificationApi,
@@ -332,12 +334,20 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     );
     journey.with_automatic_messages(auto_messages.clone());
 
-    let message_service = Arc::new(
+    let mut message_service =
         MessageService::new(Arc::new(PostgresMessageStore::new(pool.clone())))
             .with_publisher(realtime.clone())
             .with_private_bodies(auto_messages.clone())
-            .with_focus(realtime.clone()),
-    );
+            .with_focus(realtime.clone());
+    let chat_storage =
+        photo_storage(lookup).map_err(|error| anyhow!("photo storage configuration: {error:#}"))?;
+    if let (Some(storage), Some(config)) = (chat_storage, screening::config_from_lookup(lookup)) {
+        message_service = message_service.with_images(ChatImages::new(
+            storage,
+            Arc::new(ScreeningService::new(&config)),
+        ));
+    }
+    let message_service = Arc::new(message_service);
     realtime.with_focus_listener(message_service.clone());
 
     let stripe_key = lookup("STRIPE_SECRET_KEY").trim().to_owned();

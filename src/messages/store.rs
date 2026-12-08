@@ -6,7 +6,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
-use super::service::preview;
+use super::service::draft_preview;
 use super::{
     Draft, Error, MAX_LISTED_THREADS, Message, OpenTarget, PREVIEW_RUNES, Participants, Reaction,
     Reply, Role, Stay, Store, Summary,
@@ -73,11 +73,11 @@ macro_rules! message_columns {
 	m.body, m.created_at, m.booking_id,
 	r.id,
 	CASE WHEN r.id IS NULL THEN NULL WHEN r.sender_id IS NULL THEN 'system' WHEN r.sender_id = c.host_id THEN 'host' ELSE 'guest' END,
-	left(r.body, 200),
+	CASE WHEN r.body = '' THEN CASE WHEN r.sticker IS NULL THEN 'Photo' ELSE 'Sticker' END ELSE left(r.body, 200) END,
 	ARRAY(SELECT x.emoji FROM app.message_reactions x WHERE x.message_id = m.id ORDER BY x.created_at, x.id),
 	ARRAY(SELECT CASE WHEN x.account_id = c.host_id THEN 'host' ELSE 'guest' END
 	      FROM app.message_reactions x WHERE x.message_id = m.id ORDER BY x.created_at, x.id),
-	m.automatic, m.private"
+	m.automatic, m.private, COALESCE(m.image_key, ''), COALESCE(m.sticker, '')"
     };
 }
 
@@ -355,6 +355,9 @@ fn scan_message(row: &PgRow) -> Result<Message, sqlx::Error> {
         automatic: row.try_get(12)?,
         private: row.try_get(13)?,
         details: String::new(),
+        image_key: row.try_get(14)?,
+        image_url: String::new(),
+        sticker: row.try_get(15)?,
     })
 }
 
@@ -528,9 +531,9 @@ impl Store for PostgresMessageStore {
             require_message_in(&mut tx, conversation_id, reply_to).await?;
         }
         let inserted = sqlx::query(
-            "INSERT INTO app.messages (id, conversation_id, sender_id, body, created_at, reply_to_id)
-			 VALUES ($1, $2, $3, $4, $5, $6)
-			 ON CONFLICT (id) DO NOTHING",
+            "INSERT INTO app.messages (id, conversation_id, sender_id, body, created_at, reply_to_id, image_key, sticker)
+			 VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8, ''))
+			 ON CONFLICT DO NOTHING",
         )
         .bind(draft.id)
         .bind(conversation_id)
@@ -538,6 +541,8 @@ impl Store for PostgresMessageStore {
         .bind(&draft.body)
         .bind(now)
         .bind(reply_to)
+        .bind(&draft.image_key)
+        .bind(&draft.sticker)
         .execute(&mut *tx)
         .await
         .map_err(failed("insert message"))?;
@@ -546,7 +551,7 @@ impl Store for PostgresMessageStore {
             sqlx::query(update)
                 .bind(conversation_id)
                 .bind(now)
-                .bind(preview(&draft.body))
+                .bind(draft_preview(draft))
                 .execute(&mut *tx)
                 .await
                 .map_err(failed("update conversation"))?;
@@ -566,26 +571,27 @@ impl Store for PostgresMessageStore {
         actor_id: Uuid,
         conversation_id: Uuid,
         message_id: Uuid,
-    ) -> Result<Participants, Error> {
+    ) -> Result<(Participants, String), Error> {
         let mut tx = db::user_tx(&self.pool, actor_id).await?;
         let participants = lock_participants(&mut tx, actor_id, conversation_id).await?;
         let deleted = sqlx::query(
-            "DELETE FROM app.messages WHERE id = $1 AND conversation_id = $2 AND sender_id = $3",
+            "DELETE FROM app.messages WHERE id = $1 AND conversation_id = $2 AND sender_id = $3
+			 RETURNING COALESCE(image_key, '')",
         )
         .bind(message_id)
         .bind(conversation_id)
         .bind(actor_id)
-        .execute(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await
-        .map_err(failed("delete message"))?;
-        if deleted.rows_affected() == 0 {
-            return Err(Error::MessageNotFound);
-        }
+        .map_err(failed("delete message"))?
+        .ok_or(Error::MessageNotFound)?;
+        let image_key: String = deleted.try_get(0).map_err(failed("delete message"))?;
         sqlx::query(
             "UPDATE app.conversations c
 			 SET last_message_at = latest.created_at, last_message_preview = left(latest.body, $2)
 			 FROM (SELECT max(created_at) AS created_at,
-			              (array_agg(body ORDER BY created_at DESC, id DESC))[1] AS body
+			              (array_agg(CASE WHEN body <> '' THEN body WHEN sticker IS NULL THEN 'Photo' ELSE 'Sticker' END
+			                        ORDER BY created_at DESC, id DESC))[1] AS body
 			       FROM app.messages WHERE conversation_id = $1) latest
 			 WHERE c.id = $1",
         )
@@ -595,7 +601,7 @@ impl Store for PostgresMessageStore {
         .await
         .map_err(failed("refresh conversation preview"))?;
         tx.commit().await?;
-        Ok(participants)
+        Ok((participants, image_key))
     }
 
     async fn toggle_reaction(

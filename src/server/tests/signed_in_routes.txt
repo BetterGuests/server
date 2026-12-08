@@ -99,6 +99,7 @@ POST /api/v1/bookings/{booking_id}/report
 POST /api/v1/compliance/age
 POST /api/v1/compliance/consents
 POST /api/v1/conversations
+POST /api/v1/conversations/{conversation_id}/images
 POST /api/v1/conversations/{conversation_id}/messages
 POST /api/v1/conversations/{conversation_id}/messages/{message_id}/reactions
 POST /api/v1/conversations/{conversation_id}/read

@@ -145,6 +145,14 @@ impl Typist for Stub {
 
 #[async_trait]
 impl Sender for Stub {
+    async fn image_upload(&self, _: Uuid, _: Uuid, _: &str, _: i64) -> Result<ImageUpload, Error> {
+        self.failure.check()?;
+        Ok(ImageUpload {
+            upload_url: "https://storage.example/put".to_owned(),
+            image_key: "messages/a/b/c.upload".to_owned(),
+        })
+    }
+
     async fn send(&self, _: Uuid, _: Uuid, draft: Draft) -> Result<Message, Error> {
         self.calls().draft = Some(draft);
         self.failure.check()?;
