@@ -20,14 +20,19 @@ impl PostgresNotificationStore {
         Self { pool }
     }
 
-    async fn member_emails(&self, limit: i32) -> Result<Vec<PendingEmail>, Error> {
+    async fn member_emails(
+        &self,
+        limit: i32,
+        include_categorized: bool,
+    ) -> Result<Vec<PendingEmail>, Error> {
         sqlx::query(
             "SELECT email_id, account_id, COALESCE(booking_id, '00000000-0000-0000-0000-000000000000'::uuid),
 		        COALESCE(conversation_id, '00000000-0000-0000-0000-000000000000'::uuid), kind, title, body, category,
 		        COALESCE(unsubscribe_token, '00000000-0000-0000-0000-000000000000'::uuid), as_host
-		 FROM app.member_emails_awaiting($1)",
+		 FROM app.member_emails_awaiting($1, $2)",
         )
         .bind(limit)
+        .bind(include_categorized)
         .fetch_all(&self.pool)
         .await
         .map_err(|error| Error::Database("query waiting member email", error))?
@@ -353,7 +358,11 @@ impl TeamAlertQueue for PostgresNotificationStore {
 
 #[async_trait]
 impl EmailQueue for PostgresNotificationStore {
-    async fn awaiting_email(&self, limit: i32) -> Result<Vec<PendingEmail>, Error> {
+    async fn awaiting_email(
+        &self,
+        limit: i32,
+        include_categorized: bool,
+    ) -> Result<Vec<PendingEmail>, Error> {
         let mut waiting: Vec<PendingEmail> = sqlx::query(
             "SELECT notification_id, account_id, COALESCE(booking_id, '00000000-0000-0000-0000-000000000000'::uuid),
 		        kind, title, body, for_team, COALESCE(team_email, '')
@@ -367,7 +376,7 @@ impl EmailQueue for PostgresNotificationStore {
         .map(safety_email)
         .collect::<Result<_, _>>()
         .map_err(|error| Error::Database("read waiting email", error))?;
-        waiting.extend(self.member_emails(limit).await?);
+        waiting.extend(self.member_emails(limit, include_categorized).await?);
         Ok(waiting)
     }
 

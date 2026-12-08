@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use tokio::time::{MissedTickBehavior, interval};
+use uuid::Uuid;
 
 use super::*;
 
@@ -96,12 +97,14 @@ impl Service {
                 Ok(result) => result,
                 Err(error) => {
                     tracing::warn!(%proof_id, %error, "document scan will retry");
+                    self.postpone(proof_id).await;
                     continue;
                 }
             };
             match self.store.record(&result).await {
                 Err(error) => {
                     tracing::error!(%proof_id, %error, "document scan not recorded and will retry");
+                    self.postpone(proof_id).await;
                     continue;
                 }
                 Ok(true) => tracing::info!(%proof_id, "property proof approved automatically"),
@@ -110,6 +113,12 @@ impl Service {
             scanned += 1;
         }
         Ok(scanned)
+    }
+
+    async fn postpone(&self, proof_id: Uuid) {
+        if let Err(error) = self.store.record_failure(proof_id).await {
+            tracing::error!(%proof_id, %error, "failed document scan not postponed");
+        }
     }
 
     async fn run_cycle(&self) {

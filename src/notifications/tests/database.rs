@@ -114,7 +114,7 @@ async fn an_unread_message_is_emailed_once_and_stops_after_unsubscribing() {
     let store = PostgresNotificationStore::new(pool.clone());
     let waiting = async || -> Vec<PendingEmail> {
         store
-            .awaiting_email(200)
+            .awaiting_email(200, true)
             .await
             .expect("awaiting email")
             .into_iter()
@@ -270,4 +270,49 @@ async fn picks_follow_only_opted_in_searches() {
             .expect("count interests");
     assert!(!preferences.picks);
     assert_eq!(kept, 0);
+}
+
+#[tokio::test]
+async fn emails_that_cannot_be_sent_do_not_take_a_place_in_the_batch() {
+    let (Some(pool), Some(admin)) = (testing::pool().await, testing::superuser_pool().await) else {
+        return;
+    };
+    let account = testing::signed_up_account(&pool).await;
+    let street = street("8 Batch Way");
+    let listing_id = listing(&pool, account, "Batch House", &street, "Phoenix").await;
+    let mut ids = Vec::new();
+    for kind in ["review_published", "booking_confirmed"] {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO app.notifications (id, account_id, kind, title, body, listing_id) VALUES ($1, $2, $3, 'T', 'B', $4)",
+        )
+        .bind(id)
+        .bind(account)
+        .bind(kind)
+        .bind(listing_id)
+        .execute(&admin)
+        .await
+        .unwrap();
+        ids.push(id);
+    }
+    let store = PostgresNotificationStore::new(pool.clone());
+    let mine = |waiting: Vec<PendingEmail>| {
+        let kinds: Vec<Uuid> = waiting
+            .into_iter()
+            .map(|email| email.notification_id)
+            .filter(|id| ids.contains(id))
+            .collect();
+        kinds
+    };
+
+    let all = mine(store.awaiting_email(200, true).await.unwrap());
+    let sendable = mine(store.awaiting_email(200, false).await.unwrap());
+
+    assert_eq!(all.len(), 2);
+    assert_eq!(sendable, [ids[1]]);
+    sqlx::query("DELETE FROM app.notifications WHERE account_id = $1")
+        .bind(account)
+        .execute(&admin)
+        .await
+        .unwrap();
 }

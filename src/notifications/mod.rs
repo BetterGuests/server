@@ -390,7 +390,11 @@ pub trait OutboundMail: Send + Sync {
 
 #[async_trait]
 pub trait EmailQueue: Send + Sync {
-    async fn awaiting_email(&self, limit: i32) -> Result<Vec<PendingEmail>, Error>;
+    async fn awaiting_email(
+        &self,
+        limit: i32,
+        include_categorized: bool,
+    ) -> Result<Vec<PendingEmail>, Error>;
     async fn record_email_attempt(
         &self,
         notification_id: Uuid,

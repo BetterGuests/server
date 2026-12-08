@@ -360,7 +360,7 @@ async fn the_team_pauses_and_reopens_a_listing_and_everyone_is_told() {
         .await;
 
     let inbox = PostgresNotificationStore::new(world.pool.clone());
-    let waiting = inbox.awaiting_email(200).await.unwrap();
+    let waiting = inbox.awaiting_email(200, true).await.unwrap();
     let team_mail = waiting
         .iter()
         .rfind(|item| item.account_id == team)
@@ -371,7 +371,7 @@ async fn the_team_pauses_and_reopens_a_listing_and_everyone_is_told() {
         .record_email_attempt(team_mail.notification_id, true)
         .await
         .unwrap();
-    let after = inbox.awaiting_email(200).await.unwrap();
+    let after = inbox.awaiting_email(200, true).await.unwrap();
     assert!(
         after
             .iter()

@@ -263,3 +263,24 @@ async fn the_review_list_carries_the_scan_only_once_it_exists() {
     assert_eq!(scan.name_verdict, "match");
     assert!(scan.address_matched);
 }
+
+#[tokio::test]
+async fn a_document_that_failed_waits_behind_ones_not_tried() {
+    let Some(f) = ScanFixture::new().await else {
+        return;
+    };
+    let failed = f.submitted_proof(&street("Stuck")).await;
+    let fresh = f.submitted_proof(&street("Fresh")).await;
+    let order = || async {
+        let due = f.store.due_for_scan(100).await.unwrap();
+        let place = |id| due.iter().position(|proof| proof.proof_id == id);
+        (place(failed), place(fresh))
+    };
+
+    let (stuck_before, fresh_before) = order().await;
+    f.store.record_failure(failed).await.unwrap();
+    let (stuck_after, fresh_after) = order().await;
+
+    assert!(stuck_before < fresh_before);
+    assert!(fresh_after.unwrap() < stuck_after.unwrap_or(usize::MAX));
+}

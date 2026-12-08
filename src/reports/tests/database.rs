@@ -554,7 +554,11 @@ async fn the_team_is_told_once_about_a_new_report_without_its_details() {
     .execute(&w.superuser)
     .await
     .expect("mark emailed");
-    let waiting = w.inbox().awaiting_email(200).await.expect("awaiting email");
+    let waiting = w
+        .inbox()
+        .awaiting_email(200, true)
+        .await
+        .expect("awaiting email");
     let email = waiting
         .iter()
         .find(|email| email.account_id == w.admin && email.kind.as_str() == "user_report_filed")

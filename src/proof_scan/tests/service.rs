@@ -14,6 +14,7 @@ use crate::auth::BoxError;
 struct StoreStub {
     due: Vec<Due>,
     recorded: Mutex<Vec<ScanResult>>,
+    failed: Mutex<Vec<Uuid>>,
 }
 
 #[async_trait]
@@ -25,6 +26,11 @@ impl Store for StoreStub {
     async fn record(&self, result: &ScanResult) -> Result<bool, Error> {
         self.recorded.lock().unwrap().push(result.clone());
         Ok(false)
+    }
+
+    async fn record_failure(&self, proof_id: Uuid) -> Result<(), Error> {
+        self.failed.lock().unwrap().push(proof_id);
+        Ok(())
     }
 
     async fn forget_deleted_text(&self) -> Result<i32, Error> {
@@ -166,4 +172,25 @@ async fn run_once_records_the_newest_date_on_the_bill() {
         recorded[0].document_date,
         NaiveDate::from_ymd_opt(2026, 11, 3)
     );
+}
+
+#[tokio::test]
+async fn a_failed_download_is_remembered() {
+    let proof = phoenix_proof("");
+    let proof_id = proof.proof_id;
+    let store = Arc::new(StoreStub {
+        due: vec![proof],
+        ..StoreStub::default()
+    });
+
+    Service::new(
+        store.clone(),
+        Arc::new(ReaderStub(HashMap::new())),
+        Arc::new(ExtractorStub { unsupported: false }),
+    )
+    .run_once()
+    .await
+    .unwrap();
+
+    assert_eq!(*store.failed.lock().unwrap(), [proof_id]);
 }

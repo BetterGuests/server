@@ -97,6 +97,7 @@ pub enum Error {
 pub trait Store: Send + Sync {
     async fn due_for_scan(&self, limit: i32) -> Result<Vec<Due>, Error>;
     async fn record(&self, result: &ScanResult) -> Result<bool, Error>;
+    async fn record_failure(&self, proof_id: Uuid) -> Result<(), Error>;
     async fn forget_deleted_text(&self) -> Result<i32, Error>;
 }
 

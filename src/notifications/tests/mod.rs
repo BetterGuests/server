@@ -33,7 +33,7 @@ impl MailQueue {
 
 #[async_trait]
 impl EmailQueue for MailQueue {
-    async fn awaiting_email(&self, _: i32) -> Result<Vec<PendingEmail>, Error> {
+    async fn awaiting_email(&self, _: i32, _: bool) -> Result<Vec<PendingEmail>, Error> {
         Ok(self.pending.clone())
     }
 

@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use sqlx::{PgPool, Row};
+use uuid::Uuid;
 
 use super::{Address, Due, Error, ScanResult, Store};
 
@@ -69,6 +70,15 @@ impl Store for PostgresStore {
         .await
         .map_err(failed("record proof scan"))?;
         Ok(outcome == AUTO_APPROVED_OUTCOME)
+    }
+
+    async fn record_failure(&self, proof_id: Uuid) -> Result<(), Error> {
+        sqlx::query("SELECT app.record_property_proof_scan_failure($1)")
+            .bind(proof_id)
+            .execute(&self.pool)
+            .await
+            .map_err(failed("record failed proof scan"))?;
+        Ok(())
     }
 
     async fn forget_deleted_text(&self) -> Result<i32, Error> {

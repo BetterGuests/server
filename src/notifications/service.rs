@@ -447,7 +447,11 @@ impl MailService {
 #[async_trait]
 impl OutboundMail for MailService {
     async fn send_due(&self) -> (usize, Result<(), Error>) {
-        let pending = match self.queue.awaiting_email(EMAIL_BATCH_SIZE).await {
+        let pending = match self
+            .queue
+            .awaiting_email(EMAIL_BATCH_SIZE, !self.api_url.is_empty())
+            .await
+        {
             Ok(pending) => pending,
             Err(error) => return (0, Err(Error::context("list waiting email", error))),
         };
