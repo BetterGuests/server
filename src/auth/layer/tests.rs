@@ -144,3 +144,21 @@ async fn optional_sign_in_lets_strangers_through() {
 async fn an_agent_token_is_refused_outside_its_allowlist() {
     assert_eq!(call(service(true), false, Some("bgat_x")).await.0, 403);
 }
+
+#[test]
+fn an_agent_can_only_book_through_the_booking_tool() {
+    let auth = Authenticator::new(Arc::new(service(true))).with_agent_allowlist(|_, _| true);
+    let request = |method: &str| {
+        Request::builder()
+            .method(method)
+            .uri("/api/v1/bookings")
+            .header(header::AUTHORIZATION, "Bearer bgat_x")
+            .body(Body::empty())
+            .unwrap()
+    };
+    assert!(auth.agent_refused(&request("POST")));
+    assert!(!auth.agent_refused(&request("GET")));
+    let mut from_tool = request("POST");
+    from_tool.extensions_mut().insert(FromAgentTool);
+    assert!(!auth.agent_refused(&from_tool));
+}

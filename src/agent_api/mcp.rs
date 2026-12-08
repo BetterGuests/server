@@ -23,6 +23,7 @@ use super::tools::{TOOLS, needs_sign_in};
 use crate::agent_oauth::go_json;
 use crate::agent_oauth::go_url::QueryValues;
 use crate::web;
+use crate::web::FromAgentTool;
 
 const CONFIRMATION_TTL: Duration = Duration::from_secs(15 * 60);
 const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -582,6 +583,7 @@ fn inner_request(call: UpstreamCall, caller: &Caller) -> Option<Request> {
         None => Body::empty(),
     };
     let mut request = builder.body(body).ok()?;
+    request.extensions_mut().insert(FromAgentTool);
     if let Some(address) = &caller.address {
         request.extensions_mut().insert(*address);
     }

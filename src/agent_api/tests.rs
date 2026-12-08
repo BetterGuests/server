@@ -315,3 +315,22 @@ async fn an_upstream_401_asks_the_agent_to_sign_in() {
     assert_eq!(answer.status, 401);
     assert!(answer.headers.contains_key("www-authenticate"));
 }
+
+#[tokio::test]
+async fn tool_calls_are_marked_for_the_api() {
+    let marked = Arc::new(Mutex::new(false));
+    let server = Arc::new(McpServer::new(METADATA, b"k".to_vec()));
+    let seen = marked.clone();
+    server.set_upstream(Router::new().fallback(move |request: Request| {
+        let seen = seen.clone();
+        async move {
+            *seen.lock().unwrap() = request
+                .extensions()
+                .get::<crate::web::FromAgentTool>()
+                .is_some();
+            StatusCode::OK
+        }
+    }));
+    call(&server, "Bearer a", "list_my_bookings", "{}").await;
+    assert!(*marked.lock().unwrap());
+}
