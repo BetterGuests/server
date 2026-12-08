@@ -418,3 +418,60 @@ async fn an_open_stay_keeps_the_conversation_and_a_booking_opens_it_too() {
         .await;
     assert!(matches!(refused, Err(Error::ConversationNotFound)));
 }
+
+#[tokio::test]
+async fn photos_and_stickers_are_stored_without_words() {
+    let Some(fixture) = Fixture::new().await else {
+        return;
+    };
+    let key = format!(
+        "messages/{}/{}.checked",
+        fixture.conversation,
+        Uuid::new_v4()
+    );
+    let photo = Draft {
+        id: Uuid::new_v4(),
+        image_key: key.clone(),
+        ..Draft::default()
+    };
+    let (stored, _, created) = fixture
+        .store
+        .insert(fixture.guest, fixture.conversation, &photo, Utc::now())
+        .await
+        .expect("insert photo");
+    assert!(created);
+    assert_eq!(stored.image_key, key);
+
+    let sticker = Draft {
+        id: Uuid::new_v4(),
+        sticker: "wave".to_owned(),
+        reply_to_id: photo.id,
+        ..Draft::default()
+    };
+    let (stored, _, _) = fixture
+        .store
+        .insert(fixture.guest, fixture.conversation, &sticker, Utc::now())
+        .await
+        .expect("insert sticker");
+    assert_eq!(stored.sticker, "wave");
+    assert_eq!(stored.reply_to.expect("reply").body, "Photo");
+
+    fixture
+        .store
+        .delete(fixture.guest, fixture.conversation, sticker.id)
+        .await
+        .expect("delete sticker");
+    let summary = fixture
+        .store
+        .get(fixture.guest, fixture.conversation)
+        .await
+        .expect("summary");
+    assert_eq!(summary.last_message_preview, "Photo");
+
+    let (_, removed) = fixture
+        .store
+        .delete(fixture.guest, fixture.conversation, photo.id)
+        .await
+        .expect("delete photo");
+    assert_eq!(removed, key);
+}

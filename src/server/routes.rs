@@ -1119,6 +1119,10 @@ fn mount_conversations(deps: &RouteDeps, api: &mut Mux) {
         per_account(MESSAGE, call(messages::send_message, messages)),
     );
     api.handle(
+        "POST /api/v1/conversations/{conversation_id}/images",
+        per_account(MESSAGE, call(messages::request_image_upload, messages)),
+    );
+    api.handle(
         "POST /api/v1/conversations/{conversation_id}/read",
         call(messages::mark_read, messages),
     );

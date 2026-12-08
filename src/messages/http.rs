@@ -78,6 +78,19 @@ struct SendRequest {
     body: String,
     #[serde(deserialize_with = "web::null_as_default")]
     reply_to_id: Uuid,
+    #[serde(deserialize_with = "web::null_as_default")]
+    image_key: String,
+    #[serde(deserialize_with = "web::null_as_default")]
+    sticker: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ImageUploadRequest {
+    #[serde(deserialize_with = "web::null_as_default")]
+    content_type: String,
+    #[serde(deserialize_with = "web::null_as_default")]
+    size_bytes: i64,
 }
 
 #[derive(Default, Deserialize)]
@@ -148,6 +161,21 @@ fn service_error(operation: &'static str, error: Error) -> Response {
         Error::ConversationNotFound => refuse(StatusCode::NOT_FOUND, "conversation not found"),
         Error::MessageNotFound => refuse(StatusCode::NOT_FOUND, "message not found"),
         Error::ContactDetails => refuse(StatusCode::UNPROCESSABLE_ENTITY, contact_info::NOTICE),
+        Error::ImageRefused(reason) => refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &format!("We could not send that photo: {reason}."),
+        ),
+        Error::ImagesOff => refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Photos are not available right now.",
+        ),
+        Error::ImageStorage(source) => {
+            tracing::error!(error = %source, "{operation}");
+            refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "We could not check that photo. Try again.",
+            )
+        }
         Error::StayStillOpen => refuse(StatusCode::CONFLICT, STAY_STILL_OPEN),
         Error::InvalidConversation(_) | Error::InvalidMessage(_) | Error::InvalidReaction(_) => {
             refuse(StatusCode::BAD_REQUEST, &error.to_string())
@@ -342,10 +370,41 @@ pub async fn send_message(
         id: request.id,
         body: request.body,
         reply_to_id: request.reply_to_id,
+        image_key: request.image_key,
+        sticker: request.sticker,
     };
     match api.sender.send(actor_id, conversation_id, draft).await {
         Ok(message) => web::json(StatusCode::CREATED, &message),
         Err(error) => service_error("Send message", error),
+    }
+}
+
+pub async fn request_image_upload(
+    State(api): Api,
+    CurrentUser(actor_id): CurrentUser,
+    Path(conversation_id): Path<String>,
+    body: Body,
+) -> Response {
+    let conversation_id = match conversation(&conversation_id) {
+        Ok(conversation_id) => conversation_id,
+        Err(response) => return response,
+    };
+    let request: ImageUploadRequest = match request_body(body).await {
+        Ok(request) => request,
+        Err(response) => return response,
+    };
+    match api
+        .sender
+        .image_upload(
+            actor_id,
+            conversation_id,
+            &request.content_type,
+            request.size_bytes,
+        )
+        .await
+    {
+        Ok(upload) => web::json(StatusCode::CREATED, &upload),
+        Err(error) => service_error("Start chat photo upload", error),
     }
 }
 
