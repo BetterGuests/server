@@ -68,3 +68,16 @@ async fn a_renewal_with_an_unknown_outcome_is_tried_again_then_ended() {
         .count();
     assert_eq!(tries, 2);
 }
+
+#[tokio::test]
+async fn a_temporary_failure_does_not_end_a_boost_but_a_declined_card_does() {
+    let test = ready();
+    let boost = due_boost(&test, test.listing_id, Duration::from_secs(60));
+    test.charger.state().fails = Some(ChargeFails::Unavailable);
+    test.service.renew().await.unwrap();
+    assert_eq!(test.store.boost(boost.id).status, STATUS_ACTIVE);
+
+    test.charger.state().fails = Some(ChargeFails::Declined);
+    test.service.renew().await.unwrap();
+    assert_eq!(test.store.boost(boost.id).status, STATUS_ENDED);
+}

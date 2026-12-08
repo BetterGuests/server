@@ -93,7 +93,7 @@ async fn failed_charge_leaves_no_boost() {
     let test = ready();
     test.charger.state().fails = Some(ChargeFails::Declined);
     let error = test.purchase("spotlight", false).await.unwrap_err();
-    assert_eq!(error.to_string(), "charge boost: card declined");
+    assert_eq!(error.to_string(), "charge boost: the card needs another step before it can be charged");
     assert!(test.store.state().boosts.is_empty());
 }
 

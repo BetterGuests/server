@@ -427,3 +427,60 @@ async fn an_unfinished_card_setup_is_refused() {
         assert!(matches!(outcome, Err(Error::SetupNotComplete)), "{body}");
     }
 }
+
+#[tokio::test]
+async fn a_processing_payment_is_neither_a_charge_nor_a_failure() {
+    let booking = charge();
+    let list = format!(
+        r#"{{"data":[{{"id":"pi_1","status":"processing","metadata":{{"booking_id":"{}"}}}}],"has_more":false}}"#,
+        booking.booking_id
+    );
+    let stripe = FakeStripe::start(move |request, _| {
+        if request.target.starts_with("/v1/payment_intents?") {
+            reply(200, list.clone())
+        } else {
+            reply(200, r#"{"id":"pi_1","status":"processing"}"#)
+        }
+    })
+    .await;
+    let gateway = stripe.gateway();
+
+    let charged = gateway
+        .charge_fee(&account(), &booking, "k")
+        .await
+        .unwrap_err();
+    let looked_up = gateway.find_fee(&account(), &booking).await.unwrap_err();
+
+    assert!(charged.is_outcome_unknown(), "{charged}");
+    assert!(looked_up.is_outcome_unknown(), "{looked_up}");
+}
+
+#[tokio::test]
+async fn only_a_card_problem_counts_as_a_refusal() {
+    for (status, body, refused) in [
+        (
+            402,
+            r#"{"error":{"type":"card_error","message":"declined"}}"#,
+            true,
+        ),
+        (
+            429,
+            r#"{"error":{"type":"invalid_request_error","message":"slow down"}}"#,
+            false,
+        ),
+        (
+            401,
+            r#"{"error":{"type":"invalid_request_error","message":"bad key"}}"#,
+            false,
+        ),
+    ] {
+        let stripe = FakeStripe::start(move |_, _| reply(status, body)).await;
+        let error = stripe
+            .gateway()
+            .with_max_network_retries(0)
+            .charge_fee(&account(), &charge(), "k")
+            .await
+            .unwrap_err();
+        assert_eq!(error.is_card_refusal(), refused, "{status}");
+    }
+}

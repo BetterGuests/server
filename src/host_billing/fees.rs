@@ -69,6 +69,7 @@ impl Service {
         }
         if charge.attempts > 1 {
             match self.find_fee(&account, &charge).await {
+                Err(error) if error.is_outcome_unknown() => return Ok(()),
                 Err(error) => {
                     let cause = Error::Other(format!("check the earlier attempt: {error}"));
                     return self.fail(charge, cause).await;

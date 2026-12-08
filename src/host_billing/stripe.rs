@@ -16,6 +16,7 @@ const METADATA_REFERENCE: &str = "metadata[reference]";
 const BOOKING_ID_KEY: &str = "booking_id";
 const FEE_DESCRIPTION: &str = "Better Guests booking fee";
 const CLOCK_SLACK: TimeDelta = TimeDelta::minutes(10);
+const PROCESSING: &str = "processing";
 const SUCCEEDED: &str = "succeeded";
 const IDEMPOTENCY_ERROR: &str = "idempotency_error";
 const ALREADY_REFUNDED: &str = "charge_already_refunded";
@@ -182,6 +183,12 @@ impl StripeGateway {
             .post(PAYMENT_INTENTS, &payment.form(), Some(idempotency_key))
             .await
             .map_err(|failure| charge_error(action, failure))?;
+        if intent.status == PROCESSING {
+            return Err(Error::charge_outcome_unknown(
+                action,
+                "payment is processing",
+            ));
+        }
         if intent.status != SUCCEEDED {
             return Err(Error::CardNeedsAnotherStep);
         }
@@ -321,10 +328,21 @@ impl Gateway for StripeGateway {
                 .await
                 .map_err(failed(ACTION))?;
             let last_id = page.data.last().map(|intent| intent.id.clone());
-            let taken = page.data.into_iter().find(|intent| {
-                intent.status == SUCCEEDED
-                    && intent.metadata.get(BOOKING_ID_KEY) == Some(&booking_id)
-            });
+            let mut ours = page
+                .data
+                .into_iter()
+                .filter(|intent| intent.metadata.get(BOOKING_ID_KEY) == Some(&booking_id));
+            let taken =
+                ours.find(|intent| matches!(intent.status.as_str(), SUCCEEDED | PROCESSING));
+            if taken
+                .as_ref()
+                .is_some_and(|intent| intent.status == PROCESSING)
+            {
+                return Err(Error::charge_outcome_unknown(
+                    ACTION,
+                    "payment is processing",
+                ));
+            }
             if let Some(intent) = taken {
                 return Ok(Some(FeeResult {
                     payment_intent_id: intent.id,

@@ -125,6 +125,7 @@ impl Store for FakeStore {
 #[derive(Debug, Clone, Copy)]
 pub enum ChargeFails {
     Declined,
+    Unavailable,
     Unknown,
 }
 
@@ -161,8 +162,9 @@ impl Charger for FakeCharger {
         let mut state = self.state();
         state.references.push(charge.reference.clone());
         match state.fails {
-            Some(ChargeFails::Declined) => {
-                Err(host_billing::Error::Other("card declined".to_owned()))
+            Some(ChargeFails::Declined) => Err(host_billing::Error::CardNeedsAnotherStep),
+            Some(ChargeFails::Unavailable) => {
+                Err(host_billing::Error::Other("try again later".to_owned()))
             }
             Some(ChargeFails::Unknown) => Err(host_billing::Error::outcome_unknown("timeout")),
             None => {

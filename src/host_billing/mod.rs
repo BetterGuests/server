@@ -24,6 +24,8 @@ pub const STATUS_REVERSED: &str = "reversed";
 
 const OUTCOME_UNKNOWN: &str = "stripe did not say whether the card was charged";
 
+const CARD_ERROR_STATUS: u16 = 402;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("the card was not saved, try again")]
@@ -61,6 +63,17 @@ impl Error {
 
     pub fn is_outcome_unknown(&self) -> bool {
         matches!(self, Self::OutcomeUnknown(_))
+    }
+
+    pub fn is_card_refusal(&self) -> bool {
+        match self {
+            Self::NoCard | Self::CardNeedsAnotherStep => true,
+            Self::Stripe {
+                failure: StripeFailure::Api(error),
+                ..
+            } => error.status == CARD_ERROR_STATUS,
+            _ => false,
+        }
     }
 }
 

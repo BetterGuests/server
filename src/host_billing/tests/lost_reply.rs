@@ -158,3 +158,22 @@ async fn a_crash_during_a_cancelled_charge_is_still_refunded() {
     test.service.retry_refunds().await.unwrap();
     assert_eq!(test.gateway.state().refunded, ["pi_late"]);
 }
+
+#[tokio::test]
+async fn a_payment_still_processing_is_not_marked_as_failed() {
+    let test = fixture();
+    test.gateway.state().lose_reply = true;
+    let (host_id, booking_id) = (test.store.host_with_card(), Uuid::new_v4());
+    test.service
+        .charge(host_id, booking_id, 40000, "usd")
+        .await
+        .unwrap();
+    test.gateway.state().lose_reply = false;
+    test.gateway.state().still_processing = true;
+    test.store.expire_claims();
+
+    test.service.retry_failed().await.unwrap();
+
+    assert_eq!(test.gateway.state().charges.len(), 1);
+    assert_eq!(test.store.charge_of(booking_id).failure_reason, "");
+}

@@ -201,6 +201,7 @@ pub struct GatewayState {
     pub setup_secret: String,
     pub lose_reply: bool,
     pub find_error: Option<&'static str>,
+    pub still_processing: bool,
     pub refund_error: Option<&'static str>,
     pub during_charge: Option<DuringCharge>,
     pub taken: HashMap<Uuid, String>,
@@ -233,6 +234,9 @@ impl FakeGateway {
 impl Gateway for FakeGateway {
     async fn find_fee(&self, _: &Account, charge: &Charge) -> Result<Option<FeeResult>, Error> {
         let state = self.state();
+        if state.still_processing {
+            return Err(Error::outcome_unknown("processing"));
+        }
         if let Some(message) = state.find_error {
             return Err(Error::Other(message.to_owned()));
         }

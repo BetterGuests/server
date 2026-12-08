@@ -169,7 +169,7 @@ impl Service {
                 let ends_at = next_end(boost.ends_at, (self.now)());
                 self.store.extend(&boost, ends_at, &intent).await
             }
-            Err(error) if error.is_outcome_unknown() && self.within_retry_window(&boost) => Err(
+            Err(error) if !error.is_card_refusal() && self.within_retry_window(&boost) => Err(
                 Error::Other(format!("renewal left for the next run: {error}")),
             ),
             Err(error) => {
