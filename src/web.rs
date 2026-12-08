@@ -115,6 +115,9 @@ pub fn rfc3339_option<S: Serializer>(
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct FromAgentTool;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CurrentUser(pub Uuid);
 

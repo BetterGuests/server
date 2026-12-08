@@ -9,7 +9,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::{AuthError, AuthService, is_agent_token};
-use crate::web::{self, CurrentUser};
+use crate::web::{self, CurrentUser, FromAgentTool};
 
 const BANNED_CODE: &str = "account_banned";
 
@@ -42,10 +42,15 @@ impl Authenticator {
     }
 
     fn agent_refused(&self, request: &Request) -> bool {
-        is_agent_token(authorization(request))
-            && !self
-                .agent_allowed
-                .is_some_and(|allowed| allowed(request.method().as_str(), request.uri().path()))
+        if !is_agent_token(authorization(request)) {
+            return false;
+        }
+        let allowed = self
+            .agent_allowed
+            .is_some_and(|allowed| allowed(request.method().as_str(), request.uri().path()));
+        let writes_around_the_tools =
+            !request.method().is_safe() && request.extensions().get::<FromAgentTool>().is_none();
+        !allowed || writes_around_the_tools
     }
 }
 
