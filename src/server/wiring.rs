@@ -43,7 +43,6 @@ use crate::notifications::{
     NotificationService, NudgingPublisher, PostgresNotificationStore,
 };
 use crate::object_store::{self, S3Store};
-use crate::pms::{self, PmsApi};
 use crate::pricing::{PostgresPricingStore, PricingService};
 use crate::profiles::{
     PostgresProfileStore, ProfileHandlers, ProfileService, PublicProfileService,
@@ -60,6 +59,7 @@ use crate::search_assist::{self, SearchAssistService};
 use crate::stays::{PostgresStayStore, StayService};
 use crate::team_events::{PostgresTeamEventsStore, TeamEventsService};
 use crate::test_skip::Shortcuts;
+use crate::third_party_integrations::pms::{self, PmsApi};
 use crate::time_zones::TimeZoneService;
 use crate::trust;
 use crate::user_map::{ClerkDirectory, UserMapService};
