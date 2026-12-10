@@ -283,6 +283,7 @@ fn service_failure(operation: &str, error: Error) -> Response {
         | Error::NotCancellable
         | Error::StayAlreadyStarted
         | Error::GuestBanned
+        | Error::HostBillingRequired
         | Error::ListingPaused
         | Error::BookingOverlaps => failure(StatusCode::CONFLICT, &message),
         error => {

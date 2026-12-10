@@ -266,6 +266,7 @@ impl BookingService {
             return Err(Error::StayAlreadyStarted);
         }
         self.require_host_id(host_id).await?;
+        self.require_host_billing(host_id).await?;
         self.refuse_banned_guest(detail.booking.guest_id).await?;
         if let Some(links) = &self.links {
             let linked = links
@@ -319,6 +320,20 @@ impl BookingService {
         self.charge_host_fee(&detail).await;
         self.finish(host_id, booking_id, detail.booking.guest_id)
             .await
+    }
+
+    async fn require_host_billing(&self, host_id: Uuid) -> Result<(), Error> {
+        let Some(fees) = &self.host_fees else {
+            return Ok(());
+        };
+        let ready = fees
+            .ready(host_id)
+            .await
+            .map_err(|error| Error::Check("check host billing", error))?;
+        if !ready {
+            return Err(Error::HostBillingRequired);
+        }
+        Ok(())
     }
 
     async fn charge_host_fee(&self, detail: &Detail) {
