@@ -229,7 +229,12 @@ mod tests {
         let app = limited(2, by_client_ip);
         let mut statuses = Vec::new();
         for address in ["2001:db8:1:2::1", "2001:db8:1:2::2", "2001:db8:1:2:ffff::9"] {
-            statuses.push(send(&app, &[("x-real-ip", address)]).await.status().as_u16());
+            statuses.push(
+                send(&app, &[("x-real-ip", address)])
+                    .await
+                    .status()
+                    .as_u16(),
+            );
         }
         assert_eq!(statuses, [200, 200, 429]);
         let other = send(&app, &[("x-real-ip", "2001:db8:1:3::1")]).await;
