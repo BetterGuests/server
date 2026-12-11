@@ -353,7 +353,10 @@ async fn a_host_without_a_card_or_on_billing_hold_cannot_approve() {
         .with_host_fees(Arc::new(UnreadyBilling))
         .approve(fixture.detail.host_id, fixture.detail.booking.id)
         .await;
-    assert!(matches!(outcome, Err(Error::HostBillingRequired)), "{outcome:?}");
+    assert!(
+        matches!(outcome, Err(Error::HostBillingRequired)),
+        "{outcome:?}"
+    );
     assert_eq!(fixture.details.decided_to(), None);
     assert!(fixture.publisher.events().is_empty());
 }
