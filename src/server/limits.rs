@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::extract::{Request, State};
 use axum::http::Method;
@@ -28,10 +27,7 @@ pub const REVIEW: Budget = Budget::per_hour(20);
 pub const STAY_REPORT: Budget = Budget::per_hour(10);
 pub const USER_REPORT: Budget = Budget::per_hour(10);
 pub const FEEDBACK: Budget = Budget::per_hour(10);
-pub const MANUAL_ID: Budget = Budget::per_hour(5);
 pub const ID_SESSION: Budget = Budget::per_hour(10);
-pub const ID_CLAIM: Budget = Budget::new(10, Duration::from_secs(15 * 60));
-pub const ID_UPLOAD: Budget = Budget::per_hour(60);
 pub const ID_REVIEW: Budget = Budget::per_hour(600);
 pub const WAITLIST_JOIN: Budget = Budget::per_hour(5);
 pub const SEARCH_ASSIST: Budget = Budget::per_hour(30);

@@ -19,10 +19,6 @@ GET /api/v1/admin/bans
 GET /api/v1/admin/events
 GET /api/v1/admin/feedback
 GET /api/v1/admin/feedback/{feedback_id}/screenshot
-GET /api/v1/admin/identity/manual-checks
-GET /api/v1/admin/identity/reviews
-GET /api/v1/admin/identity/reviews/{session_id}
-GET /api/v1/admin/identity/reviews/{session_id}/documents/{document_id}
 GET /api/v1/admin/listings
 GET /api/v1/admin/listings/popular
 GET /api/v1/admin/me
@@ -52,9 +48,6 @@ GET /api/v1/hosting/conversations/{conversation_id}/guest-reviews
 GET /api/v1/hosting/discount-tiers
 GET /api/v1/hosting/listings
 GET /api/v1/hosting/pms/providers
-GET /api/v1/identity/requirements
-GET /api/v1/identity/sessions/{session_id}/status
-GET /api/v1/identity/status
 GET /api/v1/listings/{listing_id}/arrival-guide
 GET /api/v1/listings/{listing_id}/auto-messages
 GET /api/v1/listings/{listing_id}/calendar-sync
@@ -69,7 +62,6 @@ GET /api/v1/profile/banner
 GET /api/v1/reviews/about-me
 GET /api/v1/reviews/pending
 GET /api/v1/test/bookings/{booking_id}/time-skip
-GET /api/v1/test/verification/skip
 GET /api/v1/trust/requirements
 GET /api/v1/trust/status
 GET /api/v1/verification/status
@@ -79,9 +71,6 @@ POST /api/v1/admin/bans
 POST /api/v1/admin/bans/{ban_id}/lift
 POST /api/v1/admin/bookings/{booking_id}/cancellation
 POST /api/v1/admin/feedback/{feedback_id}/resolve
-POST /api/v1/admin/identity/manual-checks/{account_id}/verify
-POST /api/v1/admin/identity/reviews/{session_id}/decision
-POST /api/v1/admin/identity/reviews/{session_id}/hold
 POST /api/v1/admin/listings/{listing_id}/pause
 POST /api/v1/admin/property-proofs/{proof_id}/decision
 POST /api/v1/admin/property-proofs/{proof_id}/erase
@@ -115,12 +104,6 @@ POST /api/v1/hosting/pms/authorize
 POST /api/v1/hosting/pms/connect
 POST /api/v1/hosting/pms/import
 POST /api/v1/hosting/pms/preview
-POST /api/v1/identity/manual-check
-POST /api/v1/identity/sessions
-POST /api/v1/identity/sessions/claim
-POST /api/v1/identity/sessions/{session_id}/cancel
-POST /api/v1/identity/sessions/{session_id}/submit
-POST /api/v1/identity/sessions/{session_id}/upload
 POST /api/v1/listings
 POST /api/v1/listings/{listing_id}/auto-messages
 POST /api/v1/listings/{listing_id}/calendar-sync/blocks
@@ -139,7 +122,6 @@ POST /api/v1/profile/banner/upload
 POST /api/v1/reports
 POST /api/v1/reviews
 POST /api/v1/test/bookings/{booking_id}/time-skip
-POST /api/v1/test/verification/skip
 POST /api/v1/trust/agreement
 POST /api/v1/trust/phone
 POST /api/v1/wishlists/import

@@ -1,5 +1,4 @@
 mod http;
-mod identity;
 mod service;
 mod shortcuts;
 mod store;
@@ -15,7 +14,6 @@ use crate::stays::StayService;
 
 use crate::verification::PostgresVerificationStore;
 pub use http::{skip_time, time_skip_stages};
-pub use identity::{IdSkipService, id_skip_available, skip_id_check};
 pub use service::{TimeSkipService, enabled};
 pub use shortcuts::Shortcuts;
 pub use store::PostgresTimeSkipStore;
