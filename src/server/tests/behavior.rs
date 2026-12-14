@@ -9,7 +9,7 @@ use crate::nearby;
 use crate::server::adapters::ListingLocations;
 use crate::server::routes;
 use crate::server::stack::with_middleware;
-use crate::server::wiring::{allowed_origins, progressive_verification};
+use crate::server::wiring::{allowed_origins, id_checks_enabled, progressive_verification};
 use crate::{listings, verification};
 
 #[tokio::test]
@@ -230,6 +230,16 @@ fn the_guest_verification_switch_refuses_typos() {
             "{bad} accepted"
         );
     }
+}
+
+#[test]
+fn none_mode_turns_id_checks_off_and_is_not_progressive() {
+    assert_eq!(id_checks_enabled(&|_| "none".to_owned()), Ok(false));
+    assert_eq!(progressive_verification(&|_| "none".to_owned()), Ok(false));
+    for on in ["", "id_always", "progressive"] {
+        assert_eq!(id_checks_enabled(&|_| on.to_owned()), Ok(true), "{on:?}");
+    }
+    assert!(id_checks_enabled(&|_| "off".to_owned()).is_err());
 }
 
 #[test]

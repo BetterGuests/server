@@ -105,18 +105,40 @@ pub fn allowed_origins(raw: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
-pub fn progressive_verification(lookup: Lookup<'_>) -> Result<bool, String> {
+enum GuestVerification {
+    Off,
+    IdAlways,
+    Progressive,
+}
+
+fn guest_verification(lookup: Lookup<'_>) -> Result<GuestVerification, String> {
     match lookup(GUEST_VERIFICATION_VARIABLE)
         .trim()
         .to_lowercase()
         .as_str()
     {
-        "" | "id_always" => Ok(false),
-        "progressive" => Ok(true),
+        "" | "id_always" => Ok(GuestVerification::IdAlways),
+        "progressive" => Ok(GuestVerification::Progressive),
+        "none" => Ok(GuestVerification::Off),
         _ => Err(format!(
-            "{GUEST_VERIFICATION_VARIABLE} must be \"id_always\" or \"progressive\""
+            "{GUEST_VERIFICATION_VARIABLE} must be \"id_always\", \"progressive\" or \"none\""
         )),
     }
+}
+
+pub fn progressive_verification(lookup: Lookup<'_>) -> Result<bool, String> {
+    Ok(matches!(
+        guest_verification(lookup)?,
+        GuestVerification::Progressive
+    ))
+}
+
+// ID checks are off only in the "none" mode; the switch back on is one env var.
+pub fn id_checks_enabled(lookup: Lookup<'_>) -> Result<bool, String> {
+    Ok(!matches!(
+        guest_verification(lookup)?,
+        GuestVerification::Off
+    ))
 }
 
 fn trust_service(
@@ -427,9 +449,11 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     let listing_store = Arc::new(PostgresListingStore::new(pool.clone()));
     let purge_days = listings::purge_days_from(lookup).map_err(|error| anyhow!(error))?;
     let listing_purge = Arc::new(PurgeJob::new(listing_store.clone(), purge_days));
+    let id_checks_on = id_checks_enabled(lookup).map_err(|error| anyhow!(error))?;
     let mut listing_service = ListingService::new(listing_store.clone())
         .with_time_zones(Arc::new(TimeZoneService::new()))
         .with_publishing(listing_store.clone(), verified.clone())
+        .with_host_verification_required(id_checks_on)
         .with_card_requirement(host_billing.clone())
         .with_media(listing_store.clone(), listing_photos.clone());
     match screening::config_from_lookup(lookup) {
@@ -459,12 +483,14 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     let mut booking_service = BookingService::new(booking_store.clone())
         .with_discounts(guest_discounts.clone())
         .with_guest_tiers(guest_tiers)
-        .with_verification(verified.clone())
         .with_details(booking_store)
         .with_host_fees(Arc::new(BookingHostFees(host_billing_service)))
         .with_publisher(trip_publisher)
         .with_bans(ban_store.clone())
         .with_calendars(calendar_service.clone());
+    if id_checks_on {
+        booking_service = booking_service.with_verification(verified.clone());
+    }
     if let Some(trust) = &trust {
         booking_service = booking_service
             .with_gate(trust.clone())
