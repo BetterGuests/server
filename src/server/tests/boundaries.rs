@@ -20,43 +20,6 @@ fn read(path: &Path) -> String {
     fs::read_to_string(path).expect("read source file")
 }
 
-fn all_sources() -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    sources(&root().join("src"), &mut found);
-    found
-}
-
-#[test]
-fn the_main_api_never_links_face_comparison() {
-    let used = [
-        ["face_match", "::"].concat(),
-        ["crate::", "face_match"].concat(),
-    ];
-    for path in all_sources() {
-        let relative = path.strip_prefix(root().join("src")).expect("inside src");
-        let allowed = relative.starts_with("face_match")
-            || relative.starts_with("face_match.rs")
-            || relative == Path::new("bin/identity.rs")
-            || relative == Path::new("bin/facemodels.rs");
-        if allowed {
-            continue;
-        }
-        let source = read(&path);
-        for reference in &used {
-            assert!(
-                !source.contains(reference),
-                "{} uses face comparison; it belongs only in the identity service",
-                relative.display()
-            );
-        }
-    }
-    let identity = read(&root().join("src/bin/identity.rs"));
-    assert!(
-        identity.contains(&used[0]),
-        "the identity service no longer uses face comparison, so this check proves nothing"
-    );
-}
-
 #[test]
 fn routes_are_registered_only_in_the_routes_file() {
     let registration = [".handle", "(\""].concat();

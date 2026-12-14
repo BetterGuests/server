@@ -5,15 +5,12 @@ use async_trait::async_trait;
 use uuid::Uuid;
 
 use crate::accounts::PostgresAccountStore;
-use crate::auth::{BoxError, ClerkUsers};
+use crate::auth::ClerkUsers;
 use crate::bookings;
 use crate::guest_tier;
 use crate::host_billing;
-use crate::identity_proxy;
 use crate::listings;
-use crate::manual_id;
 use crate::nearby;
-use crate::notifications::{AccountEmails, EmailAddresses as _};
 use crate::object_store;
 use crate::profiles;
 use crate::trust;
@@ -56,18 +53,6 @@ impl bookings::HostFees for BookingHostFees {
     }
 }
 
-#[async_trait]
-pub trait SignInIds: Send + Sync {
-    async fn clerk_user_id(&self, account_id: Uuid) -> Result<String, BoxError>;
-}
-
-#[async_trait]
-impl SignInIds for PostgresAccountStore {
-    async fn clerk_user_id(&self, account_id: Uuid) -> Result<String, BoxError> {
-        Ok(PostgresAccountStore::clerk_user_id(self, account_id).await?)
-    }
-}
-
 pub struct ClerkPhones {
     pub accounts: PostgresAccountStore,
     pub clerk: Arc<ClerkUsers>,
@@ -81,44 +66,6 @@ impl trust::PhoneSource for ClerkPhones {
             return Ok(String::new());
         }
         Ok(self.clerk.verified_phone(&clerk_user_id).await?)
-    }
-}
-
-#[async_trait]
-pub trait LegalNames: Send + Sync {
-    async fn legal_name_of(&self, clerk_user_id: &str) -> anyhow::Result<(String, String)>;
-}
-
-#[async_trait]
-impl LegalNames for ClerkUsers {
-    async fn legal_name_of(&self, clerk_user_id: &str) -> anyhow::Result<(String, String)> {
-        Ok(self.legal_name(clerk_user_id).await?)
-    }
-}
-
-pub struct AccountLegalNames {
-    pub accounts: Arc<dyn SignInIds>,
-    pub fetcher: Arc<dyn LegalNames>,
-}
-
-#[async_trait]
-impl identity_proxy::NameSource for AccountLegalNames {
-    async fn legal_name(&self, account_id: Uuid) -> anyhow::Result<(String, String)> {
-        let clerk_user_id = self
-            .accounts
-            .clerk_user_id(account_id)
-            .await
-            .map_err(|error| anyhow::anyhow!("find sign in identity: {error}"))?;
-        self.fetcher.legal_name_of(&clerk_user_id).await
-    }
-}
-
-pub struct ManualCheckEmails(pub AccountEmails);
-
-#[async_trait]
-impl manual_id::EmailLookup for ManualCheckEmails {
-    async fn verified_email(&self, account_id: Uuid) -> Result<String, BoxError> {
-        self.0.verified_email(account_id).await
     }
 }
 

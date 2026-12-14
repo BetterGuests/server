@@ -27,9 +27,7 @@ use crate::destinations::{self, DestinationService};
 use crate::feedback::{self, FeedbackService};
 use crate::host_billing;
 use crate::host_discounts;
-use crate::identity_proxy;
 use crate::listings::{self, ListingApi};
-use crate::manual_id::{self, ManualIdService};
 use crate::messages::{self, MessageApi};
 use crate::nearby;
 use crate::notifications::{self, NotificationApi};
@@ -71,7 +69,6 @@ pub struct RouteDeps {
     pub reviews: Option<Arc<ReviewApi>>,
     pub bookings: Option<Arc<BookingApi>>,
     pub verification: Option<Arc<VerificationHttp>>,
-    pub identity: Option<Arc<identity_proxy::HttpHandler>>,
     pub trust: Option<Arc<trust::Service>>,
     pub compliance: Option<Arc<ComplianceService>>,
     pub profiles: Option<Arc<ProfileHandlers>>,
@@ -91,7 +88,6 @@ pub struct RouteDeps {
     pub feedback: Option<Arc<FeedbackService>>,
     pub shortcuts: Option<Shortcuts>,
     pub bans: Option<Arc<BanService>>,
-    pub manual_id: Option<Arc<ManualIdService>>,
     pub pms: Option<Arc<PmsApi>>,
     pub host_billing: Option<Arc<host_billing::Service>>,
     pub boosts: Option<Arc<boosts::Service>>,
@@ -116,7 +112,6 @@ impl RouteDeps {
             reviews: None,
             bookings: None,
             verification: None,
-            identity: None,
             trust: None,
             compliance: None,
             profiles: None,
@@ -136,7 +131,6 @@ impl RouteDeps {
             feedback: None,
             shortcuts: None,
             bans: None,
-            manual_id: None,
             pms: None,
             host_billing: None,
             boosts: None,
@@ -401,7 +395,6 @@ fn authenticated_api(deps: &RouteDeps) -> Mux {
     mount_agent_consent(deps, &mut api);
     mount_compliance(deps, &mut api);
     mount_calendar_sync(deps, &mut api);
-    mount_identity(deps, &mut api);
     mount_trust(deps, &mut api);
     mount_property_import(deps, &mut api);
     mount_hosting(deps, &mut api);
@@ -503,68 +496,6 @@ fn mount_calendar_sync(deps: &RouteDeps, api: &mut Mux) {
     api.handle(
         "DELETE /api/v1/listings/{listing_id}/calendar-sync/blocks/{block_id}",
         deps.adult(call(calendars::unblock_calendar_dates, calendars)),
-    );
-}
-
-fn mount_identity(deps: &RouteDeps, api: &mut Mux) {
-    let identity = &deps.identity;
-    if identity.is_none() {
-        return;
-    }
-    api.handle(
-        "POST /api/v1/identity/sessions",
-        per_account(
-            ID_SESSION,
-            deps.adult(call(identity_proxy::start, identity)),
-        ),
-    );
-    api.handle(
-        "POST /api/v1/identity/sessions/claim",
-        per_account(ID_CLAIM, call(identity_proxy::claim, identity)),
-    );
-    api.handle(
-        "GET /api/v1/identity/sessions/{session_id}/status",
-        call(identity_proxy::session_status, identity),
-    );
-    api.handle(
-        "POST /api/v1/identity/sessions/{session_id}/upload",
-        per_account(ID_UPLOAD, call(identity_proxy::upload, identity)),
-    );
-    api.handle(
-        "POST /api/v1/identity/sessions/{session_id}/submit",
-        per_account(ID_SESSION, call(identity_proxy::submit, identity)),
-    );
-    api.handle(
-        "POST /api/v1/identity/sessions/{session_id}/cancel",
-        per_account(ID_SESSION, call(identity_proxy::cancel, identity)),
-    );
-    api.handle(
-        "GET /api/v1/identity/status",
-        call(identity_proxy::status, identity),
-    );
-    api.handle(
-        "GET /api/v1/identity/requirements",
-        call(identity_proxy::requirements, identity),
-    );
-    api.handle(
-        "GET /api/v1/admin/identity/reviews",
-        per_account(ID_REVIEW, call(identity_proxy::review_queue, identity)),
-    );
-    api.handle(
-        "GET /api/v1/admin/identity/reviews/{session_id}",
-        per_account(ID_REVIEW, call(identity_proxy::review_item, identity)),
-    );
-    api.handle(
-        "GET /api/v1/admin/identity/reviews/{session_id}/documents/{document_id}",
-        per_account(ID_REVIEW, call(identity_proxy::review_photo, identity)),
-    );
-    api.handle(
-        "POST /api/v1/admin/identity/reviews/{session_id}/decision",
-        per_account(ID_REVIEW, call(identity_proxy::decide, identity)),
-    );
-    api.handle(
-        "POST /api/v1/admin/identity/reviews/{session_id}/hold",
-        per_account(ID_REVIEW, call(identity_proxy::legal_hold, identity)),
     );
 }
 
@@ -914,21 +845,6 @@ fn mount_team(deps: &RouteDeps, api: &mut Mux) {
         call(bans::lift_ban, &deps.bans),
     );
     api.handle(
-        "POST /api/v1/identity/manual-check",
-        per_account(
-            MANUAL_ID,
-            call(manual_id::ask_manual_check, &deps.manual_id),
-        ),
-    );
-    api.handle(
-        "GET /api/v1/admin/identity/manual-checks",
-        call(manual_id::list_manual_checks, &deps.manual_id),
-    );
-    api.handle(
-        "POST /api/v1/admin/identity/manual-checks/{account_id}/verify",
-        call(manual_id::verify_manual_check, &deps.manual_id),
-    );
-    api.handle(
         "POST /api/v1/admin/bookings/{booking_id}/cancellation",
         call(cancellations::team_cancel, cancellations),
     );
@@ -1000,17 +916,6 @@ fn mount_test_shortcuts(deps: &RouteDeps, api: &mut Mux) {
     api.handle(
         "POST /api/v1/test/bookings/{booking_id}/time-skip",
         testers(call(test_skip::skip_time, time)),
-    );
-    api.handle(
-        "GET /api/v1/test/verification/skip",
-        testers(any(test_skip::id_skip_available)),
-    );
-    api.handle(
-        "POST /api/v1/test/verification/skip",
-        testers(call(
-            test_skip::skip_id_check,
-            &Some(shortcuts.id_skip.clone()),
-        )),
     );
 }
 

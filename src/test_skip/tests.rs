@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{Request, StatusCode};
 use axum::middleware::from_fn_with_state;
 use axum::response::Response;
 use axum::routing::get;
@@ -21,29 +21,7 @@ use crate::listings::{
 };
 use crate::stays::{Phase, PostgresStayStore};
 use crate::testing;
-use crate::verification::TEST_PASS_PREFIX;
 use crate::web::CurrentUser;
-
-#[derive(Default)]
-struct IdentityStub {
-    passes: Mutex<Vec<(Uuid, String, DateTime<Utc>)>>,
-}
-
-#[async_trait]
-impl PassRecorder for IdentityStub {
-    async fn record_pass(
-        &self,
-        account_id: Uuid,
-        reference: &str,
-        at: DateTime<Utc>,
-    ) -> Result<(), BoxError> {
-        self.passes
-            .lock()
-            .unwrap()
-            .push((account_id, reference.to_owned(), at));
-        Ok(())
-    }
-}
 
 struct StoreStub {
     booking: Booking,
@@ -132,7 +110,6 @@ fn shortcuts(time_skip: &str, testers: &str, key: &str) -> Result<Option<Shortcu
         key,
         pool,
         Arc::new(CompleterStub),
-        Arc::new(IdentityStub::default()),
     )
 }
 
@@ -200,21 +177,13 @@ async fn an_unpaid_booking_cannot_skip_ahead() {
     assert!(stages.unwrap().is_empty());
 }
 
-fn test_router(testers: Testers, ids: Arc<IdentityStub>) -> Router {
+fn test_router(testers: Testers) -> Router {
     Router::new()
         .route(
             "/bookings/{booking_id}/time-skip",
             get(time_skip_stages).post(skip_time),
         )
         .with_state(time_skip("completed").0)
-        .merge(
-            Router::new()
-                .route(
-                    "/verification/skip",
-                    get(id_skip_available).post(skip_id_check),
-                )
-                .with_state(Arc::new(IdSkipService::new(ids))),
-        )
         .route_layer(from_fn_with_state(Arc::new(testers), only_testers))
 }
 
@@ -237,46 +206,10 @@ async fn call(
 }
 
 #[tokio::test]
-async fn only_testers_hides_the_shortcut_and_a_tester_can_pass_their_own_id_check() {
-    let tester = Uuid::new_v4();
-    let testers = Testers::from_lookup(environment("", &tester.to_string())).unwrap();
-    let ids = Arc::new(IdentityStub::default());
-    let router = test_router(testers, ids.clone());
-    let cases = [
-        (Some(Uuid::new_v4()), StatusCode::NOT_FOUND),
-        (None, StatusCode::UNAUTHORIZED),
-    ];
-    for (account, want) in cases {
-        for method in ["GET", "POST"] {
-            let response = call(router.clone(), method, "/verification/skip", account, "").await;
-            assert_eq!(response.status(), want, "{method}");
-        }
-    }
-    assert!(ids.passes.lock().unwrap().is_empty());
-
-    for method in ["GET", "POST"] {
-        let response = call(
-            router.clone(),
-            method,
-            "/verification/skip",
-            Some(tester),
-            "",
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::NO_CONTENT);
-        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-    }
-    let passes = ids.passes.lock().unwrap();
-    assert_eq!(passes.len(), 1);
-    assert_eq!(passes[0].0, tester);
-    assert!(passes[0].1.starts_with(TEST_PASS_PREFIX));
-}
-
-#[tokio::test]
 async fn the_time_skip_routes_answer_as_before() {
     let account = Some(Uuid::new_v4());
     let testers = Testers::from_lookup(environment("", "all")).unwrap();
-    let router = test_router(testers, Arc::default());
+    let router = test_router(testers);
     let uri = format!("/bookings/{}/time-skip", Uuid::new_v4());
     let cases = [
         ("GET", uri.as_str(), "", StatusCode::OK),
