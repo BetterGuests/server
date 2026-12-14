@@ -226,6 +226,23 @@ async fn publishing_needs_a_current_verification() {
     }
 }
 
+#[tokio::test]
+async fn publishing_skips_verification_when_it_is_switched_off() {
+    let host_id = Uuid::new_v4();
+    let listing_id = Uuid::new_v4();
+    let store = Arc::new(PublishStoreStub::default());
+    let unverified = VerifierStub {
+        verified: false,
+        down: false,
+    };
+    let service = service_without_media()
+        .with_publishing(store.clone(), Arc::new(unverified))
+        .with_host_verification_required(false);
+    let outcome = service.publish_listing(host_id, listing_id).await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+    assert_eq!(lock(&store.calls).clone(), vec![(host_id, listing_id)]);
+}
+
 struct CardStub(Result<bool, &'static str>);
 
 #[async_trait]
