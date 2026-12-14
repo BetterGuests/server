@@ -314,6 +314,15 @@ pub(super) fn cents(amount: FlexibleNumber) -> i64 {
     (amount * 100.0 + 0.5) as i64
 }
 
+pub(super) fn whole_cents(amount: FlexibleNumber) -> i64 {
+    const LARGEST: f64 = 10_000_000.0;
+    let amount = amount.0;
+    if amount.is_nan() || amount <= 0.0 || amount > LARGEST {
+        return 0;
+    }
+    amount.round() as i64
+}
+
 pub(super) fn detail_address(base: &str, prefix: &str, id: &str, suffix: &str) -> Option<String> {
     if id == "." || id == ".." {
         return None;

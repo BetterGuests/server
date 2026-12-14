@@ -2,7 +2,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::http::header;
 
-use super::super::client::{Payload, decode_payload, get_json, new_api_client};
+use super::super::client::{
+    FlexibleNumber, Payload, decode_payload, get_json, new_api_client, whole_cents,
+};
 use super::super::countries::country_code;
 use super::super::guesty::GuestyPage;
 use super::super::hostaway::{HostawayListing, street_from};
@@ -426,4 +428,14 @@ async fn a_slow_guesty_sign_in_does_not_hold_up_another_host() {
 
     stuck.abort();
     assert!(other.expect("waited behind another sign-in").is_ok());
+}
+
+#[test]
+fn hospitable_prices_in_cents_are_kept_only_when_they_are_sensible() {
+    assert_eq!(whole_cents(FlexibleNumber(12900.0)), 12900);
+    assert_eq!(whole_cents(FlexibleNumber(12899.6)), 12900);
+    assert_eq!(whole_cents(FlexibleNumber(10_000_000.0)), 10_000_000);
+    for refused in [0.0, -500.0, 10_000_001.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(whole_cents(FlexibleNumber(refused)), 0, "{refused}");
+    }
 }
