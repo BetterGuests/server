@@ -1,8 +1,9 @@
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{ConnectionRecorder, Error, ProviderName};
+use super::{Connection, ConnectionBook, ConnectionRecorder, Error, ProviderName};
 use crate::db;
 use crate::listings::{BoxError, HostPms};
 
@@ -42,6 +43,71 @@ impl ConnectionRecorder for PostgresConnectionStore {
         .execute(&mut *tx)
         .await
         .map_err(failed("record property system connection"))?;
+        tx.commit()
+            .await
+            .map_err(|error| Error::Other(error.into()))
+    }
+
+    async fn imported(&self, host_id: Uuid, provider: &ProviderName) -> Result<(), Error> {
+        let mut tx = db::user_tx(&self.pool, host_id)
+            .await
+            .map_err(|error| Error::Other(error.into()))?;
+        sqlx::query(
+            "
+			UPDATE app.host_pms_connections SET last_imported_at = now()
+			WHERE host_id = $1 AND provider = $2",
+        )
+        .bind(host_id)
+        .bind(provider.as_str())
+        .execute(&mut *tx)
+        .await
+        .map_err(failed("record property system import"))?;
+        tx.commit()
+            .await
+            .map_err(|error| Error::Other(error.into()))
+    }
+}
+
+#[async_trait]
+impl ConnectionBook for PostgresConnectionStore {
+    async fn list(&self, host_id: Uuid) -> Result<Vec<Connection>, Error> {
+        let mut tx = db::user_tx(&self.pool, host_id)
+            .await
+            .map_err(|error| Error::Other(error.into()))?;
+        let rows: Vec<(String, DateTime<Utc>, Option<DateTime<Utc>>)> = sqlx::query_as(
+            "
+			SELECT provider, connected_at, last_imported_at
+			FROM app.host_pms_connections
+			WHERE host_id = $1
+			ORDER BY connected_at, provider",
+        )
+        .bind(host_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(failed("list property system connections"))?;
+        tx.commit()
+            .await
+            .map_err(|error| Error::Other(error.into()))?;
+        Ok(rows
+            .into_iter()
+            .map(|(provider, connected_at, last_imported_at)| Connection {
+                provider,
+                connected_at,
+                last_imported_at,
+            })
+            .collect())
+    }
+
+    async fn forget(&self, host_id: Uuid, provider: &ProviderName) -> Result<(), Error> {
+        let mut tx = db::user_tx(&self.pool, host_id)
+            .await
+            .map_err(|error| Error::Other(error.into()))?;
+        sqlx::query("DELETE FROM app.host_pms_connections WHERE host_id = $1 AND provider = $2")
+            .bind(host_id)
+            .bind(provider.as_str())
+            .execute(&mut *tx)
+            .await
+            .map_err(failed("forget property system connection"))?;
         tx.commit()
             .await
             .map_err(|error| Error::Other(error.into()))

@@ -32,7 +32,9 @@ pub use download::{PhotoError, WebPhotoFetcher};
 pub use guesty::GuestySource;
 pub use hospitable::HospitableSource;
 pub use hostaway::HostawaySource;
-pub use http::{PmsApi, authorize, connect, import_properties, preview, providers};
+pub use http::{
+    PmsApi, authorize, connect, connections, disconnect, import_properties, preview, providers,
+};
 pub use lodgify::LodgifySource;
 pub use ownerrez::OwnerRezSource;
 pub use service::ImportService;
@@ -278,6 +280,26 @@ pub trait SignIns: Send + Sync {
 #[async_trait]
 pub trait ConnectionRecorder: Send + Sync {
     async fn record(&self, host_id: Uuid, provider: &ProviderName) -> Result<(), Error>;
+
+    async fn imported(&self, _host_id: Uuid, _provider: &ProviderName) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+/// A property system a host has read places from. Better Guests keeps no
+/// credentials, so this is only a record of the link, not a live session.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Connection {
+    pub provider: String,
+    pub connected_at: chrono::DateTime<chrono::Utc>,
+    pub last_imported_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[async_trait]
+pub trait ConnectionBook: Send + Sync {
+    async fn list(&self, host_id: Uuid) -> Result<Vec<Connection>, Error>;
+    /// Forgets the link only. Listings imported from the system are kept.
+    async fn forget(&self, host_id: Uuid, provider: &ProviderName) -> Result<(), Error>;
 }
 
 #[async_trait]

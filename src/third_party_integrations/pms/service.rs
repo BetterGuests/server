@@ -356,6 +356,19 @@ impl Importer for ImportService {
             outcomes.push(outcome);
         }
         drop(queue);
+        if outcomes
+            .iter()
+            .any(|outcome| outcome.state == State::Imported)
+            && let Some(connections) = &self.connections
+            && let Err(error) = connections.imported(host_id, provider).await
+        {
+            tracing::warn!(
+                host = %host_id,
+                provider = %provider,
+                %error,
+                "record property system import"
+            );
+        }
         Ok(outcomes)
     }
 }

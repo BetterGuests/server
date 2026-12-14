@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
@@ -10,7 +10,9 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{Answer, Credentials, Error, Importer, ProviderName, Selection, SignIns};
+use super::{
+    Answer, ConnectionBook, Credentials, Error, Importer, ProviderName, Selection, SignIns,
+};
 use crate::listings::HostPms;
 use crate::web::{self, MaybeUser};
 
@@ -20,6 +22,7 @@ pub struct PmsApi {
     importer: Arc<dyn Importer>,
     sign_ins: Option<Arc<dyn SignIns>>,
     linked: Option<Arc<dyn HostPms>>,
+    book: Option<Arc<dyn ConnectionBook>>,
 }
 
 impl PmsApi {
@@ -28,6 +31,7 @@ impl PmsApi {
             importer,
             sign_ins: None,
             linked: None,
+            book: None,
         }
     }
 
@@ -38,6 +42,11 @@ impl PmsApi {
 
     pub fn with_connection_check(mut self, checker: Arc<dyn HostPms>) -> Self {
         self.linked = Some(checker);
+        self
+    }
+
+    pub fn with_connection_book(mut self, book: Arc<dyn ConnectionBook>) -> Self {
+        self.book = Some(book);
         self
     }
 }
@@ -280,5 +289,53 @@ pub async fn import_properties(
     {
         Ok(outcomes) => web::json(StatusCode::OK, &HashMap::from([("results", outcomes)])),
         Err(error) => refused(&error),
+    }
+}
+
+pub async fn connections(State(api): State<Arc<PmsApi>>, MaybeUser(user): MaybeUser) -> Response {
+    let Some(host_id) = user else {
+        return web::error(StatusCode::UNAUTHORIZED, web::AUTHENTICATION_REQUIRED);
+    };
+    let Some(book) = &api.book else {
+        return web::json(
+            StatusCode::OK,
+            &serde_json::json!({ "connections": Vec::<Value>::new() }),
+        );
+    };
+    match book.list(host_id).await {
+        Ok(found) => web::json(StatusCode::OK, &serde_json::json!({ "connections": found })),
+        Err(error) => {
+            tracing::error!(%error, "list property system connections");
+            web::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not load your property systems",
+            )
+        }
+    }
+}
+
+pub async fn disconnect(
+    State(api): State<Arc<PmsApi>>,
+    MaybeUser(user): MaybeUser,
+    Path(provider): Path<String>,
+) -> Response {
+    let Some(host_id) = user else {
+        return web::error(StatusCode::UNAUTHORIZED, web::AUTHENTICATION_REQUIRED);
+    };
+    let Some(book) = &api.book else {
+        return web::no_content();
+    };
+    match book
+        .forget(host_id, &ProviderName::from(provider.as_str()))
+        .await
+    {
+        Ok(()) => web::no_content(),
+        Err(error) => {
+            tracing::error!(%error, "forget property system connection");
+            web::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not disconnect that system",
+            )
+        }
     }
 }

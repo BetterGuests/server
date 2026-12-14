@@ -199,7 +199,8 @@ fn property_import(
             .with_connections(connections.clone());
     Ok(PmsApi::new(Arc::new(importer))
         .with_sign_ins(sign_ins)
-        .with_connection_check(connections))
+        .with_connection_check(connections.clone())
+        .with_connection_book(connections))
 }
 
 fn destination_service(pool: &PgPool) -> anyhow::Result<Arc<DestinationService>> {
