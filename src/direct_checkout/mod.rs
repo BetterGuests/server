@@ -1,0 +1,151 @@
+mod http;
+mod service;
+mod store;
+
+use async_trait::async_trait;
+use chrono::NaiveDate;
+use serde::Serialize;
+use uuid::Uuid;
+
+use crate::bookings::{self, BookingService};
+use crate::stays;
+use crate::third_party_integrations::pms::{self, GuestDetails, Guests};
+
+pub use http::checkout_quote;
+pub use service::CheckoutService;
+pub use store::PostgresCheckoutStore;
+
+pub const MAX_GUESTS_OF_ONE_KIND: i64 = 50;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stay {
+    pub listing_id: Uuid,
+    pub starts_on: NaiveDate,
+    pub ends_on: NaiveDate,
+    pub guests: Guests,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    PriceView,
+    Reserve,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineKind {
+    Stay,
+    Fee,
+    Discount,
+    Tax,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Line {
+    pub kind: LineKind,
+    pub label: String,
+    pub amount_cents: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CheckoutQuote {
+    pub quote_id: String,
+    pub booking_url: String,
+    pub currency: String,
+    pub lines: Vec<Line>,
+    pub total_cents: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckoutListing {
+    pub host_id: Uuid,
+    pub time_zone: String,
+    pub open_for_booking: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{0}")]
+    InvalidStay(String),
+    #[error("listing not found")]
+    ListingNotFound,
+    #[error(transparent)]
+    Screening(bookings::Error),
+    #[error("this is your own place, so block the dates instead of booking them")]
+    OwnListing,
+    #[error("this listing is not taking bookings right now")]
+    ListingPaused,
+    #[error("those dates are no longer available")]
+    DatesUnavailable,
+    #[error("this place cannot take direct bookings right now")]
+    DirectBookingUnavailable(#[source] pms::Error),
+    #[error("the booking system is busy, try again in a few minutes")]
+    ProviderBusy,
+    #[error("we could not get the price, try again: {0}")]
+    ProviderFailed(#[source] pms::Error),
+    #[error(transparent)]
+    TimeZone(#[from] stays::Error),
+    #[error("{0}: {1}")]
+    Database(&'static str, #[source] sqlx::Error),
+    #[error("{0}")]
+    Other(#[source] pms::Error),
+}
+
+#[async_trait]
+pub trait Listings: Send + Sync {
+    async fn listing(
+        &self,
+        guest_id: Uuid,
+        listing_id: Uuid,
+    ) -> Result<Option<CheckoutListing>, Error>;
+    async fn dates_taken(
+        &self,
+        listing_id: Uuid,
+        starts_on: NaiveDate,
+        ends_on: NaiveDate,
+    ) -> Result<bool, Error>;
+}
+
+#[async_trait]
+pub trait GuestScreening: Send + Sync {
+    async fn screen(
+        &self,
+        guest_id: Uuid,
+        listing_id: Uuid,
+        starts_on: NaiveDate,
+        ends_on: NaiveDate,
+    ) -> Result<(), bookings::Error>;
+}
+
+#[async_trait]
+impl GuestScreening for BookingService {
+    async fn screen(
+        &self,
+        guest_id: Uuid,
+        listing_id: Uuid,
+        starts_on: NaiveDate,
+        ends_on: NaiveDate,
+    ) -> Result<(), bookings::Error> {
+        self.screen_guest(guest_id, listing_id, starts_on, ends_on)
+            .await
+            .map(|_| ())
+    }
+}
+
+#[async_trait]
+pub trait GuestContacts: Send + Sync {
+    async fn contact(&self, account_id: Uuid) -> anyhow::Result<GuestDetails>;
+}
+
+#[async_trait]
+pub trait Quotes: Send + Sync {
+    async fn quote(
+        &self,
+        guest_id: Uuid,
+        stay: Stay,
+        purpose: Purpose,
+    ) -> Result<CheckoutQuote, Error>;
+}
+
+#[cfg(test)]
+mod tests;

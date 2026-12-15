@@ -346,3 +346,229 @@ async fn a_failed_photo_download_never_names_the_address() {
     assert!(!error.to_string().contains("top-secret"), "{error}");
     assert!(!format!("{error:?}").contains("top-secret"), "{error:?}");
 }
+
+#[derive(Default)]
+struct LinksStub(Mutex<Vec<(Uuid, ProviderName, Link)>>);
+
+impl LinksStub {
+    fn recorded(&self) -> Vec<(Uuid, ProviderName, Link)> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl PropertyLinks for LinksStub {
+    async fn link(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+        links: &[Link],
+    ) -> Result<(), Error> {
+        self.0.lock().unwrap().extend(
+            links
+                .iter()
+                .map(|link| (host_id, provider.clone(), link.clone())),
+        );
+        Ok(())
+    }
+
+    async fn property_for(&self, _: Uuid) -> Result<Option<LinkedProperty>, Error> {
+        Ok(None)
+    }
+}
+
+#[tokio::test]
+async fn an_imported_listing_is_linked_to_the_property_it_came_from() {
+    let writer = Arc::new(WriterStub::default());
+    let links = Arc::new(LinksStub::default());
+    let (service, _) = hospitable_service_with(
+        vec![complete_property("p-7", "Pine cabin")],
+        vec![],
+        &writer,
+    );
+    let service = service.with_links(links.clone());
+    let host = Uuid::new_v4();
+
+    let outcomes = service
+        .import(
+            host,
+            &ProviderName::HOSPITABLE,
+            &secret("key"),
+            &chosen(&["p-7"]),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(outcomes[0].state, State::Imported);
+    assert_eq!(
+        links.recorded(),
+        [(
+            host,
+            ProviderName::HOSPITABLE,
+            Link {
+                listing_id: outcomes[0].listing_id.unwrap(),
+                property_id: "p-7".to_owned(),
+            }
+        )]
+    );
+}
+
+#[tokio::test]
+async fn a_listing_added_before_links_existed_is_linked_when_it_shows_as_already_added() {
+    let existing = Uuid::new_v4();
+    let owned = vec![HostListing {
+        id: existing,
+        title: "pine cabin".to_owned(),
+        city: "bend".to_owned(),
+        ..HostListing::default()
+    }];
+    let writer = Arc::new(WriterStub::default());
+    let links = Arc::new(LinksStub::default());
+    let (service, _) = hospitable_service_with(
+        vec![
+            complete_property("p-1", "Pine  Cabin"),
+            complete_property("p-2", "Fir lodge"),
+        ],
+        owned,
+        &writer,
+    );
+    let service = service.with_links(links.clone());
+    let host = Uuid::new_v4();
+
+    let candidates = service
+        .preview(host, &ProviderName::HOSPITABLE, &secret("key"))
+        .await
+        .unwrap();
+    let outcomes = service
+        .import(
+            host,
+            &ProviderName::HOSPITABLE,
+            &secret("key"),
+            &chosen(&["p-1"]),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(candidates[0].state, State::AlreadyAdded);
+    assert_eq!(candidates[1].state, State::Ready);
+    assert_eq!(outcomes[0].state, State::AlreadyAdded);
+    let back_filled = Link {
+        listing_id: existing,
+        property_id: "p-1".to_owned(),
+    };
+    assert_eq!(
+        links.recorded(),
+        [
+            (host, ProviderName::HOSPITABLE, back_filled.clone()),
+            (host, ProviderName::HOSPITABLE, back_filled),
+        ]
+    );
+    assert!(writer.created().is_empty());
+}
+
+fn hospitable_service_with(
+    properties: Vec<Property>,
+    owned: Vec<HostListing>,
+    writer: &Arc<WriterStub>,
+) -> (ImportService, Work) {
+    import_service(
+        ProviderName::HOSPITABLE,
+        Arc::new(SourceStub(properties)),
+        owned,
+        writer.clone(),
+    )
+}
+
+fn owned_listing(title: &str) -> HostListing {
+    HostListing {
+        id: Uuid::new_v4(),
+        title: title.to_owned(),
+        city: "bend".to_owned(),
+        ..HostListing::default()
+    }
+}
+
+#[tokio::test]
+async fn places_from_other_property_systems_are_never_linked() {
+    let writer = Arc::new(WriterStub::default());
+    let links = Arc::new(LinksStub::default());
+    let (service, _) = service_with(
+        vec![
+            complete_property("p-1", "Pine cabin"),
+            complete_property("p-2", "Fir lodge"),
+        ],
+        vec![owned_listing("pine cabin")],
+        &writer,
+    );
+    let service = service.with_links(links.clone());
+
+    service
+        .preview(Uuid::new_v4(), &ProviderName::LODGIFY, &secret("key"))
+        .await
+        .unwrap();
+    let outcomes = import(&service, &chosen(&["p-1", "p-2"])).await.unwrap();
+
+    assert_eq!(outcomes[1].state, State::Imported);
+    assert!(links.recorded().is_empty());
+}
+
+#[tokio::test]
+async fn an_earlier_listing_is_not_linked_when_its_name_and_city_are_shared() {
+    let writer = Arc::new(WriterStub::default());
+    let links = Arc::new(LinksStub::default());
+    let host = Uuid::new_v4();
+    let (two_listings, _) = hospitable_service_with(
+        vec![complete_property("p-1", "Pine cabin")],
+        vec![owned_listing("pine cabin"), owned_listing("Pine Cabin")],
+        &writer,
+    );
+    let (two_properties, _) = hospitable_service_with(
+        vec![
+            complete_property("p-1", "Pine cabin"),
+            complete_property("p-2", "Pine  Cabin"),
+        ],
+        vec![owned_listing("pine cabin")],
+        &writer,
+    );
+    let unique = owned_listing("fir lodge");
+    let (one_of_each, _) = hospitable_service_with(
+        vec![
+            complete_property("p-1", "Pine cabin"),
+            complete_property("p-2", "Pine  Cabin"),
+            complete_property("p-3", "Fir lodge"),
+        ],
+        vec![owned_listing("pine cabin"), unique.clone()],
+        &writer,
+    );
+
+    for service in [two_listings, two_properties, one_of_each] {
+        let service = service.with_links(links.clone());
+        let candidates = service
+            .preview(host, &ProviderName::HOSPITABLE, &secret("key"))
+            .await
+            .unwrap();
+        assert_eq!(candidates[0].state, State::AlreadyAdded);
+        service
+            .import(
+                host,
+                &ProviderName::HOSPITABLE,
+                &secret("key"),
+                &chosen(&["p-1", "p-2", "p-3"]),
+            )
+            .await
+            .unwrap();
+    }
+
+    let back_filled = Link {
+        listing_id: unique.id,
+        property_id: "p-3".to_owned(),
+    };
+    assert_eq!(
+        links.recorded(),
+        [
+            (host, ProviderName::HOSPITABLE, back_filled.clone()),
+            (host, ProviderName::HOSPITABLE, back_filled),
+        ]
+    );
+    assert!(writer.created().is_empty());
+}

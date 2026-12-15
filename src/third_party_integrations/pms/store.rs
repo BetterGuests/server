@@ -1,8 +1,12 @@
 use async_trait::async_trait;
-use sqlx::PgPool;
+use sqlx::postgres::PgRow;
+use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
-use super::{ConnectionRecorder, Error, ProviderName};
+use super::{
+    ConnectionRecorder, Error, KeptTokens, Link, LinkedProperty, PropertyLinks, ProviderName,
+    SealedTokens, SignInVault,
+};
 use crate::db;
 use crate::listings::{BoxError, HostPms};
 
@@ -21,17 +25,26 @@ fn failed(context: &'static str) -> impl FnOnce(sqlx::Error) -> Error {
     move |error| Error::Context(context.to_owned(), Box::new(Error::Other(error.into())))
 }
 
+fn unavailable(error: sqlx::Error) -> Error {
+    Error::Other(error.into())
+}
+
+async fn ensure_host_account(tx: &mut db::Tx, host_id: Uuid) -> Result<(), Error> {
+    sqlx::query("INSERT INTO app.accounts (id) VALUES ($1) ON CONFLICT (id) DO NOTHING")
+        .bind(host_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(failed("ensure host account"))?;
+    Ok(())
+}
+
 #[async_trait]
 impl ConnectionRecorder for PostgresConnectionStore {
     async fn record(&self, host_id: Uuid, provider: &ProviderName) -> Result<(), Error> {
         let mut tx = db::user_tx(&self.pool, host_id)
             .await
-            .map_err(|error| Error::Other(error.into()))?;
-        sqlx::query("INSERT INTO app.accounts (id) VALUES ($1) ON CONFLICT (id) DO NOTHING")
-            .bind(host_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(failed("ensure host account"))?;
+            .map_err(unavailable)?;
+        ensure_host_account(&mut tx, host_id).await?;
         sqlx::query(
             "
 			INSERT INTO app.host_pms_connections (host_id, provider) VALUES ($1, $2)
@@ -42,9 +55,181 @@ impl ConnectionRecorder for PostgresConnectionStore {
         .execute(&mut *tx)
         .await
         .map_err(failed("record property system connection"))?;
-        tx.commit()
+        tx.commit().await.map_err(unavailable)
+    }
+}
+
+fn kept_from(row: &PgRow) -> Result<KeptTokens, sqlx::Error> {
+    Ok(KeptTokens {
+        tokens: SealedTokens {
+            sealed: row.try_get(0)?,
+            access_expires_at: row.try_get(1)?,
+        },
+        generation: row.try_get(2)?,
+    })
+}
+
+#[async_trait]
+impl SignInVault for PostgresConnectionStore {
+    async fn keep(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+        tokens: &SealedTokens,
+    ) -> Result<(), Error> {
+        let mut tx = db::user_tx(&self.pool, host_id)
             .await
-            .map_err(|error| Error::Other(error.into()))
+            .map_err(unavailable)?;
+        ensure_host_account(&mut tx, host_id).await?;
+        sqlx::query(
+            "
+			INSERT INTO app.host_pms_sign_ins (host_id, provider, sealed_tokens, access_expires_at)
+			VALUES ($1, $2, $3, $4)
+			ON CONFLICT (host_id, provider) DO UPDATE SET
+				sealed_tokens = EXCLUDED.sealed_tokens,
+				access_expires_at = EXCLUDED.access_expires_at,
+				generation = app.host_pms_sign_ins.generation + 1,
+				updated_at = now()",
+        )
+        .bind(host_id)
+        .bind(provider.as_str())
+        .bind(&tokens.sealed)
+        .bind(tokens.access_expires_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(failed("keep property system sign in"))?;
+        tx.commit().await.map_err(unavailable)
+    }
+
+    async fn kept(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+    ) -> Result<Option<KeptTokens>, Error> {
+        let mut tx = db::user_tx(&self.pool, host_id)
+            .await
+            .map_err(unavailable)?;
+        let row = sqlx::query(
+            "
+			SELECT sealed_tokens, access_expires_at, generation FROM app.host_pms_sign_ins
+			WHERE host_id = $1 AND provider = $2",
+        )
+        .bind(host_id)
+        .bind(provider.as_str())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(failed("read property system sign in"))?;
+        tx.commit().await.map_err(unavailable)?;
+        row.as_ref()
+            .map(kept_from)
+            .transpose()
+            .map_err(failed("read property system sign in"))
+    }
+
+    async fn replace(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+        generation: i64,
+        tokens: &SealedTokens,
+    ) -> Result<bool, Error> {
+        let mut tx = db::user_tx(&self.pool, host_id)
+            .await
+            .map_err(unavailable)?;
+        let replaced = sqlx::query(
+            "
+			UPDATE app.host_pms_sign_ins SET
+				sealed_tokens = $4,
+				access_expires_at = $5,
+				generation = generation + 1,
+				updated_at = now()
+			WHERE host_id = $1 AND provider = $2 AND generation = $3",
+        )
+        .bind(host_id)
+        .bind(provider.as_str())
+        .bind(generation)
+        .bind(&tokens.sealed)
+        .bind(tokens.access_expires_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(failed("replace property system sign in"))?
+        .rows_affected()
+            == 1;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(replaced)
+    }
+
+    async fn forget(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+        generation: i64,
+    ) -> Result<(), Error> {
+        let mut tx = db::user_tx(&self.pool, host_id)
+            .await
+            .map_err(unavailable)?;
+        sqlx::query(
+            "
+			DELETE FROM app.host_pms_sign_ins
+			WHERE host_id = $1 AND provider = $2 AND generation = $3",
+        )
+        .bind(host_id)
+        .bind(provider.as_str())
+        .bind(generation)
+        .execute(&mut *tx)
+        .await
+        .map_err(failed("forget property system sign in"))?;
+        tx.commit().await.map_err(unavailable)
+    }
+}
+
+#[async_trait]
+impl PropertyLinks for PostgresConnectionStore {
+    async fn link(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+        links: &[Link],
+    ) -> Result<(), Error> {
+        let listing_ids: Vec<Uuid> = links.iter().map(|link| link.listing_id).collect();
+        let property_ids: Vec<&str> = links.iter().map(|link| link.property_id.as_str()).collect();
+        let mut tx = db::user_tx(&self.pool, host_id)
+            .await
+            .map_err(unavailable)?;
+        sqlx::query(
+            "
+			INSERT INTO app.listing_pms_properties (listing_id, host_id, provider, property_id)
+			SELECT l.id, l.host_id, $2, wanted.property_id
+			FROM unnest($3::uuid[], $4::text[]) AS wanted (listing_id, property_id)
+			JOIN app.listings l ON l.id = wanted.listing_id AND l.host_id = $1
+			WHERE length(wanted.property_id) BETWEEN 1 AND 200
+			ON CONFLICT DO NOTHING",
+        )
+        .bind(host_id)
+        .bind(provider.as_str())
+        .bind(&listing_ids)
+        .bind(&property_ids)
+        .execute(&mut *tx)
+        .await
+        .map_err(failed("link listings to their property system"))?;
+        tx.commit().await.map_err(unavailable)
+    }
+
+    async fn property_for(&self, listing_id: Uuid) -> Result<Option<LinkedProperty>, Error> {
+        let mut tx = db::public_tx(&self.pool).await.map_err(unavailable)?;
+        let row: Option<(Uuid, String, String)> = sqlx::query_as(
+            "SELECT host_id, provider, property_id FROM app.listing_pms_property($1)",
+        )
+        .bind(listing_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(failed("read listing property system link"))?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(row.map(|(host_id, provider, property_id)| LinkedProperty {
+            host_id,
+            provider: ProviderName::from(provider.as_str()),
+            property_id,
+        }))
     }
 }
 

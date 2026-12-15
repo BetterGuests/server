@@ -5,13 +5,14 @@ use anyhow::anyhow;
 use sqlx::PgPool;
 
 use super::adapters::{
-    AccountLegalNames, BannerObjects, BookingHostFees, ClerkPhones, ListingLocations,
-    ManualCheckEmails, Verified,
+    AccountContacts, AccountLegalNames, BannerObjects, BookingHostFees, ClerkPhones,
+    ListingLocations, ManualCheckEmails, Verified,
 };
 use super::routes::{AgentAccess, RouteDeps};
 use crate::account_deletion::{AccountDeletionService, Dependencies, PostgresAccountDeletionStore};
 use crate::accounts::{AccountService, PostgresAccountStore};
 use crate::agent_oauth::{self, AgentOAuthService, OAuthServer, PostgresOAuthStore};
+use crate::airbnb_prices;
 use crate::auth::{
     AuthService, Authenticator, ClerkConfig, ClerkTokenVerifier, ClerkUsers, NamingProvisioner,
 };
@@ -24,6 +25,7 @@ use crate::calendars::{self, CalendarService, PostgresCalendarStore};
 use crate::cancellations::{CancellationService, PostgresCancellationStore};
 use crate::compliance::{ComplianceService, PostgresComplianceStore};
 use crate::destinations::{self, DestinationService, PostgresDestinationStore};
+use crate::direct_checkout::{self, CheckoutService, PostgresCheckoutStore};
 use crate::email::{self, ResendClient};
 use crate::feedback::{FeedbackService, PostgresFeedbackStore};
 use crate::guest_tier::{GuestTierService, PostgresGuestTierStore};
@@ -192,14 +194,24 @@ fn agent_sign_in(lookup: Lookup<'_>, pool: &PgPool) -> anyhow::Result<Option<Age
     }))
 }
 
+struct PropertySystems {
+    api: PmsApi,
+    host_tokens: Arc<dyn pms::HostTokens>,
+    hospitable_quotes: Option<Arc<dyn pms::Quoter>>,
+}
+
 fn property_import(
     lookup: Lookup<'_>,
     listing_store: Arc<PostgresListingStore>,
     listing_service: Arc<ListingService>,
     connections: Arc<pms::PostgresConnectionStore>,
-) -> anyhow::Result<PmsApi> {
+) -> anyhow::Result<PropertySystems> {
     let apps = pms::apps_from_lookup(lookup)?;
-    let sign_ins = Arc::new(pms::SignInService::new(&apps));
+    let sign_ins = Arc::new(pms::SignInService::new(&apps).with_vault(connections.clone()));
+    let hospitable_quotes = apps
+        .iter()
+        .find(|app| app.provider == pms::ProviderName::HOSPITABLE)
+        .and_then(|app| app.quoter.clone());
     let mut sources: HashMap<pms::ProviderName, Arc<dyn pms::Source>> = HashMap::new();
     sources.insert(
         pms::ProviderName::LODGIFY,
@@ -218,10 +230,38 @@ fn property_import(
     let importer =
         pms::ImportService::new(sources, listing_store, listing_service, Arc::new(photos))
             .with_sign_ins(sign_ins.clone())
-            .with_connections(connections.clone());
-    Ok(PmsApi::new(Arc::new(importer))
-        .with_sign_ins(sign_ins)
-        .with_connection_check(connections))
+            .with_connections(connections.clone())
+            .with_links(connections.clone());
+    Ok(PropertySystems {
+        api: PmsApi::new(Arc::new(importer))
+            .with_sign_ins(sign_ins.clone())
+            .with_connection_check(connections),
+        host_tokens: sign_ins,
+        hospitable_quotes,
+    })
+}
+
+fn direct_checkout(
+    pool: &PgPool,
+    systems: &PropertySystems,
+    links: Arc<pms::PostgresConnectionStore>,
+    contacts: AccountContacts,
+    screening: Arc<BookingService>,
+) -> Option<Arc<CheckoutService>> {
+    let Some(quoter) = systems.hospitable_quotes.clone() else {
+        tracing::warn!("Hospitable checkout is off: HOSPITABLE_CLIENT_ID is not set");
+        return None;
+    };
+    Some(Arc::new(
+        CheckoutService::new(
+            links,
+            systems.host_tokens.clone(),
+            quoter,
+            Arc::new(PostgresCheckoutStore::new(pool.clone())),
+            screening,
+        )
+        .with_contacts(Arc::new(contacts)),
+    ))
 }
 
 fn destination_service(pool: &PgPool) -> anyhow::Result<Arc<DestinationService>> {
@@ -465,11 +505,11 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     }
     let listing_service = Arc::new(listing_service);
 
-    let pms = property_import(
+    let property_systems = property_import(
         lookup,
         listing_store.clone(),
         listing_service.clone(),
-        pms_connections,
+        pms_connections.clone(),
     )
     .map_err(|error| anyhow!("property system configuration: {error:#}"))?;
 
@@ -497,6 +537,16 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
             .with_link_check(trust.clone());
     }
     let booking_service = Arc::new(booking_service);
+    let direct_checkout = direct_checkout(
+        pool,
+        &property_systems,
+        pms_connections,
+        AccountContacts {
+            accounts: account_store.clone(),
+            clerk: clerk.clone(),
+        },
+        booking_service.clone(),
+    );
 
     let proof_store = Arc::new(PostgresProofStore::new(pool.clone()));
     let proof_objects = storage.clone().map(|store| {
@@ -551,8 +601,11 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         .with_public_reader(public_listings.clone())
         .with_featured(public_listings.clone())
         .with_search(public_listings, destinations.clone(), destinations.clone());
-    let pricing = PricingService::new(Arc::new(PostgresPricingStore::new(pool.clone())))
+    let mut pricing = PricingService::new(Arc::new(PostgresPricingStore::new(pool.clone())))
         .with_discounts(guest_discounts.clone());
+    if let Some(checkout) = &direct_checkout {
+        pricing = pricing.with_direct_checkout(checkout.clone());
+    }
     let realtime_handler = RealtimeHandler::new(realtime.clone(), auth_service, &origins)
         .with_receiver(
             messages::TYPING_EVENT_KIND,
@@ -582,6 +635,8 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
             .with_reader(booking_service.clone())
             .with_responder(booking_service),
     ));
+    deps.direct_checkout =
+        direct_checkout.map(|checkout| checkout as Arc<dyn direct_checkout::Quotes>);
     deps.messages = Some(Arc::new(MessageApi::from_service(message_service)));
     deps.realtime = Some(Arc::new(realtime_handler));
     deps.verification = Some(Arc::new(VerificationHttp::new(
@@ -621,12 +676,15 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         report_service,
     )));
     deps.calendars = Some(calendar_service.clone());
-    deps.pms = Some(Arc::new(pms));
+    deps.pms = Some(Arc::new(property_systems.api));
     deps.host_billing = Some(host_billing.clone());
     deps.boosts = Some(boosts.clone());
     deps.feedback = Some(feedback);
     deps.wishlists = Some(Arc::new(WishlistService::new(Arc::new(
         PostgresWishlistStore::new(pool.clone()),
+    ))));
+    deps.airbnb_prices = Some(Arc::new(airbnb_prices::Service::new(Arc::new(
+        airbnb_prices::PostgresStore::new(pool.clone()),
     ))));
     deps.shortcuts = shortcuts;
     deps.bans = Some(Arc::new(BanService::new(

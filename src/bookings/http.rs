@@ -218,7 +218,7 @@ pub async fn create_booking(
     }
 }
 
-fn create_failure(error: Error) -> Response {
+pub fn create_failure(error: Error) -> Response {
     let message = error.to_string();
     match error {
         Error::StepsRequired(missing) => {

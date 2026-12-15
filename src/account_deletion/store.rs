@@ -88,6 +88,14 @@ impl PostgresAccountDeletionStore {
             .bind(account_id)
             .execute(&mut *tx)
             .await?;
+        sqlx::query("DELETE FROM app.host_pms_sign_ins WHERE host_id = $1")
+            .bind(account_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM app.listing_pms_properties WHERE host_id = $1")
+            .bind(account_id)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await
     }
 }

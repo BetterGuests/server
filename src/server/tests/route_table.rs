@@ -62,18 +62,41 @@ fn setting(name: &str) -> String {
         "STRIPE_SECRET_KEY" => "sk_test_route_table",
         "TEST_TIME_SKIP" => "true",
         "TEST_SKIP_ACCOUNTS" => "all",
+        "HOSPITABLE_CLIENT_ID" => "route-table-hospitable",
+        "HOSPITABLE_CLIENT_SECRET" => "route-table-hospitable-secret",
         _ => "",
     }
     .to_owned()
 }
 
-fn everything_on() -> RouteDeps {
+fn wired(lookup: &dyn Fn(&str) -> String) -> RouteDeps {
     let pool = PgPoolOptions::new()
         .acquire_timeout(Duration::from_millis(100))
         .connect_lazy("postgres://nobody@127.0.0.1:1/none")
         .expect("lazy pool");
-    let (deps, _) = route_deps(&pool, &setting).expect("every feature wires");
+    let (deps, _) = route_deps(&pool, lookup).expect("every feature wires");
     deps
+}
+
+fn everything_on() -> RouteDeps {
+    wired(&setting)
+}
+
+#[tokio::test]
+async fn checkout_quotes_are_mounted_only_when_hospitable_sign_in_is_set_up() {
+    let without_hospitable = wired(&|name: &str| {
+        if name.starts_with("HOSPITABLE_") {
+            String::new()
+        } else {
+            setting(name)
+        }
+    });
+    let api = tables(&without_hospitable)
+        .signed_in
+        .expect("the signed-in routes are mounted");
+    let mounted = owned(&api.patterns());
+    assert!(!mounted.contains("POST /api/v1/listings/{listing_id}/checkout-quote"));
+    assert!(mounted.contains("POST /api/v1/bookings"));
 }
 
 fn signed_in_patterns() -> BTreeSet<String> {

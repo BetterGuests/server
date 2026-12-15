@@ -5,6 +5,7 @@ use axum::extract::{Request, State};
 use axum::http::Method;
 use axum::middleware::{Next, from_fn_with_state};
 use axum::routing::MethodRouter;
+use uuid::Uuid;
 
 use crate::middleware::{Budget, Key, RateLimiter, by_client_ip, client_ip, everyone, limit};
 use crate::web::CurrentUser;
@@ -22,6 +23,8 @@ pub const PROOF_UPLOAD: Budget = Budget::per_hour(10);
 pub const DESTINATION: Budget = Budget::per_minute(120);
 pub const DESTINATION_CEILING: Budget = Budget::per_minute(3000);
 pub const BOOKING_REQUEST: Budget = Budget::per_hour(10);
+pub const CHECKOUT_QUOTE: Budget = Budget::per_hour(120);
+pub const CHECKOUT_QUOTE_PER_LISTING: Budget = Budget::per_hour(600);
 pub const CONVERSATION: Budget = Budget::per_hour(20);
 pub const MESSAGE: Budget = Budget::per_minute(30);
 pub const REVIEW: Budget = Budget::per_hour(20);
@@ -66,6 +69,27 @@ fn capped(route: MethodRouter, per_client: Budget, ceiling: Budget) -> MethodRou
         limited_by(route, ceiling, everyone),
         per_client,
         by_client_ip,
+    )
+}
+
+pub fn listing_in_path(request: &Request) -> String {
+    let listing = request
+        .uri()
+        .path()
+        .split('/')
+        .skip_while(|segment| *segment != "listings")
+        .nth(1)
+        .and_then(|segment| Uuid::parse_str(segment).ok());
+    match listing {
+        Some(listing_id) => format!("listing:{listing_id}"),
+        None => "listing:unknown".to_owned(),
+    }
+}
+
+pub fn limit_checkout_quotes(route: MethodRouter) -> MethodRouter {
+    per_account(
+        CHECKOUT_QUOTE,
+        limited_by(route, CHECKOUT_QUOTE_PER_LISTING, listing_in_path),
     )
 }
 

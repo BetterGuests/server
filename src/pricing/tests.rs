@@ -158,6 +158,55 @@ async fn without_discounts_configured_a_guest_quote_is_undiscounted() {
     assert_eq!((quote.discount_cents, quote.total_cents), (0, 30000));
 }
 
+struct CheckoutStub(Option<Uuid>);
+
+#[async_trait]
+impl DirectCheckout for CheckoutStub {
+    async fn offers_direct_checkout(&self, listing_id: Uuid) -> anyhow::Result<bool> {
+        match self.0 {
+            Some(linked) => Ok(linked == listing_id),
+            None => Err(anyhow::anyhow!("links are down")),
+        }
+    }
+}
+
+#[tokio::test]
+async fn only_a_place_with_direct_checkout_says_so_and_others_leave_the_field_out() {
+    let linked = Uuid::new_v4();
+    let service = service(DiscountsStub(Some(("new", 0))))
+        .with_direct_checkout(Arc::new(CheckoutStub(Some(linked))));
+
+    let offered = service.quote(linked, stay_dates()).await.unwrap();
+    let for_guest = service
+        .quote_for_guest(Uuid::new_v4(), linked, stay_dates())
+        .await
+        .unwrap();
+    let other = service.quote(Uuid::new_v4(), stay_dates()).await.unwrap();
+
+    assert!(offered.direct_checkout && for_guest.direct_checkout);
+    assert!(!other.direct_checkout);
+    let shown = serde_json::to_value(&offered).unwrap();
+    assert_eq!(shown["direct_checkout"], serde_json::json!(true));
+    let hidden = serde_json::to_value(&other).unwrap();
+    assert_eq!(hidden.get("direct_checkout"), None);
+}
+
+#[tokio::test]
+async fn a_failed_direct_checkout_check_still_prices_the_stay_without_the_field() {
+    let service =
+        service(DiscountsStub(Some(("new", 0)))).with_direct_checkout(Arc::new(CheckoutStub(None)));
+    let unconfigured = PricingService::new(Arc::new(StoreStub::default()));
+
+    let quote = service.quote(Uuid::new_v4(), stay_dates()).await.unwrap();
+    let plain = unconfigured
+        .quote(Uuid::new_v4(), stay_dates())
+        .await
+        .unwrap();
+
+    assert!(!quote.direct_checkout && !plain.direct_checkout);
+    assert_eq!(quote.total_cents, 30000);
+}
+
 #[tokio::test]
 async fn a_guest_quote_fails_when_the_discount_cannot_be_worked_out() {
     assert!(guest_quote(&service(DiscountsStub(None))).await.is_err());

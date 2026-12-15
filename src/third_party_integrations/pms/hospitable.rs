@@ -1,24 +1,35 @@
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
+use reqwest::StatusCode;
 use reqwest::header::CONTENT_TYPE;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 use tokio::time::Instant;
 use unicode_general_category::{GeneralCategory, get_general_category};
+use url::Url;
 
 use super::client::{
     FlexibleId, FlexibleNumber, Payload, complete_each, detail_address, failed, fetch_token,
-    get_json, go_order, new_api_client,
+    get_json, go_order, new_api_client, post_json,
 };
 use super::countries::country_code;
 use super::property_types::property_type_named;
 use super::text::{first_filled, form_encode, go_lower};
-use super::{Authorizer, Credentials, Error, MAX_PROPERTIES, Property, Source};
+use super::{
+    Authorizer, Charge, Credentials, Error, Grant, GuestDetails, Guests, MAX_PROPERTIES, Property,
+    QuoteRequest, Quoter, Source, StayQuote,
+};
 use crate::listings::{Address, ListingType};
 
 const HOSPITABLE_ADDRESS: &str = "https://public.api.hospitable.com";
 const HOSPITABLE_AUTH_ADDRESS: &str = "https://auth.hospitable.com";
+const HOSPITABLE_DOMAIN: &str = "hospitable.com";
 const PAGE_SIZE: usize = 100;
+const DATE_FIELDS: [&str; 2] = ["checkin", "checkout"];
+const GUEST_DETAILS_FIELD: &str = "guest_details.";
+const MAX_LABEL_CHARS: usize = 80;
+const MAX_CHARGES: usize = 40;
 
 pub struct HospitableSource {
     client: reqwest::Client,
@@ -118,6 +129,85 @@ struct Images {
 
 impl Payload for Images {}
 
+#[derive(Serialize)]
+struct QuoteBody<'a> {
+    checkin_date: String,
+    checkout_date: String,
+    guests: &'a Guests,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    guest_details: Option<&'a GuestDetails>,
+}
+
+impl<'a> From<&'a QuoteRequest> for QuoteBody<'a> {
+    fn from(request: &'a QuoteRequest) -> Self {
+        Self {
+            checkin_date: request.checkin.format("%Y-%m-%d").to_string(),
+            checkout_date: request.checkout.format("%Y-%m-%d").to_string(),
+            guests: &request.guests,
+            guest_details: (!request.guest.email.trim().is_empty()).then_some(&request.guest),
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Refusal {
+    errors: BTreeMap<String, Value>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Amount {
+    amount: FlexibleNumber,
+    label: String,
+}
+
+#[derive(Default)]
+struct Total(Amount);
+
+impl<'de> Deserialize<'de> for Total {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let entry = match Value::deserialize(deserializer)? {
+            Value::Array(entries) => entries.into_iter().next().unwrap_or_default(),
+            other => other,
+        };
+        Ok(Self(serde_json::from_value(entry).unwrap_or_default()))
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Totals {
+    sub_total: Total,
+    total: Total,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Financials {
+    taxes: Vec<Amount>,
+    fees: Vec<Amount>,
+    discounts: Vec<Amount>,
+    totals: Totals,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct QuoteData {
+    quote_id: FlexibleId,
+    booking_url: String,
+    currency: String,
+    financials: Financials,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct QuoteReply {
+    data: QuoteData,
+}
+
+impl Payload for QuoteReply {}
+
 impl HospitableSource {
     pub fn new(client_id: impl Into<String>, client_secret: impl Into<String>) -> Self {
         Self {
@@ -137,6 +227,27 @@ impl HospitableSource {
     pub fn with_auth_url(mut self, address: impl Into<String>) -> Self {
         self.auth_address = address.into();
         self
+    }
+
+    async fn token(
+        &self,
+        grant_type: &str,
+        (proof_name, proof): (&str, &str),
+        deadline: Instant,
+    ) -> Result<Grant, Error> {
+        let body = serde_json::to_vec(&BTreeMap::from([
+            ("client_id", self.client_id.as_str()),
+            ("client_secret", self.client_secret.as_str()),
+            ("grant_type", grant_type),
+            (proof_name, proof),
+        ]))
+        .map_err(failed)?;
+        let request = self
+            .client
+            .post(format!("{}/oauth/token", self.auth_address))
+            .header(CONTENT_TYPE, "application/json")
+            .body(body);
+        Ok(fetch_token(&self.client, request, deadline).await?.grant())
     }
 
     async fn add_price(&self, authorization: &str, property: &mut Property, deadline: Instant) {
@@ -191,22 +302,14 @@ impl Authorizer for HospitableSource {
         format!("{}/oauth/authorize?{query}", self.auth_address)
     }
 
-    async fn exchange(&self, code: &str, deadline: Instant) -> Result<String, Error> {
-        let body = serde_json::to_vec(&BTreeMap::from([
-            ("client_id", self.client_id.as_str()),
-            ("client_secret", self.client_secret.as_str()),
-            ("grant_type", "authorization_code"),
-            ("code", code),
-        ]))
-        .map_err(failed)?;
-        let request = self
-            .client
-            .post(format!("{}/oauth/token", self.auth_address))
-            .header(CONTENT_TYPE, "application/json")
-            .body(body);
-        Ok(fetch_token(&self.client, request, deadline)
-            .await?
-            .access_token)
+    async fn exchange(&self, code: &str, deadline: Instant) -> Result<Grant, Error> {
+        self.token("authorization_code", ("code", code), deadline)
+            .await
+    }
+
+    async fn refresh(&self, refresh_token: &str, deadline: Instant) -> Result<Grant, Error> {
+        self.token("refresh_token", ("refresh_token", refresh_token), deadline)
+            .await
     }
 }
 
@@ -244,6 +347,209 @@ impl Source for HospitableSource {
         })
         .await;
         Ok(properties)
+    }
+}
+
+#[async_trait]
+impl Quoter for HospitableSource {
+    async fn quote(
+        &self,
+        access_token: &str,
+        request: &QuoteRequest,
+        deadline: Instant,
+    ) -> Result<StayQuote, Error> {
+        let address = Some(request.property_id.as_str())
+            .filter(|id| !id.is_empty())
+            .and_then(|id| detail_address(&self.address, "/v2/properties/", id, "/quote"))
+            .ok_or_else(|| failed("unusable property id"))?;
+        let authorization = format!("Bearer {access_token}");
+        let headers = [("authorization", authorization.as_str())];
+        let mut body = QuoteBody::from(request);
+        let mut details_may_be_refused = false;
+        let first = post_json::<QuoteReply>(
+            &self.client,
+            &address,
+            &headers,
+            &body,
+            deadline,
+            |status, reply| {
+                details_may_be_refused =
+                    invalid_request(status) || field_problem(reply) == FieldProblem::GuestDetails;
+                quote_refusal(status, reply)
+            },
+        )
+        .await;
+        let reply = match first {
+            Err(_) if body.guest_details.is_some() && details_may_be_refused => {
+                body.guest_details = None;
+                post_json(
+                    &self.client,
+                    &address,
+                    &headers,
+                    &body,
+                    deadline,
+                    quote_refusal,
+                )
+                .await?
+            }
+            outcome => outcome?,
+        };
+        reply.data.stay_quote()
+    }
+}
+
+fn invalid_request(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY
+    )
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum FieldProblem {
+    GuestDetails,
+    Dates,
+    Other,
+}
+
+fn field_problem(body: &[u8]) -> FieldProblem {
+    let fields: Vec<String> = serde_json::from_slice::<Refusal>(body)
+        .map(|refusal| {
+            refusal
+                .errors
+                .into_keys()
+                .map(|key| go_lower(&key))
+                .collect()
+        })
+        .unwrap_or_default();
+    if fields
+        .iter()
+        .any(|field| field.starts_with(GUEST_DETAILS_FIELD))
+    {
+        FieldProblem::GuestDetails
+    } else if fields
+        .iter()
+        .any(|field| DATE_FIELDS.iter().any(|date| field.starts_with(date)))
+    {
+        FieldProblem::Dates
+    } else {
+        FieldProblem::Other
+    }
+}
+
+pub(super) fn quote_refusal(status: StatusCode, body: &[u8]) -> Error {
+    match status {
+        StatusCode::UNAUTHORIZED => Error::CredentialsRefused,
+        StatusCode::CONFLICT => Error::DatesUnavailable,
+        StatusCode::TOO_MANY_REQUESTS => Error::ProviderBusy,
+        StatusCode::FORBIDDEN => Error::DirectBookingRefused,
+        status if invalid_request(status) => match field_problem(body) {
+            FieldProblem::GuestDetails => {
+                failed(format!("status {}: guest details", status.as_u16()))
+            }
+            FieldProblem::Dates => Error::DatesUnavailable,
+            FieldProblem::Other => Error::DirectBookingRefused,
+        },
+        client if client.is_client_error() => Error::DirectBookingRefused,
+        other => failed(format!("status {}", other.as_u16())),
+    }
+}
+
+pub(super) fn hospitable_checkout_link(address: &str) -> Option<String> {
+    let link = Url::parse(address).ok()?;
+    let host = link.host_str().unwrap_or_default().to_ascii_lowercase();
+    let on_hospitable = link.scheme() == "https"
+        && link.username().is_empty()
+        && link.password().is_none()
+        && link.port().is_none()
+        && host
+            .strip_suffix(HOSPITABLE_DOMAIN)
+            .is_some_and(|subdomain| subdomain.len() > 1 && subdomain.ends_with('.'));
+    on_hospitable.then(|| link.to_string())
+}
+
+fn whole_cents(amount: &Amount) -> i64 {
+    amount.amount.0.round() as i64
+}
+
+fn short_label(label: &str, fallback_label: &str) -> String {
+    first_filled(&[label.trim(), fallback_label])
+        .chars()
+        .take(MAX_LABEL_CHARS)
+        .collect::<String>()
+        .trim_end()
+        .to_owned()
+}
+
+fn charges(amounts: Vec<Amount>, fallback_label: &str, room: &mut usize) -> Vec<Charge> {
+    let taken = amounts.len().min(*room);
+    *room -= taken;
+    amounts
+        .into_iter()
+        .take(taken)
+        .map(|amount| Charge {
+            amount_cents: whole_cents(&amount),
+            label: short_label(&amount.label, fallback_label),
+        })
+        .collect()
+}
+
+fn sum(charges: &[Charge]) -> i64 {
+    charges.iter().fold(0_i64, |total, charge| {
+        total.saturating_add(charge.amount_cents)
+    })
+}
+
+impl QuoteData {
+    fn stay_quote(self) -> Result<StayQuote, Error> {
+        if self.quote_id.0.is_empty() {
+            return Err(failed("quote without an id"));
+        }
+        let booking_url = hospitable_checkout_link(&self.booking_url)
+            .ok_or_else(|| failed("checkout link outside Hospitable"))?;
+        let currency = self.currency.trim().to_ascii_uppercase();
+        if currency.is_empty() {
+            return Err(failed("quote without a currency"));
+        }
+        let totals = &self.financials.totals;
+        let total_cents = whole_cents(&totals.total.0);
+        if total_cents <= 0 {
+            return Err(failed("quote without a total"));
+        }
+        let stay_cents = whole_cents(&totals.sub_total.0);
+        let mut room = MAX_CHARGES;
+        let fees = charges(self.financials.fees, "Fee", &mut room);
+        let mut discounts = charges(self.financials.discounts, "Discount", &mut room);
+        for discount in &mut discounts {
+            discount.amount_cents = -discount.amount_cents.abs();
+        }
+        let taxes = charges(self.financials.taxes, "Tax", &mut room);
+        let (fees_cents, discounts_cents, taxes_cents) = (sum(&fees), sum(&discounts), sum(&taxes));
+        let lines_cents = stay_cents
+            .saturating_add(fees_cents)
+            .saturating_add(discounts_cents)
+            .saturating_add(taxes_cents);
+        if lines_cents != total_cents {
+            tracing::warn!(
+                stay_cents,
+                fees_cents,
+                discounts_cents,
+                taxes_cents,
+                lines_cents,
+                total_cents,
+                "Hospitable quote lines do not add up to its total"
+            );
+        }
+        Ok(StayQuote {
+            quote_id: self.quote_id.0,
+            booking_url,
+            currency,
+            stay_cents,
+            fees,
+            discounts,
+            taxes,
+            total_cents,
+        })
     }
 }
 

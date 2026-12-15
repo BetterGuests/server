@@ -30,6 +30,8 @@ pub struct Quote {
     pub guest_tier: String,
     pub discount_percent: i64,
     pub discount_cents: i64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub direct_checkout: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -101,6 +103,11 @@ pub trait GuestDiscounts: Send + Sync {
         guest_id: Uuid,
         listing_id: Uuid,
     ) -> Result<(String, i64), Error>;
+}
+
+#[async_trait]
+pub trait DirectCheckout: Send + Sync {
+    async fn offers_direct_checkout(&self, listing_id: Uuid) -> anyhow::Result<bool>;
 }
 
 #[async_trait]

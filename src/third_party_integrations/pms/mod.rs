@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize, Serializer};
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -103,6 +104,10 @@ pub enum Error {
     TooManySelected,
     #[error("that sign in ran out, connect again")]
     SignInExpired,
+    #[error("those dates are no longer available")]
+    DatesUnavailable,
+    #[error("this place cannot take direct bookings right now")]
+    DirectBookingRefused,
     #[error("{0}: {1}")]
     Context(String, #[source] Box<Error>),
     #[error("{0}")]
@@ -128,6 +133,107 @@ impl std::fmt::Debug for Credentials {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("Credentials([redacted])")
     }
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Grant {
+    pub access_token: String,
+    pub refresh_token: String,
+    pub expires_in: i64,
+}
+
+impl std::fmt::Debug for Grant {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Grant([redacted])")
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct SealedTokens {
+    pub sealed: String,
+    pub access_expires_at: Option<DateTime<Utc>>,
+}
+
+impl std::fmt::Debug for SealedTokens {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SealedTokens")
+            .field("sealed", &"[redacted]")
+            .field("access_expires_at", &self.access_expires_at)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeptTokens {
+    pub tokens: SealedTokens,
+    pub generation: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Link {
+    pub listing_id: Uuid,
+    pub property_id: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LinkedProperty {
+    pub host_id: Uuid,
+    pub provider: ProviderName,
+    pub property_id: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Guests {
+    pub adults: i64,
+    pub children: i64,
+    pub infants: i64,
+    pub pets: i64,
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize)]
+pub struct GuestDetails {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub first_name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub last_name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub email: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub phone: String,
+}
+
+impl std::fmt::Debug for GuestDetails {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("GuestDetails([redacted])")
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuoteRequest {
+    pub property_id: String,
+    pub checkin: NaiveDate,
+    pub checkout: NaiveDate,
+    pub guests: Guests,
+    pub guest: GuestDetails,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Charge {
+    pub label: String,
+    pub amount_cents: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StayQuote {
+    pub quote_id: String,
+    pub booking_url: String,
+    pub currency: String,
+    pub stay_cents: i64,
+    pub fees: Vec<Charge>,
+    pub discounts: Vec<Charge>,
+    pub taxes: Vec<Charge>,
+    pub total_cents: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -254,7 +360,76 @@ pub trait Source: Send + Sync {
 #[async_trait]
 pub trait Authorizer: Send + Sync {
     fn authorize_url(&self, state: &str) -> String;
-    async fn exchange(&self, code: &str, deadline: Instant) -> Result<String, Error>;
+    async fn exchange(&self, code: &str, deadline: Instant) -> Result<Grant, Error>;
+    async fn refresh(&self, _refresh_token: &str, _deadline: Instant) -> Result<Grant, Error> {
+        Err(Error::SignInExpired)
+    }
+}
+
+#[async_trait]
+pub trait SignInVault: Send + Sync {
+    async fn keep(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+        tokens: &SealedTokens,
+    ) -> Result<(), Error>;
+    async fn kept(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+    ) -> Result<Option<KeptTokens>, Error>;
+    async fn replace(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+        generation: i64,
+        tokens: &SealedTokens,
+    ) -> Result<bool, Error>;
+    async fn forget(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+        generation: i64,
+    ) -> Result<(), Error>;
+}
+
+#[async_trait]
+pub trait HostTokens: Send + Sync {
+    async fn access_token(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+        deadline: Instant,
+    ) -> Result<String, Error>;
+    async fn renew(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+        refused_token: &str,
+        deadline: Instant,
+    ) -> Result<String, Error>;
+}
+
+#[async_trait]
+pub trait Quoter: Send + Sync {
+    async fn quote(
+        &self,
+        access_token: &str,
+        request: &QuoteRequest,
+        deadline: Instant,
+    ) -> Result<StayQuote, Error>;
+}
+
+#[async_trait]
+pub trait PropertyLinks: Send + Sync {
+    async fn link(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+        links: &[Link],
+    ) -> Result<(), Error>;
+    async fn property_for(&self, listing_id: Uuid) -> Result<Option<LinkedProperty>, Error>;
 }
 
 pub trait PassOpener: Send + Sync {
