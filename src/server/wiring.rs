@@ -4,7 +4,10 @@ use std::sync::Arc;
 use anyhow::anyhow;
 use sqlx::PgPool;
 
-use super::adapters::{BannerObjects, BookingHostFees, ClerkPhones, ListingLocations, Verified};
+use super::adapters::{
+    AccountLegalNames, BannerObjects, BookingHostFees, ClerkPhones, ListingLocations,
+    ManualCheckEmails, Verified,
+};
 use super::routes::{AgentAccess, RouteDeps};
 use crate::account_deletion::{AccountDeletionService, Dependencies, PostgresAccountDeletionStore};
 use crate::accounts::{AccountService, PostgresAccountStore};
@@ -26,9 +29,11 @@ use crate::feedback::{FeedbackService, PostgresFeedbackStore};
 use crate::guest_tier::{GuestTierService, PostgresGuestTierStore};
 use crate::host_billing;
 use crate::host_discounts::{HostDiscountService, PostgresHostDiscountStore};
+use crate::identity_proxy;
 use crate::listings::{
     self, ListingApi, ListingService, PostgresListingStore, PublicListingService, PurgeJob,
 };
+use crate::manual_id::{ManualIdService, PostgresManualIdStore};
 use crate::messages::{
     self, ChatImages, MessageApi, MessageService, PostgresMessageStore, TypingReceiver,
 };
@@ -125,6 +130,14 @@ pub fn progressive_verification(lookup: Lookup<'_>) -> Result<bool, String> {
     Ok(matches!(
         guest_verification(lookup)?,
         GuestVerification::Progressive
+    ))
+}
+
+// ID checks are off only in the "none" mode; the switch back on is one env var.
+pub fn id_checks_enabled(lookup: Lookup<'_>) -> Result<bool, String> {
+    Ok(!matches!(
+        guest_verification(lookup)?,
+        GuestVerification::Off
     ))
 }
 
@@ -240,6 +253,24 @@ fn nearby_search(
     )))
 }
 
+fn identity_check(
+    lookup: Lookup<'_>,
+    names: AccountLegalNames,
+) -> anyhow::Result<Option<Arc<identity_proxy::HttpHandler>>> {
+    let wrap = |error: &dyn std::fmt::Display| anyhow!("identity service configuration: {error}");
+    let Some(config) = identity_proxy::Config::from_lookup(lookup).map_err(|error| wrap(&error))?
+    else {
+        tracing::warn!("nobody can verify their ID: IDENTITY_SERVICE_URL is not set");
+        return Ok(None);
+    };
+    let client = identity_proxy::Client::new(config).map_err(|error| wrap(&error))?;
+    let probe = client.clone();
+    tokio::spawn(async move { probe.log_reachability().await });
+    Ok(Some(Arc::new(
+        identity_proxy::HttpHandler::new(client).with_names(Arc::new(names)),
+    )))
+}
+
 pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDeps, RouteJobs)> {
     let origins = allowed_origins(&lookup("ALLOWED_ORIGINS"))
         .map_err(|error| anyhow!("CORS configuration: {error}"))?;
@@ -339,8 +370,14 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     realtime.with_focus_listener(message_service.clone());
 
     let stripe_key = lookup("STRIPE_SECRET_KEY").trim().to_owned();
-    let shortcuts = Shortcuts::from_lookup(lookup, &stripe_key, pool.clone(), stay_service.clone())
-        .map_err(|error| anyhow!("time skip configuration: {error}"))?;
+    let shortcuts = Shortcuts::from_lookup(
+        lookup,
+        &stripe_key,
+        pool.clone(),
+        stay_service.clone(),
+        verification_store.clone(),
+    )
+    .map_err(|error| anyhow!("time skip configuration: {error}"))?;
 
     journey.with_team_alerts(notification_store.clone());
     match email::config_from_env().map_err(|error| anyhow!("email configuration: {error:#}"))? {
@@ -412,8 +449,7 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     let listing_store = Arc::new(PostgresListingStore::new(pool.clone()));
     let purge_days = listings::purge_days_from(lookup).map_err(|error| anyhow!(error))?;
     let listing_purge = Arc::new(PurgeJob::new(listing_store.clone(), purge_days));
-    // ID verification removed; enforcement is off until the rebuild lands.
-    let id_checks_on = false;
+    let id_checks_on = id_checks_enabled(lookup).map_err(|error| anyhow!(error))?;
     let mut listing_service = ListingService::new(listing_store.clone())
         .with_time_zones(Arc::new(TimeZoneService::new()))
         .with_publishing(listing_store.clone(), verified.clone())
@@ -499,6 +535,13 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         .with_featured(listing_store.clone()),
     );
     let destinations = destination_service(pool)?;
+    let identity = identity_check(
+        lookup,
+        AccountLegalNames {
+            accounts: Arc::new(account_store.clone()),
+            fetcher: clerk.clone(),
+        },
+    )?;
 
     let listing_api = ListingApi::new()
         .with_creator(listing_service.clone())
@@ -526,6 +569,7 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     deps.origins = origins;
     deps.agent = agent.map(|agent| agent.access);
     deps.search_assist = search_assist;
+    deps.identity = identity;
     deps.trust = trust;
     deps.account_deletion = Some(account_deletion.clone());
     deps.listings = Some(Arc::new(listing_api));
@@ -589,6 +633,11 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         ban_store,
         proof_service.clone(),
         realtime,
+    )));
+    deps.manual_id = Some(Arc::new(ManualIdService::new(
+        Arc::new(PostgresManualIdStore::new(pool.clone())),
+        proof_service,
+        Arc::new(ManualCheckEmails(AccountEmails::new(account_store, clerk))),
     )));
 
     let jobs = RouteJobs {

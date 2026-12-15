@@ -26,6 +26,7 @@ pub use redaction::{
     DueVerification, RedactionConfig, RedactionReport, RedactionService, RedactionStore,
 };
 pub use store::PostgresVerificationStore;
+pub(crate) use store::insert_pass;
 
 pub const STATUS_STALE: &str = "stale";
 pub const TEST_PASS_PREFIX: &str = "test_skip_";
