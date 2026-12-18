@@ -9,6 +9,8 @@ DELETE /api/v1/listings/{listing_id}/airbnb
 DELETE /api/v1/listings/{listing_id}/auto-messages/{auto_message_id}
 DELETE /api/v1/listings/{listing_id}/calendar-sync/blocks/{block_id}
 DELETE /api/v1/listings/{listing_id}/calendar-sync/feeds/{feed_id}
+DELETE /api/v1/listings/{listing_id}/channex
+DELETE /api/v1/listings/{listing_id}/channex/dates
 DELETE /api/v1/listings/{listing_id}/photos/{photo_id}
 DELETE /api/v1/oauth/connections/{client_id}
 DELETE /api/v1/profile/banner
@@ -49,6 +51,7 @@ GET /api/v1/hosting/bookings
 GET /api/v1/hosting/bookings/{booking_id}/guest-reviews
 GET /api/v1/hosting/bookings/{booking_id}/guest-reviews/summary
 GET /api/v1/hosting/boosts
+GET /api/v1/hosting/channex
 GET /api/v1/hosting/conversations/{conversation_id}/guest-reviews
 GET /api/v1/hosting/discount-tiers
 GET /api/v1/hosting/listings
@@ -129,6 +132,7 @@ POST /api/v1/listings/{listing_id}/calendar-sync/blocks
 POST /api/v1/listings/{listing_id}/calendar-sync/feeds
 POST /api/v1/listings/{listing_id}/calendar-sync/feeds/{feed_id}/refresh
 POST /api/v1/listings/{listing_id}/calendar-sync/link
+POST /api/v1/listings/{listing_id}/channex
 POST /api/v1/listings/{listing_id}/checkout-quote
 POST /api/v1/listings/{listing_id}/photos
 POST /api/v1/listings/{listing_id}/photos/uploads

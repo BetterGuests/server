@@ -61,6 +61,7 @@ use crate::search_assist::{self, SearchAssistService};
 use crate::stays::{PostgresStayStore, StayService};
 use crate::team_events::{PostgresTeamEventsStore, TeamEventsService};
 use crate::test_skip::Shortcuts;
+use crate::third_party_integrations::channex;
 use crate::third_party_integrations::pms::{self, PmsApi};
 use crate::time_zones::TimeZoneService;
 use crate::trust;
@@ -686,6 +687,12 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     deps.airbnb_prices = Some(Arc::new(airbnb_prices::Service::new(Arc::new(
         airbnb_prices::PostgresStore::new(pool.clone()),
     ))));
+    deps.channex = channex::key_from(&lookup(channex::API_KEY_VARIABLE))
+        .map_err(|error| anyhow!(error))?
+        .map(|api_key| {
+            let store = Arc::new(channex::PostgresStore::new(pool.clone()));
+            Arc::new(channex::Service::new(store, api_key))
+        });
     deps.shortcuts = shortcuts;
     deps.bans = Some(Arc::new(BanService::new(
         ban_store,

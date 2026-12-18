@@ -156,7 +156,7 @@ impl Store for PostgresCalendarStore {
 		       coalesce(sum(b.ends_on - greatest(b.starts_on, $2::date)) FILTER (WHERE b.ends_on > $2::date), 0)
 		FROM app.listing_calendar_feeds f
 		LEFT JOIN app.listing_calendar_blocks b ON b.feed_id = f.id
-		WHERE f.listing_id = $1
+		WHERE f.listing_id = $1 AND f.source = 'ical'
 		GROUP BY f.id
 		ORDER BY f.created_at, f.id",
         )
@@ -247,7 +247,7 @@ impl Store for PostgresCalendarStore {
         .await
         .map_err(failed("lock calendars"))?;
         let held: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM app.listing_calendar_feeds WHERE listing_id = $1",
+            "SELECT count(*) FROM app.listing_calendar_feeds WHERE listing_id = $1 AND source = 'ical'",
         )
         .bind(listing_id)
         .fetch_one(&mut *tx)
@@ -286,7 +286,7 @@ impl Store for PostgresCalendarStore {
     async fn feed(&self, host_id: Uuid, listing_id: Uuid, feed_id: Uuid) -> Result<Feed, Error> {
         let mut tx = self.host_tx(host_id, listing_id).await?;
         let (name, url): (String, String) = sqlx::query_as(
-            "SELECT name, url FROM app.listing_calendar_feeds WHERE id = $1 AND listing_id = $2",
+            "SELECT name, url FROM app.listing_calendar_feeds WHERE id = $1 AND listing_id = $2 AND source = 'ical'",
         )
         .bind(feed_id)
         .bind(listing_id)
@@ -311,7 +311,7 @@ impl Store for PostgresCalendarStore {
     ) -> Result<(), Error> {
         let mut tx = self.host_tx(host_id, listing_id).await?;
         let removed =
-            sqlx::query("DELETE FROM app.listing_calendar_feeds WHERE id = $1 AND listing_id = $2")
+            sqlx::query("DELETE FROM app.listing_calendar_feeds WHERE id = $1 AND listing_id = $2 AND source = 'ical'")
                 .bind(feed_id)
                 .bind(listing_id)
                 .execute(&mut *tx)

@@ -45,6 +45,7 @@ use crate::search_assist;
 use crate::stays::{self, StayService};
 use crate::team_events::{self, TeamEventsService};
 use crate::test_skip::{self, Shortcuts};
+use crate::third_party_integrations::channex;
 use crate::third_party_integrations::pms::{self, PmsApi};
 use crate::trust;
 use crate::verification::{self, VerificationHttp};
@@ -102,6 +103,7 @@ pub struct RouteDeps {
     pub search_assist: Option<Arc<dyn search_assist::Interpreter>>,
     pub wishlists: Option<Arc<dyn wishlists::Shelf>>,
     pub airbnb_prices: Option<Arc<airbnb_prices::Service>>,
+    pub channex: Option<Arc<channex::Service>>,
 }
 
 impl RouteDeps {
@@ -149,6 +151,7 @@ impl RouteDeps {
             search_assist: None,
             wishlists: None,
             airbnb_prices: None,
+            channex: None,
         }
     }
 
@@ -210,6 +213,7 @@ pub fn tables(deps: &RouteDeps) -> Tables {
     public.handle("GET /ready", any(ready).with_state(deps.database.clone()));
     mount_verification(deps, &mut public);
     mount_public(deps, &mut public);
+    mount_channex_updates(deps, &mut public);
     let signed_in = deps.authenticate.as_ref().map(|authenticate| {
         let api = authenticated_api(deps);
         public.handle(
@@ -421,6 +425,7 @@ fn authenticated_api(deps: &RouteDeps) -> Mux {
     mount_account(deps, &mut api);
     mount_wishlists(deps, &mut api);
     mount_airbnb_prices(deps, &mut api);
+    mount_channex_connections(deps, &mut api);
     api
 }
 
@@ -1190,6 +1195,48 @@ fn mount_account(deps: &RouteDeps, api: &mut Mux) {
     api.handle(
         "GET /api/v1/verification/status",
         call(verification::get_status, &deps.verification),
+    );
+}
+
+fn mount_channex_updates(deps: &RouteDeps, mux: &mut Mux) {
+    let channex = &deps.channex;
+    if channex.is_none() {
+        return;
+    }
+    mux.handle(
+        "GET /api/v1/channex/test_connection/",
+        per_account(CHANNEX_UPDATE, call(channex::test_connection, channex)),
+    );
+    mux.handle(
+        "GET /api/v1/channex/mapping_details/",
+        per_account(CHANNEX_UPDATE, call(channex::mapping_details, channex)),
+    );
+    mux.handle(
+        "POST /api/v1/channex/changes/",
+        per_account(CHANNEX_UPDATE, call(channex::changes, channex)),
+    );
+}
+
+fn mount_channex_connections(deps: &RouteDeps, api: &mut Mux) {
+    let channex = &deps.channex;
+    if channex.is_none() {
+        return;
+    }
+    api.handle(
+        "GET /api/v1/hosting/channex",
+        call(channex::connections, channex),
+    );
+    api.handle(
+        "POST /api/v1/listings/{listing_id}/channex",
+        per_account(CHANNEX_CONNECT, deps.adult(call(channex::connect, channex))),
+    );
+    api.handle(
+        "DELETE /api/v1/listings/{listing_id}/channex",
+        deps.adult(call(channex::disconnect, channex)),
+    );
+    api.handle(
+        "DELETE /api/v1/listings/{listing_id}/channex/dates",
+        deps.adult(call(channex::release, channex)),
     );
 }
 

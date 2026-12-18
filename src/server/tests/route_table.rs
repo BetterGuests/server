@@ -7,12 +7,14 @@ use super::*;
 use crate::server::routes::tables;
 use crate::server::{route_deps, routes};
 
-const PUBLIC: [&str; 31] = [
+const PUBLIC: [&str; 34] = [
     "/mcp",
     "GET /.well-known/oauth-authorization-server",
     "GET /.well-known/oauth-protected-resource",
     "GET /.well-known/oauth-protected-resource/mcp",
     "GET /api/v1/calendars/{file}",
+    "GET /api/v1/channex/mapping_details/",
+    "GET /api/v1/channex/test_connection/",
     "GET /api/v1/destinations/resolve",
     "GET /api/v1/destinations/suggest",
     "GET /api/v1/email/unsubscribe",
@@ -34,6 +36,7 @@ const PUBLIC: [&str; 31] = [
     "GET /health",
     "GET /oauth/authorize",
     "GET /ready",
+    "POST /api/v1/channex/changes/",
     "POST /api/v1/email/unsubscribe",
     "POST /api/v1/search/interpret",
     "POST /api/v1/waitlist",
@@ -62,6 +65,7 @@ fn setting(name: &str) -> String {
         "STRIPE_SECRET_KEY" => "sk_test_route_table",
         "TEST_TIME_SKIP" => "true",
         "TEST_SKIP_ACCOUNTS" => "all",
+        "CHANNEX_API_KEY" => "route-table-channex-key-0123456789abcdef",
         "HOSPITABLE_CLIENT_ID" => "route-table-hospitable",
         "HOSPITABLE_CLIENT_SECRET" => "route-table-hospitable-secret",
         _ => "",
@@ -97,6 +101,20 @@ async fn checkout_quotes_are_mounted_only_when_hospitable_sign_in_is_set_up() {
     let mounted = owned(&api.patterns());
     assert!(!mounted.contains("POST /api/v1/listings/{listing_id}/checkout-quote"));
     assert!(mounted.contains("POST /api/v1/bookings"));
+}
+
+#[tokio::test]
+async fn channex_is_off_until_its_key_is_set() {
+    let without_key = wired(&|name: &str| match name {
+        "CHANNEX_API_KEY" => String::new(),
+        _ => setting(name),
+    });
+    let tables = tables(&without_key);
+    let signed_in = tables.signed_in.expect("the signed-in routes are mounted");
+    let mounted = owned(&tables.public.patterns())
+        .into_iter()
+        .chain(owned(&signed_in.patterns()));
+    assert_eq!(mounted.filter(|route| route.contains("channex")).count(), 0);
 }
 
 fn signed_in_patterns() -> BTreeSet<String> {

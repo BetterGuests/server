@@ -41,7 +41,7 @@ fn failed(error: Error) -> Response {
     let status = match error {
         Error::ListingNotFound => StatusCode::NOT_FOUND,
         Error::NotListingOwner => StatusCode::FORBIDDEN,
-        Error::Unpriced => StatusCode::CONFLICT,
+        Error::Unpriced | Error::Synced => StatusCode::CONFLICT,
         Error::InvalidDates
         | Error::PastDates
         | Error::RangeTooLong

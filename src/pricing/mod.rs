@@ -79,6 +79,8 @@ pub enum Error {
     InvalidMinimum,
     #[error("this place has no price yet")]
     Unpriced,
+    #[error("your property system sets these prices, change them there")]
+    Synced,
     #[error("work out guest discount: {0}")]
     Discount(#[source] anyhow::Error),
     #[error(transparent)]

@@ -144,6 +144,19 @@ impl Store for PostgresPricingStore {
         change: Change,
     ) -> Result<(), Error> {
         let mut tx = self.owner_tx(host_id, listing_id).await?;
+        let synced: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                SELECT 1 FROM app.listing_channex_links
+                WHERE listing_id = $1 AND code IS NOT NULL AND last_update_at IS NOT NULL
+             )",
+        )
+        .bind(listing_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(failed("check for synced prices"))?;
+        if synced {
+            return Err(Error::Synced);
+        }
         if change.price_cents.is_none() && change.minimum_nights.is_none() {
             sqlx::query(
                 "DELETE FROM app.listing_night_rates WHERE listing_id = $1 AND night >= $2 AND night < $3",
