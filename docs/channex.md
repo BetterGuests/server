@@ -106,14 +106,11 @@ Then build and check:
 - [ ] Decide what happens to a night whose price was refused. Today it stays open at its last price, or the
       base price if it never had one.
 - [ ] Protect against late updates, so an older one cannot overwrite a newer one.
-- [ ] Raise the general limit of 240 calls a minute per address for Channex. All connected hosts
-      share it, because every update comes from Channex, and it applies before our 600 limit.
 - [ ] Publish a help page for hosts from [Host instructions](#host-instructions).
 - [ ] Request a full resend after a failure or a long silence, and alert the host.
 - [ ] Update the privacy policy before any guest details go to Channex.
-- [ ] Warn hosts that syncing replaces nightly prices they set themselves.
 - [ ] Show guests the no-arrival, no-departure and maximum stay rules in the calendar. Today those
-      requests are refused with "listing is already booked for part of that date range".
+      requests are refused with a message about the host's stay rules.
 - [ ] Test on Channex staging, pass certification, and pilot with one host.
 - [ ] Remove the "Bookings you approve here are not sent" note in the web app
       (`src/lib/components/ChannexSync.svelte`), but only once bookings really are sent.
@@ -221,9 +218,9 @@ new code.
 - **Disconnect:** prices and dates stop updating. Closed dates, synced prices and stay rules are kept.
 - **Reconnect:** gives you a new code to paste.
 - **Open synced dates:** shown after disconnecting. Opens the dates your property system had closed,
-  removes its stay rules and goes back to your base price. Dates you blocked yourself, and dates from
-  other calendars, stay blocked. Prices by date you set after disconnecting are also removed for nights
-  that had been synced.
+  removes its stay rules and removes synced prices. Dates you blocked yourself, and dates from
+  other calendars, stay blocked. Prices by date that you set yourself are kept, unless syncing had
+  already changed them.
 
 ## Routes
 
@@ -253,7 +250,7 @@ Called by the signed-in host:
 | `403` | Missing or wrong `api-key` |
 | `404` | Unknown, replaced or disconnected code |
 | `422` | Part of the update could not be used, such as a wrong price, a backwards date range or a missing availability. The usable part was applied |
-| `429` | More than 240 calls a minute from one address. Each Channex route also has its own limit of 600 |
+| `429` | More than 600 calls a minute to one Channex route from one address. The general limit of 240 does not apply to these routes |
 
 Errors look like `{"success": false, "error": "..."}`, except `429`, which uses the API's usual
 format. An update can be up to 4 MB.
@@ -319,7 +316,7 @@ Other open server PRs:
 
 | PR | Effect on #72 |
 | --- | --- |
-| #62, #63, #64, #65, #66 | No merge conflicts with #72. #65 changes how rate limits identify callers, so check it alongside the 240 limit |
+| #62, #63, #64, #65, #66 | No merge conflicts with #72. #65 changes how rate limits identify callers, so check it alongside the Channex limit |
 | #67, #68 | Already conflict with `main`, in the same files with or without #72. #67 also edits the property system settings |
 | #63, #67 | Both use migration number `00121`, which `main` already has. Renumber them before merging |
 
@@ -332,7 +329,6 @@ dates. What is left:
 - [ ] Merge and deploy the server first. Until then the screen stays hidden, because the routes return `404`.
 - [ ] Try the screen signed in, against a real server. So far it has run only against a stand-in.
 - [ ] Check the note on the price page in a browser.
-- [ ] Warn hosts before connecting that synced prices replace their own.
 - [ ] Show guests the stay rules in the calendar.
 - [ ] Show hosts whether each approved booking reached their property system, once that is built.
 

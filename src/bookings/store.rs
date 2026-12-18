@@ -11,6 +11,7 @@ use super::{
 use crate::db;
 
 const EXCLUSION_VIOLATION_CODE: &str = "23P01";
+const STAY_RULES_TRIGGER: &str = "bookings_keep_within_channex_rules";
 const RESTRICT_VIOLATION_CODE: &str = "23001";
 const TRIP_OVERLAP_SQLSTATE: &str = "BG001";
 
@@ -188,6 +189,11 @@ impl BookingStore for PostgresBookingStore {
         .fetch_one(&mut *tx)
         .await
         .map_err(|error| match db::error_code(&error).as_deref() {
+            Some(EXCLUSION_VIOLATION_CODE)
+                if db::constraint(&error) == Some(STAY_RULES_TRIGGER) =>
+            {
+                Error::OutsideStayRules
+            }
             Some(EXCLUSION_VIOLATION_CODE) => Error::BookingOverlaps,
             Some(TRIP_OVERLAP_SQLSTATE) => Error::TripOverlaps,
             Some(RESTRICT_VIOLATION_CODE) => Error::ListingPaused,

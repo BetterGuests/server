@@ -252,6 +252,7 @@ pub fn create_failure(error: Error) -> Response {
             web::error_with_code(StatusCode::CONFLICT, &message, TRIP_OVERLAP_CODE)
         }
         Error::BookingOverlaps
+        | Error::OutsideStayRules
         | Error::ListingPaused
         | Error::OwnListing
         | Error::StayTooShort(_)

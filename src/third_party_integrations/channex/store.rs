@@ -164,7 +164,7 @@ impl Store for PostgresStore {
         }
         sqlx::query(
             "DELETE FROM app.listing_night_rates r USING app.listing_channex_nights n
-             WHERE r.listing_id = $1 AND n.listing_id = r.listing_id AND n.night = r.night",
+             WHERE r.listing_id = $1 AND n.listing_id = r.listing_id AND n.night = r.night AND n.sets_price",
         )
         .bind(listing_id)
         .execute(&mut *tx)
@@ -230,14 +230,15 @@ impl Store for PostgresStore {
         }
         sqlx::query(
             "INSERT INTO app.listing_channex_nights AS n
-                 (listing_id, night, sold_out, stop_sell, closed_to_arrival, closed_to_departure, max_stay)
-             SELECT $1, sent.* FROM unnest($2::date[], $3::bool[], $4::bool[], $5::bool[], $6::bool[], $7::int[]) AS sent
+                 (listing_id, night, sold_out, stop_sell, closed_to_arrival, closed_to_departure, max_stay, sets_price)
+             SELECT $1, sent.* FROM unnest($2::date[], $3::bool[], $4::bool[], $5::bool[], $6::bool[], $7::int[], $8::bool[]) AS sent
              ON CONFLICT (listing_id, night) DO UPDATE SET
                  sold_out = COALESCE(EXCLUDED.sold_out, n.sold_out),
                  stop_sell = COALESCE(EXCLUDED.stop_sell, n.stop_sell),
                  closed_to_arrival = COALESCE(EXCLUDED.closed_to_arrival, n.closed_to_arrival),
                  closed_to_departure = COALESCE(EXCLUDED.closed_to_departure, n.closed_to_departure),
-                 max_stay = COALESCE(EXCLUDED.max_stay, n.max_stay)",
+                 max_stay = COALESCE(EXCLUDED.max_stay, n.max_stay),
+                 sets_price = n.sets_price OR EXCLUDED.sets_price",
         )
         .bind(listing_id)
         .bind(&nights)
@@ -246,6 +247,9 @@ impl Store for PostgresStore {
         .bind(column(changes, |night| night.closed_to_arrival))
         .bind(column(changes, |night| night.closed_to_departure))
         .bind(column(changes, |night| night.max_stay))
+        .bind(column(changes, |night| {
+            Some(night.price_cents.is_some() || night.minimum_nights.is_some())
+        }))
         .execute(&mut *tx)
         .await
         .map_err(failed("save channex nights"))?;

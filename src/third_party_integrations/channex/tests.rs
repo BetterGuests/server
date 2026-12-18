@@ -336,9 +336,10 @@ async fn synced_dates_prices_and_rules_reach_bookings() {
     assert_eq!(status, StatusCode::OK, "{answer}");
 
     assert!(home.refuses(date(4), date(6)).await, "a sold out night");
-    assert!(home.refuses(date(10), date(12)).await, "no arrivals");
-    assert!(home.refuses(date(11), date(13)).await, "no departures");
-    assert!(home.refuses(date(20), date(23)).await, "too long");
+    for (from, to) in [(10, 12), (11, 13), (20, 23)] {
+        let refused = home.book(date(from), date(to)).await;
+        assert!(matches!(refused, Err(bookings::Error::OutsideStayRules)));
+    }
     assert!(home.refuses(date(60), date(62)).await, "never sent as open");
     home.book(date(2), date(5)).await.expect("open nights");
 
@@ -395,9 +396,27 @@ async fn the_calendar_sweep_leaves_channex_alone_and_disconnecting_keeps_dates_c
         .code;
     let first = Utc::now().date_naive() + Days::new(40);
     let date = |offset: u64| first + Days::new(offset);
+    let pricing = PricingService::new(Arc::new(PostgresPricingStore::new(home.pool.clone())));
+    let own_price = |night: u64| pricing::Change {
+        dates: pricing::Dates {
+            from: date(night),
+            to: date(night + 1),
+        },
+        price_cents: Some(5_000),
+        minimum_nights: None,
+    };
+    let set = pricing
+        .set_rates(home.host, home.listing, own_price(5))
+        .await;
+    set.expect("before syncing");
+    let synced_price = json!({ "rates": rates(json!("210.00"), "USD") });
     home.push(
         &code,
-        &[rooms(date(0), date(9), 1), rooms(date(3), date(3), 0)],
+        &[
+            rooms(date(0), date(9), 1),
+            rooms(date(3), date(3), 0),
+            restriction(date(6), date(7), synced_price),
+        ],
     )
     .await;
 
@@ -430,6 +449,10 @@ async fn the_calendar_sweep_leaves_channex_alone_and_disconnecting_keeps_dates_c
         StatusCode::NOT_FOUND
     );
     assert!(home.refuses(date(3), date(4)).await, "still closed");
+    let set = pricing
+        .set_rates(home.host, home.listing, own_price(6))
+        .await;
+    set.expect("after disconnecting");
 
     home.service
         .store
@@ -437,6 +460,16 @@ async fn the_calendar_sweep_leaves_channex_alone_and_disconnecting_keeps_dates_c
         .await
         .unwrap();
     home.book(date(3), date(4)).await.expect("opened again");
+    let nights = pricing::Dates {
+        from: date(5),
+        to: date(8),
+    };
+    let quote = pricing.quote(home.listing, nights).await.unwrap();
+    assert_eq!(
+        quote.stay_cents,
+        5_000 + 5_000 + 10_000,
+        "only the synced price is cleared"
+    );
     assert!(matches!(
         home.service.connection(home.host, home.listing).await,
         Err(Error::NotConnected)

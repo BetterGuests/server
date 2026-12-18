@@ -28,6 +28,7 @@ CREATE TABLE app.listing_channex_nights (
     closed_to_arrival   boolean,
     closed_to_departure boolean,
     max_stay            integer CHECK (max_stay BETWEEN 0 AND 1000),
+    sets_price          boolean NOT NULL DEFAULT false,
     PRIMARY KEY (listing_id, night)
 );
 
@@ -121,7 +122,8 @@ BEGIN
               OR (n.night = NEW.starts_on AND n.max_stay > 0 AND NEW.ends_on - NEW.starts_on > n.max_stay)
           )
     ) THEN
-        RAISE EXCEPTION 'the host does not take stays on those dates' USING ERRCODE = 'exclusion_violation';
+        RAISE EXCEPTION 'the host does not take stays on those dates'
+            USING ERRCODE = 'exclusion_violation', CONSTRAINT = 'bookings_keep_within_channex_rules';
     END IF;
     RETURN NEW;
 END

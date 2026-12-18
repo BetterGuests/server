@@ -177,6 +177,16 @@ async fn rate_limited_responses_still_carry_cors_headers() {
 }
 
 #[tokio::test]
+async fn channex_updates_do_not_share_the_general_rate_limit() {
+    let router = behind_middleware(ORIGIN);
+    for _ in 0..=Budget::DEFAULT_PER_CLIENT.requests {
+        let headers = [("x-real-ip", "203.0.113.11")];
+        let sent = request("POST", "/api/v1/channex/changes/", &headers, "");
+        assert_eq!(answer(&router, sent).await.status, StatusCode::OK);
+    }
+}
+
+#[tokio::test]
 async fn preflights_are_cached_and_do_not_spend_the_rate_limit() {
     let router = behind_middleware(ORIGIN);
     let preflight = [

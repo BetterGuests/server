@@ -181,6 +181,10 @@ pub enum Error {
     InvalidBooking(String),
     #[error("listing is already booked for part of that date range")]
     BookingOverlaps,
+    #[error(
+        "the host doesn't take stays that start, end or last that long on those dates, try other dates"
+    )]
+    OutsideStayRules,
     #[error("a current ID verification is required to book")]
     VerificationRequired,
     #[error("verify your ID again to approve bookings")]

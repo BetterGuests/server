@@ -157,6 +157,17 @@ impl Store for PostgresPricingStore {
         if synced {
             return Err(Error::Synced);
         }
+        // These nights are the host's own again, so opening synced dates later must not clear them.
+        sqlx::query(
+            "UPDATE app.listing_channex_nights SET sets_price = false
+             WHERE listing_id = $1 AND night >= $2 AND night < $3",
+        )
+        .bind(listing_id)
+        .bind(change.dates.from)
+        .bind(change.dates.to)
+        .execute(&mut *tx)
+        .await
+        .map_err(failed("keep the host's own prices"))?;
         if change.price_cents.is_none() && change.minimum_nights.is_none() {
             sqlx::query(
                 "DELETE FROM app.listing_night_rates WHERE listing_id = $1 AND night >= $2 AND night < $3",
