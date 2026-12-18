@@ -123,6 +123,36 @@ fn changes_for_another_room_or_in_another_shape_are_refused() {
     assert_eq!((read.problem, read.nights.len()), (Some(WRONG_SHAPE), 0));
 }
 
+#[test]
+fn a_change_that_cannot_be_applied_is_never_reported_as_accepted() {
+    let backwards = rooms(day(3), day(1), 0);
+    let mut no_value = rooms(day(0), day(0), 0);
+    no_value["attributes"]
+        .as_object_mut()
+        .unwrap()
+        .remove("availability");
+    for change in [backwards, no_value] {
+        let read = read_changes(std::slice::from_ref(&change), 4, day(0));
+        assert_eq!(read.problem, Some(WRONG_SHAPE), "{change}");
+        assert!(read.nights.is_empty(), "{change}");
+    }
+}
+
+#[test]
+fn an_unreadable_price_does_not_lose_the_closed_dates_sent_with_it() {
+    for prices in [
+        json!("210.00"),
+        json!([{ "currency": "USD" }]),
+        json!([{ "rate": "210.00", "currency": "USD", "occupancy": "four" }]),
+    ] {
+        let fields = json!({ "rates": prices, "stop_sell": true });
+        let read = read_changes(&[restriction(day(0), day(0), fields)], 4, day(0));
+        assert_eq!(read.problem, Some(WRONG_PRICE), "{prices}");
+        assert_eq!(read.nights[&day(0)].stop_sell, Some(true), "{prices}");
+        assert_eq!(read.nights[&day(0)].price_cents, None, "{prices}");
+    }
+}
+
 struct Home {
     pool: PgPool,
     host: Uuid,

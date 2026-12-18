@@ -53,7 +53,8 @@ struct ChangeAttributes {
     date_from: NaiveDate,
     date_to: NaiveDate,
     availability: Option<i64>,
-    rates: Option<Vec<Rate>>,
+    // Read on its own, so a price we can't read never hides a closed date sent with it.
+    rates: Option<Value>,
     stop_sell: Option<bool>,
     closed_to_arrival: Option<bool>,
     closed_to_departure: Option<bool>,
@@ -123,7 +124,11 @@ fn cents(raw: &Value) -> Option<i64> {
     Some(whole.parse::<i64>().ok()? * 100 + pennies.parse::<i64>().ok()?)
 }
 
-fn price_of(rates: &[Rate], max_guests: i32) -> Result<Option<i32>, &'static str> {
+fn price_of(sent: Option<&Value>, max_guests: i32) -> Result<Option<i32>, &'static str> {
+    let Some(sent) = sent else {
+        return Ok(None);
+    };
+    let rates = Vec::<Rate>::deserialize(sent).map_err(|_| WRONG_PRICE)?;
     let Some(rate) = rates
         .iter()
         .find(|rate| rate.occupancy == Some(max_guests.into()))
@@ -169,14 +174,20 @@ pub fn read_changes(raw: &[Value], max_guests: i32, today: NaiveDate) -> Changes
             read.problem = Some(WRONG_ROOM);
             continue;
         }
+        let backwards = attributes.date_to < attributes.date_from;
+        let no_value = kind == "availability_changes" && attributes.availability.is_none();
+        if backwards || no_value {
+            read.problem = Some(WRONG_SHAPE);
+            continue;
+        }
         let change = match kind.as_str() {
             "availability_changes" => NightChange {
                 sold_out: attributes.availability.map(|rooms| rooms < 1),
                 ..NightChange::default()
             },
             "restriction_changes" => {
-                let price = price_of(attributes.rates.as_deref().unwrap_or_default(), max_guests)
-                    .unwrap_or_else(|problem| {
+                let price =
+                    price_of(attributes.rates.as_ref(), max_guests).unwrap_or_else(|problem| {
                         read.problem = Some(problem);
                         None
                     });
