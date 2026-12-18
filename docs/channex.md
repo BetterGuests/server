@@ -9,6 +9,8 @@ is one of those booking sites, through the Channex
 [Open Channel API](https://docs.channex.io/for-ota/open-channel-api). Hosts do not connect Airbnb
 or Vrbo through this.
 
+Last checked against the code: December 18, 2026. Code: server PR #72, web PR #102.
+
 | Part | State |
 | --- | --- |
 | Host connects a listing, sees its status, disconnects | Built |
@@ -22,25 +24,36 @@ or Vrbo through this.
 
 Ask Channex (support@channex.io) first. The answers decide how the rest is built.
 
-- [ ] Can we send a booking without card details? Their docs mark `guarantee` as required, and we
-      never collect a card for the stay.
-- [ ] Is `date_to` the last night changed, or the day after? We assume the last night. If that is
-      wrong, every synced range is one night too long.
+- [ ] Can we send a booking without card details? Their docs mark every field inside `guarantee` as
+      required, but do not say whether `guarantee` itself can be left out. We never collect a card
+      for the stay.
+- [ ] Is `date_to` the last night changed, or the day after? Their docs do not say.
+      We assume the last night. If that is wrong, every synced range is one night too long.
 - [ ] What status and body do they expect when we refuse a change? We send `422` after applying the
       usable part. Do they retry?
-- [ ] Is the minimum stay field `min_stay` or `min_stay_arrival`? The docs say both. We read either.
+- [ ] Is the minimum stay field `min_stay` or `min_stay_arrival`? Their docs say both. We read either.
 - [ ] Can updates arrive late, twice or out of order? We apply them in the order they arrive.
-- [ ] Is $300 a year the full cost, and which US vacation rental systems could connect to us?
+- [ ] Is $300 a year, paid before certification, the full cost?
+- [ ] Which US vacation rental systems could connect to us, and do they see us once we are
+      certified, or must each one turn us on?
+- [ ] Is there one API key for all hosts, and who enters it? We assume one key. Their form asks for
+      the endpoint, key and hotel code together, and hosts must never see the key.
+- [ ] If the dates were just taken, is our booking rejected or accepted as an overbooking?
+- [ ] What does certification test, and how long does it take?
 
 Then build and check:
 
 - [ ] Send approved and cancelled bookings through a saved queue with retries.
 - [ ] Check the dates with Channex at approval.
+- [ ] Protect against late updates, so an older one cannot overwrite a newer one.
+- [ ] Raise the general limit of 240 calls a minute per address for Channex. All connected hosts
+      share it, because every update comes from Channex, and it applies before our 600 limit.
+- [ ] Publish a help page for hosts from [Host instructions](#host-instructions).
 - [ ] Request a full resend after a failure or a long silence, and alert the host.
 - [ ] Update the privacy policy before any guest details go to Channex.
 - [ ] Warn hosts that syncing replaces nightly prices they set themselves.
 - [ ] Show guests the no-arrival, no-departure and maximum stay rules in the calendar. Today those
-      requests are refused with the general "dates not available" message.
+      requests are refused with "listing is already booked for part of that date range".
 - [ ] Test on Channex staging, pass certification, and pilot with one host.
 - [ ] Remove the "Bookings you approve here are not sent" note in the web app
       (`src/lib/components/ChannexSync.svelte`), but only once bookings really are sent.
@@ -55,16 +68,45 @@ While it is unset, no Channex route exists and the web app hides the section. Ru
 `00123_channex_links.sql` first.
 
 To turn it off, have connected hosts disconnect first, then unset the key. Dates already closed stay
-closed, and prices by date stay locked on listings that are still connected, while the Disconnect
+closed, and prices by date stay locked on listings that are still syncing, while the Disconnect
 button is hidden.
 
-In the Channex Open Channel settings, use `https://<API_PUBLIC_URL>/api/v1/channex` as the endpoint.
+In the Channex Open Channel settings, the endpoint is `/api/v1/channex/` on the API's public address,
+with the slash at the end. The API key is the same secret.
 
-## How a host connects
+## Host instructions
 
-1. In Settings, PMS integrations, the host picks Connect next to a listing and copies its code.
-2. They paste the code into their property system as the hotel code and match their unit.
-3. The listing shows "Waiting" until the first update arrives, then when it was last updated.
+Do not publish these until bookings are sent back. Names inside the host's own system may differ.
+
+**Connect a listing**
+
+1. Open Settings, then PMS integrations. Under Sync with Channex, choose Connect next to the listing.
+2. Copy the code. Keep it private: it lets a property system change this listing's prices and dates.
+3. In your property system, open its Channex channels and add Better Guests.
+4. Paste the code as the hotel code, match your unit to the listing, and turn the channel on.
+
+Better Guests shows the code only until the first update arrives. If you need one after that, get a
+new code.
+
+**What the status means**
+
+| Status | Meaning |
+| --- | --- |
+| Not connected | The listing has no code |
+| Waiting for your property system | Nothing has used the code yet |
+| Code accepted. Waiting for prices and dates. | The code works, but no prices or dates have arrived |
+| Updated 4 minutes ago | Syncing. Shows when the last update arrived |
+| Needs attention | An update had a problem, such as a price not in US dollars. Fix it in your property system |
+| Disconnected. Closed dates are still closed. | Syncing has stopped and the synced dates are kept |
+
+**Change or stop syncing**
+
+- **New code:** the old code stops working right away. Paste the new one into your property system.
+- **Disconnect:** prices and dates stop updating. Closed dates, synced prices and stay rules are kept.
+- **Reconnect:** gives you a new code to paste.
+- **Open synced dates:** shown after disconnecting. Opens the dates your property system had closed,
+  removes its stay rules and goes back to your base price. Dates you blocked yourself, and dates from
+  other calendars, stay blocked.
 
 ## Routes
 
@@ -84,6 +126,52 @@ Called by the signed-in host:
 | `POST /api/v1/listings/{listing_id}/channex` | Connects, or replaces the code |
 | `DELETE /api/v1/listings/{listing_id}/channex` | Disconnects. Synced dates stay closed |
 | `DELETE /api/v1/listings/{listing_id}/channex/dates` | After disconnecting, opens the synced dates and removes synced prices |
+
+### Replies to Channex
+
+| Status | When |
+| --- | --- |
+| `200` | Accepted. `changes` also returns a `unique_id`, which is in our logs as `receipt` |
+| `400` | Unreadable JSON, or not from 1 to 5,000 changes |
+| `403` | Missing or wrong `api-key` |
+| `404` | Unknown, replaced or disconnected code |
+| `422` | Part of the update had a problem. The usable part was applied |
+| `429` | More than 240 calls a minute from one address. Each Channex route also has its own limit of 600 |
+
+Errors look like `{"success": false, "error": "..."}`, except `429`, which uses the API's usual
+format. An update can be up to 4 MB.
+
+## How updates are applied
+
+| Channex sends | We do |
+| --- | --- |
+| `availability` | 0 closes the night. 1 or more opens it, unless `stop_sell` is on |
+| `stop_sell` | Closes the night, whatever the availability |
+| `rates` | Sets the night's price. Uses the rate for the listing's guest limit, or the highest occupancy sent. Must be USD, from $1 to $100,000 |
+| `min_stay_arrival`, `min_stay`, `min_stay_through` | Sets the minimum stay from the first one present, kept between 1 and 90 nights |
+| `max_stay` | Limits stays that start that day. 0 means no limit |
+| `closed_to_arrival`, `closed_to_departure` | Refuses stays that start or end that day |
+
+- Dates from yesterday to 731 days ahead are used. Changes outside that are ignored. If the last of
+  those nights is closed, everything after it stays closed too, for up to five years.
+- **A night with no synced price uses the listing's base price.** Hosts can still edit the base price
+  and base minimum stay. Setting prices by date is refused with `409` once the first update has arrived.
+- Getting a new code puts the listing back to "Waiting" until the next update. Synced dates and prices
+  are kept, and prices by date can be edited until then.
+- A problem stays on the host's screen until an update with a usable price arrives and has no problem.
+
+## What is stored
+
+| Table | Holds |
+| --- | --- |
+| `app.listing_channex_links` | One row per connected listing: code, last test, last update, current problem |
+| `app.listing_channex_nights` | What Channex last said about each night |
+| `app.listing_calendar_feeds`, `app.listing_calendar_blocks` | The closed dates |
+| `app.listing_night_rates` | Synced prices and minimum stays |
+
+Row-level security limits the two new tables to the host who owns the listing. No guest details are
+stored or sent. Deleting the account removes the connection. An archived listing keeps it, and keeps
+accepting updates, until the listing is purged (180 days later by default).
 
 ## Design decisions
 
