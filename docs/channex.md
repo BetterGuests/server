@@ -20,6 +20,25 @@ Last checked against the code: December 18, 2026. Code: server PR #72, web PR #1
 | Asking Channex to resend everything | **Not built** |
 | Tested against Channex's staging site | **Not done** |
 
+## What it costs, and why
+
+| | Open Channel (what this is) | Better Guests as the property system (not being built) |
+| --- | --- | --- |
+| Our role | One more site hosts can list on | The tool hosts use to run Airbnb, Vrbo and other sites |
+| Published cost | $300 a year, paid before certification | $130 a month, plus $0.50 per vacation rental unit per month |
+
+**Why would using our own platform cost $130 a month?** Using Better Guests costs nothing extra. The fee
+would pay for Channex's connections to Airbnb, Vrbo and other sites, which we do not have. To change a
+price on Airbnb from here, we would either pay Channex to carry it, or build and maintain a connection to
+each site ourselves, with each site's approval.
+
+- It is one fee for all of Better Guests, not per host. 10 connected units would be $135 a month, and
+  100 would be $180.
+- No Channex fee is needed to list here, set prices here, approve bookings, or share blocked dates with
+  Airbnb and Vrbo through calendar links (iCal). Those links carry dates only, not prices, and can lag.
+- We are not paying either fee today. Prices are from Channex's website and documentation, read on
+  December 18, 2026.
+
 ## Before real hosts use it
 
 Channex was emailed 10 questions on December 18, 2026. See [Questions sent to Channex](#questions-sent-to-channex).
