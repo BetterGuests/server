@@ -22,24 +22,12 @@ Last checked against the code: December 18, 2026. Code: server PR #72, web PR #1
 
 ## Before real hosts use it
 
-Ask Channex (support@channex.io) first. The answers decide how the rest is built.
+Channex was emailed 10 questions on December 18, 2026. See [Questions sent to Channex](#questions-sent-to-channex).
+Their answers decide how the rest is built.
 
-- [ ] Can we send a booking without card details? Their docs mark every field inside `guarantee` as
-      required, but do not say whether `guarantee` itself can be left out. We never collect a card
-      for the stay.
-- [ ] Is `date_to` the last night changed, or the day after? Their docs do not say.
-      We assume the last night. If that is wrong, every synced range is one night too long.
-- [ ] What status and body do they expect when we refuse a change? We send `422` after applying the
-      usable part. Do they retry?
-- [ ] Is the minimum stay field `min_stay` or `min_stay_arrival`? Their docs say both. We read either.
-- [ ] Can updates arrive late, twice or out of order? We apply them in the order they arrive.
-- [ ] Is $300 a year, paid before certification, the full cost?
-- [ ] Which US vacation rental systems could connect to us, and do they see us once we are
-      certified, or must each one turn us on?
-- [ ] Is there one API key for all hosts, and who enters it? We assume one key. Their form asks for
-      the endpoint, key and hotel code together, and hosts must never see the key.
-- [ ] If the dates were just taken, is our booking rejected or accepted as an overbooking?
-- [ ] What does certification test, and how long does it take?
+- [ ] Get Channex's answers and record them below.
+- [ ] Get access to the Channex staging site.
+- [ ] Decide whether to continue, based on cost and reach.
 
 Then build and check:
 
@@ -57,6 +45,62 @@ Then build and check:
 - [ ] Test on Channex staging, pass certification, and pilot with one host.
 - [ ] Remove the "Bookings you approve here are not sent" note in the web app
       (`src/lib/components/ChannexSync.svelte`), but only once bookings really are sent.
+
+## Questions sent to Channex
+
+- **Sent:** December 18, 2026, 19:42 UTC, by Konner Harris to support@channex.io
+- **Subject:** Open Channel API questions from Better Guests (vacation rental booking site)
+- **Status:** no reply yet
+
+| # | Question | What the answer decides | What we do until then | Answer |
+| --- | --- | --- | --- | --- |
+| 1 | Bookings without card details | Whether bookings can be sent back at all the way we work today | Nothing is sent | Waiting |
+| 2 | Whether `date_to` is the last night | Whether synced ranges are the right length | Treated as the last night. If wrong, each range is one night too long | Waiting |
+| 3 | Replies to refused changes, retries and update order | Error replies, and protection against late updates | Reply `422`, keep the usable part, apply in arrival order | Waiting |
+| 4 | Minimum stay field name | Which field sets the minimum stay | Either is read | Waiting |
+| 5 | One API key or one per connection, and who enters it | How keys are stored. Hosts must never see a key shared by everyone | One key for all hosts | Waiting |
+| 6 | Booking sent after the dates were taken | What we tell the host and guest when dates clash | Not handled | Waiting |
+| 7 | Full cost | Whether it is worth finishing | $300 a year, from their documentation | Waiting |
+| 8 | US property systems and units we could reach | Whether it is worth finishing | Unknown | Waiting |
+| 9 | Who can see us once certified | How much outreach is needed after launch | Unknown | Waiting |
+| 10 | What certification tests and how long it takes | The launch schedule | Unknown | Waiting |
+
+The email also asks how to get access to the staging site.
+
+<details>
+<summary>Full email, as sent</summary>
+
+```text
+Hi Channex team,
+
+I work on Better Guests, a US booking site for vacation rentals. Guests request a stay, the host approves it, and the guest pays the host directly. We would like to connect as a booking channel through your Open Channel API, so hosts whose property system uses Channex can keep their prices and dates current with us.
+
+We have read the Open Channel documentation and built an early version of the test_connection, mapping_details and changes endpoints. It is not live, and we have not tested it with Channex yet. Could you help with these questions?
+
+Technical
+
+1. Can we send new_booking without card details? We never collect a card for the stay. The fields inside "guarantee" are marked required, but we could not tell whether "guarantee" itself can be left out.
+2. In a change, is date_to the last night changed, or the day after it?
+3. What status code and body should we return when we cannot accept all or part of a change? Do you retry failed updates, and can updates arrive late, twice or out of order?
+4. We support one minimum stay rule. Should we expect it as min_stay or min_stay_arrival? The documentation mentions both.
+5. Is there one API key for all of our hosts, or one per connection? Who enters the endpoint and key: us, Channex or the host?
+6. If a host's dates were taken just before we send a booking, is our booking rejected, or accepted as an overbooking?
+
+Commercial and certification
+
+7. Is $300 per year, paid before certification, the full cost of Open Channel for a booking site? Are there any setup, per-property or per-booking fees?
+8. Which property systems used by US vacation rental hosts could connect to us, and roughly how many units do they manage?
+9. Once we are certified, can every property system on Channex see Better Guests, or does each one have to turn us on?
+10. What does certification test, and how long does it usually take?
+
+Could you also tell us how to get access to your staging site for testing?
+
+Thank you,
+Konner Harris
+Better Guests
+```
+
+</details>
 
 ## Turn it on
 
