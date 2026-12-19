@@ -136,7 +136,6 @@ pub fn progressive_verification(lookup: Lookup<'_>) -> Result<bool, String> {
     ))
 }
 
-// ID checks are off only in the "none" mode; the switch back on is one env var.
 pub fn id_checks_enabled(lookup: Lookup<'_>) -> Result<bool, String> {
     Ok(!matches!(
         guest_verification(lookup)?,
