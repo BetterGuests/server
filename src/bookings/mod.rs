@@ -201,6 +201,8 @@ pub enum Error {
     StayAlreadyStarted,
     #[error("this guest is suspended, so the booking cannot be approved")]
     GuestBanned,
+    #[error("add a working card in billing before approving bookings")]
+    HostBillingRequired,
     #[error("this listing is not taking bookings right now")]
     ListingPaused,
     #[error("you already have a trip on these dates")]
@@ -337,6 +339,8 @@ pub trait HostFees: Send + Sync {
         base_cents: i64,
         currency: &str,
     ) -> anyhow::Result<()>;
+    /// Whether the host can be charged right now: a card on file and no billing hold.
+    async fn ready(&self, host_id: Uuid) -> anyhow::Result<bool>;
 }
 
 #[cfg(test)]
