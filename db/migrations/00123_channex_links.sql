@@ -82,7 +82,6 @@ $$;
 REVOKE ALL ON FUNCTION app.channex_link(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.channex_link(text) TO __APP_ROLE__;
 
--- The calendar sweep downloads each feed's address. Channex pushes to us, so there is nothing to download.
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION app.claim_due_calendar_feeds(not_attempted_since timestamptz, batch_size integer)
 RETURNS TABLE (id uuid, listing_id uuid, host_id uuid, url text)

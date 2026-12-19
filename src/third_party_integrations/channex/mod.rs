@@ -117,7 +117,6 @@ pub fn key_from(raw: &str) -> Result<Option<String>, String> {
     Ok(Some(key.to_owned()))
 }
 
-// 256 divides evenly by the 32 letters, so every letter is equally likely.
 fn new_code() -> String {
     let letters: Vec<char> = rand::random::<[u8; CODE_LENGTH]>()
         .iter()
@@ -148,7 +147,6 @@ impl Service {
             .ok_or(Error::NotConnected)
     }
 
-    // Connecting again replaces the code, so a leaked one stops working.
     pub async fn connect(&self, host_id: Uuid, listing_id: Uuid) -> Result<Connection, Error> {
         self.store.connect(host_id, listing_id, &new_code()).await?;
         self.connection(host_id, listing_id).await

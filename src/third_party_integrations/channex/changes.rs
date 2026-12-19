@@ -53,7 +53,6 @@ struct ChangeAttributes {
     date_from: NaiveDate,
     date_to: NaiveDate,
     availability: Option<i64>,
-    // Read on its own, so a price we can't read never hides a closed date sent with it.
     rates: Option<Value>,
     stop_sell: Option<bool>,
     closed_to_arrival: Option<bool>,
@@ -97,8 +96,6 @@ impl NightChange {
     }
 }
 
-// A problem never holds back the usable changes: dropping a closed date because the price next to
-// it was wrong would let a guest request a night that is already taken.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Changes {
     pub nights: BTreeMap<NaiveDate, NightChange>,
@@ -160,7 +157,6 @@ fn is_ours(attributes: &ChangeAttributes) -> bool {
         && matches(&attributes.rate_plan_id, RATE_PLAN_ID)
 }
 
-// date_to is read as the last night changed, the way Channex's own examples use it.
 pub fn read_changes(raw: &[Value], max_guests: i32, today: NaiveDate) -> Changes {
     let mut read = Changes::default();
     let earliest = today - Days::new(1);

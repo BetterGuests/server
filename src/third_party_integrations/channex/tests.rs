@@ -343,7 +343,6 @@ async fn synced_dates_prices_and_rules_reach_bookings() {
     assert!(home.refuses(date(60), date(62)).await, "never sent as open");
     home.book(date(2), date(5)).await.expect("open nights");
 
-    // Reopening one reason must not reopen the other.
     home.push(
         &code,
         &[restriction(date(5), date(6), json!({ "stop_sell": false }))],

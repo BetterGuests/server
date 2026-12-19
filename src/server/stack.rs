@@ -38,8 +38,6 @@ async fn recover(request: Request, next: Next) -> Response {
     }
 }
 
-// Every connected host's updates come from Channex, so they would share one client's budget. Those
-// routes have their own.
 async fn limit_clients(limiter: State<Arc<RateLimiter>>, request: Request, next: Next) -> Response {
     if request.uri().path().starts_with("/api/v1/channex/") {
         return next.run(request).await;

@@ -157,7 +157,6 @@ impl Store for PostgresPricingStore {
         if synced {
             return Err(Error::Synced);
         }
-        // These nights are the host's own again, so opening synced dates later must not clear them.
         sqlx::query(
             "UPDATE app.listing_channex_nights SET sets_price = false
              WHERE listing_id = $1 AND night >= $2 AND night < $3",

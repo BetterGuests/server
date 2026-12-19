@@ -113,7 +113,6 @@ impl Store for PostgresStore {
         .execute(&mut *tx)
         .await
         .map_err(failed("add channex calendar"))?;
-        // Nothing has been heard over the new code yet, so the listing goes back to waiting.
         sqlx::query(
             "INSERT INTO app.listing_channex_links (listing_id, host_id, feed_id, code)
              SELECT $1, $2, f.id, $3 FROM app.listing_calendar_feeds f
@@ -208,8 +207,6 @@ impl Store for PostgresStore {
     async fn apply(&self, code: &str, changes: &Changes, today: NaiveDate) -> Result<(), Error> {
         let (listing_id, host_id) = self.owner_of(code).await?;
         let mut tx = self.host_tx(host_id).await?;
-        // Updates to one listing take turns on this lock, and a code replaced since the lookup
-        // above no longer matches.
         let feed_id: Uuid = sqlx::query_scalar(
             "SELECT feed_id FROM app.listing_channex_links
              WHERE listing_id = $1 AND code = $2 FOR UPDATE",
@@ -273,7 +270,6 @@ impl Store for PostgresStore {
         .await
         .map_err(failed("save synced prices"))?;
 
-        // A price problem stays visible until a usable price arrives.
         let has_availability: bool = sqlx::query_scalar(
             "UPDATE app.listing_channex_links SET
                  last_update_at = now(),
@@ -299,7 +295,6 @@ impl Store for PostgresStore {
             .execute(&mut *tx)
             .await
             .map_err(failed("clear synced dates"))?;
-        // Once a system has sent open dates, a night it never mentioned counts as closed.
         sqlx::query(
             "INSERT INTO app.listing_calendar_blocks (id, feed_id, listing_id, host_id, starts_on, ends_on)
              SELECT gen_random_uuid(), $1, $2, $3, min(closed.night),
