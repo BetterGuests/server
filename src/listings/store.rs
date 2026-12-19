@@ -15,6 +15,7 @@ use super::{
     PublishedListingReader, PublishedListingSearcher, ScreeningVerdict, SearchBox, SearchFilter,
     SearchPoint, SearchResult, Setup,
 };
+use crate::airbnb_prices::AirbnbPrice;
 use crate::db;
 
 const FOREIGN_KEY_VIOLATION: &str = "23503";
@@ -329,6 +330,7 @@ fn public_listing(row: &PgRow) -> Result<PublicListing, sqlx::Error> {
         amenities: Vec::new(),
         photos: Vec::new(),
         rules: Vec::new(),
+        airbnb: None,
     })
 }
 
@@ -405,6 +407,24 @@ pub async fn attach_children(
             description: row.try_get(2)?,
         };
         listings[at(row)?].rules.push(rule);
+    }
+
+    let airbnb = sqlx::query(
+        "
+		SELECT listing_id, url, nightly_cents, cleaning_cents, guest_fee_bps
+		FROM app.listing_airbnb_prices WHERE listing_id = ANY($1)",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *connection)
+    .await
+    .map_err(failed("query listing airbnb prices"))?;
+    for row in &airbnb {
+        listings[at(row)?].airbnb = Some(AirbnbPrice {
+            url: row.try_get(1)?,
+            nightly_cents: row.try_get::<i32, _>(2)?.into(),
+            cleaning_cents: row.try_get::<i32, _>(3)?.into(),
+            guest_fee_bps: row.try_get::<i32, _>(4)?.into(),
+        });
     }
     Ok(())
 }

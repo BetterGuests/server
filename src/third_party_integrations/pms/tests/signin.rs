@@ -15,8 +15,11 @@ impl Authorizer for AuthorizerStub {
             .to_string()
     }
 
-    async fn exchange(&self, code: &str, _: Instant) -> Result<String, Error> {
-        Ok(format!("token-for-{code}"))
+    async fn exchange(&self, code: &str, _: Instant) -> Result<Grant, Error> {
+        Ok(Grant {
+            access_token: format!("token-for-{code}"),
+            ..Grant::default()
+        })
     }
 }
 
@@ -26,6 +29,7 @@ fn sign_ins() -> SignInService {
         client_secret: "app-secret".to_owned(),
         authorizer: Arc::new(AuthorizerStub),
         source: None,
+        quoter: None,
     }])
 }
 
@@ -218,7 +222,10 @@ fn only_https_or_localhost_is_a_safe_web_address() {
 #[tokio::test]
 async fn hospitable_sign_in_and_properties_are_read() {
     let (address, log) = api_answering(&[
-        ("/oauth/token", r#"{"token_type":"Bearer","expires_in":43200,"access_token":"t"}"#),
+        (
+            "/oauth/token",
+            r#"{"token_type":"Bearer","expires_in":43200,"access_token":"t","refresh_token":"r"}"#,
+        ),
         (
             "/v2/properties",
             r#"{"data":[{"id":"u1","public_name":"Canal loft","description":"A loft beside the canal with tall windows.",
@@ -236,9 +243,19 @@ async fn hospitable_sign_in_and_properties_are_read() {
         .with_base_url(&address)
         .with_auth_url(&address);
 
-    let token = source.exchange("code", soon()).await.unwrap();
-    assert_eq!(token, "t");
-    let properties = source.properties(&secret(&token), soon()).await.unwrap();
+    let grant = source.exchange("code", soon()).await.unwrap();
+    assert_eq!(
+        grant,
+        Grant {
+            access_token: "t".to_owned(),
+            refresh_token: "r".to_owned(),
+            expires_in: 43200,
+        }
+    );
+    let properties = source
+        .properties(&secret(&grant.access_token), soon())
+        .await
+        .unwrap();
 
     assert_eq!(properties.len(), 1);
     let got = &properties[0];
@@ -297,7 +314,11 @@ async fn ownerrez_sends_its_app_keys_only_when_swapping_the_code() {
     .await;
     let source = OwnerRezSource::new("c_1", "s", "https://web/back").with_base_url(address);
 
-    let token = source.exchange("tc_code", soon()).await.unwrap();
+    let token = source
+        .exchange("tc_code", soon())
+        .await
+        .unwrap()
+        .access_token;
     source.properties(&secret(&token), soon()).await.unwrap();
 
     assert_eq!(token, "at_1");
@@ -317,4 +338,50 @@ async fn ownerrez_sends_its_app_keys_only_when_swapping_the_code() {
         log[2].query,
         "includeRooms=true&includeImages=true&includeDescriptions=text&limit=100"
     );
+}
+
+#[tokio::test]
+async fn hospitable_refresh_sends_the_refresh_token_and_reads_the_new_pair() {
+    let (address, log) = serve(|seen| {
+        if seen.body.contains("\"refresh_token\":\"spent\"") {
+            return (StatusCode::BAD_REQUEST, "{}").into_response();
+        }
+        r#"{"token_type":"Bearer","expires_in":43200,"access_token":"a2","refresh_token":"r2"}"#
+            .into_response()
+    })
+    .await;
+    let source = HospitableSource::new("id", "secret").with_auth_url(&address);
+
+    let grant = source.refresh("r1", soon()).await.unwrap();
+    let refused = source.refresh("spent", soon()).await;
+
+    assert_eq!(grant.access_token, "a2");
+    assert_eq!(grant.refresh_token, "r2");
+    assert_eq!(grant.expires_in, 43200);
+    assert!(matches!(refused, Err(Error::CredentialsRefused)));
+    let log = log.lock().unwrap();
+    assert_eq!(log[0].method, "POST");
+    assert_eq!(log[0].path, "/oauth/token");
+    assert_eq!(log[0].header("content-type"), "application/json");
+    assert_eq!(
+        log[0].body,
+        r#"{"client_id":"id","client_secret":"secret","grant_type":"refresh_token","refresh_token":"r1"}"#
+    );
+}
+
+#[test]
+fn a_grant_never_shows_its_tokens_in_debug_output() {
+    let grant = Grant {
+        access_token: "access-secret".to_owned(),
+        refresh_token: "refresh-secret".to_owned(),
+        expires_in: 43200,
+    };
+    let sealed = SealedTokens {
+        sealed: "sealed-secret".to_owned(),
+        access_expires_at: None,
+    };
+
+    let shown = format!("{grant:?} {sealed:?}");
+
+    assert!(!shown.contains("secret"), "{shown}");
 }

@@ -57,6 +57,20 @@ impl Contact {
     }
 }
 
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct ContactDetails {
+    pub first_name: String,
+    pub last_name: String,
+    pub email: String,
+    pub phone: String,
+}
+
+impl std::fmt::Debug for ContactDetails {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ContactDetails([redacted])")
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub(super) struct User {
@@ -183,34 +197,59 @@ impl ClerkUsers {
 
     pub async fn legal_name(&self, clerk_user_id: &str) -> Result<(String, String), ClerkError> {
         let user = self.user(clerk_user_id).await?;
-        let trimmed = |part: Option<String>| part.unwrap_or_default().trim().to_owned();
-        Ok((trimmed(user.first_name), trimmed(user.last_name)))
+        Ok(user.legal_name())
     }
 
     pub async fn verified_email(&self, clerk_user_id: &str) -> Result<String, ClerkError> {
-        let user = self.user(clerk_user_id).await?;
-        let primary = user.primary_email_address_id.unwrap_or_default();
-        user.email_addresses
-            .into_iter()
-            .find(|address| address.id == primary && address.verified())
-            .map(|address| address.email_address)
+        self.user(clerk_user_id)
+            .await?
+            .verified_email()
             .ok_or(ClerkError::NoVerifiedEmail)
     }
 
     pub async fn verified_phone(&self, clerk_user_id: &str) -> Result<String, ClerkError> {
+        Ok(self.user(clerk_user_id).await?.verified_phone())
+    }
+
+    pub async fn contact_details(&self, clerk_user_id: &str) -> Result<ContactDetails, ClerkError> {
         let user = self.user(clerk_user_id).await?;
-        let primary = user.primary_phone_number_id.unwrap_or_default();
-        let verified: Vec<&Contact> = user
+        let (first_name, last_name) = user.legal_name();
+        Ok(ContactDetails {
+            first_name,
+            last_name,
+            email: user.verified_email().unwrap_or_default(),
+            phone: user.verified_phone(),
+        })
+    }
+}
+
+impl User {
+    fn legal_name(&self) -> (String, String) {
+        let trimmed = |part: &Option<String>| part.as_deref().unwrap_or_default().trim().to_owned();
+        (trimmed(&self.first_name), trimmed(&self.last_name))
+    }
+
+    fn verified_email(&self) -> Option<String> {
+        let primary = self.primary_email_address_id.as_deref().unwrap_or_default();
+        self.email_addresses
+            .iter()
+            .find(|address| address.id == primary && address.verified())
+            .map(|address| address.email_address.clone())
+    }
+
+    fn verified_phone(&self) -> String {
+        let primary = self.primary_phone_number_id.as_deref().unwrap_or_default();
+        let verified: Vec<&Contact> = self
             .phone_numbers
             .iter()
             .filter(|number| number.verified())
             .collect();
-        Ok(verified
+        verified
             .iter()
             .find(|number| number.id == primary)
             .or_else(|| verified.first())
             .map(|number| number.phone_number.clone())
-            .unwrap_or_default())
+            .unwrap_or_default()
     }
 }
 

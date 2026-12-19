@@ -2,12 +2,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Days, TimeDelta, Utc};
+use chrono::{DateTime, Days, NaiveDate, TimeDelta, Utc};
 use tracing::Instrument;
 use uuid::Uuid;
 
 use super::{
-    BOOKING_EVENT_KIND, BanChecker, Booking, BookingEvent, BookingStore, CalendarSyncer,
+    Admission, BOOKING_EVENT_KIND, BanChecker, Booking, BookingEvent, BookingStore, CalendarSyncer,
     CreateBookingInput, Detail, DetailStore, Error, GuestDiscounts, GuestGate, GuestTierResolver,
     HostFees, LinkChecker, MAX_DAYS_AHEAD, MAX_DECLINE_REASON_LENGTH, MAX_OPEN_REQUESTS, Publisher,
     Role, Status, VerificationChecker,
@@ -111,25 +111,13 @@ impl BookingService {
         validate_create_input(&input)?;
         self.refuse_against_listing_rules(guest_id, &input).await?;
 
-        let mut verification_id = None;
-        let mut level = String::new();
-        if let Some(gate) = &self.gate {
-            let admission = gate
-                .admit(guest_id, input.listing_id, input.starts_on, input.ends_on)
-                .await?;
-            verification_id = admission.verification_id;
-            level = admission.level;
-        } else if let Some(verified) = &self.verified {
-            let current = verified
-                .current_verification_id(guest_id)
-                .await
-                .map_err(|error| Error::Check("check verification", error))?;
-            verification_id = Some(current.ok_or(Error::VerificationRequired)?);
-        }
+        let admission = self
+            .screen_guest(guest_id, input.listing_id, input.starts_on, input.ends_on)
+            .await?;
 
         let mut booking = Booking {
-            verification_id,
-            verification_level: level,
+            verification_id: admission.verification_id,
+            verification_level: admission.level,
             id: (self.new_id)(),
             listing_id: input.listing_id,
             guest_id,
@@ -152,6 +140,29 @@ impl BookingService {
 
         self.store.create(guest_id, &booking).await?;
         Ok(booking)
+    }
+
+    pub async fn screen_guest(
+        &self,
+        guest_id: Uuid,
+        listing_id: Uuid,
+        starts_on: NaiveDate,
+        ends_on: NaiveDate,
+    ) -> Result<Admission, Error> {
+        if let Some(gate) = &self.gate {
+            return gate.admit(guest_id, listing_id, starts_on, ends_on).await;
+        }
+        let Some(verified) = &self.verified else {
+            return Ok(Admission::default());
+        };
+        let current = verified
+            .current_verification_id(guest_id)
+            .await
+            .map_err(|error| Error::Check("check verification", error))?;
+        Ok(Admission {
+            level: String::new(),
+            verification_id: Some(current.ok_or(Error::VerificationRequired)?),
+        })
     }
 
     fn details(&self) -> &dyn DetailStore {

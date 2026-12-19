@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use chrono::{Days, Utc};
 use uuid::Uuid;
 
-use super::{Change, Dates, Error, GuestDiscounts, Manager, Quote, Rates, Store};
+use super::{Change, Dates, DirectCheckout, Error, GuestDiscounts, Manager, Quote, Rates, Store};
 use crate::stays::{self, Clock};
 
 const MIN_NIGHTLY_CENTS: i64 = 100;
@@ -18,6 +18,7 @@ const HALF_PERCENT_STEP: i64 = PERCENT_DIVISOR / 2;
 pub struct PricingService {
     store: Arc<dyn Store>,
     discounts: Option<Arc<dyn GuestDiscounts>>,
+    checkout: Option<Arc<dyn DirectCheckout>>,
     now: Clock,
 }
 
@@ -30,12 +31,18 @@ impl PricingService {
         Self {
             store,
             discounts: None,
+            checkout: None,
             now,
         }
     }
 
     pub fn with_discounts(mut self, discounts: Arc<dyn GuestDiscounts>) -> Self {
         self.discounts = Some(discounts);
+        self
+    }
+
+    pub fn with_direct_checkout(mut self, checkout: Arc<dyn DirectCheckout>) -> Self {
+        self.checkout = Some(checkout);
         self
     }
 
@@ -62,7 +69,22 @@ impl PricingService {
         if !(1..=stays::MAX_NIGHTS).contains(&stay.nights()) {
             return Err(Error::InvalidDates);
         }
-        self.store.quote(listing_id, stay).await
+        let mut quote = self.store.quote(listing_id, stay).await?;
+        quote.direct_checkout = self.offers_direct_checkout(listing_id).await;
+        Ok(quote)
+    }
+
+    async fn offers_direct_checkout(&self, listing_id: Uuid) -> bool {
+        let Some(checkout) = &self.checkout else {
+            return false;
+        };
+        checkout
+            .offers_direct_checkout(listing_id)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(%listing_id, %error, "Check direct checkout");
+                false
+            })
     }
 
     pub async fn rates(

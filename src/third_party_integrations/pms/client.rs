@@ -2,15 +2,17 @@ use std::io::Read;
 use std::time::Duration;
 
 use futures_util::stream::{self, StreamExt};
-use reqwest::header::{ACCEPT, ACCEPT_ENCODING, CONTENT_ENCODING, HeaderValue, RETRY_AFTER};
+use reqwest::header::{
+    ACCEPT, ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_TYPE, HeaderValue, RETRY_AFTER,
+};
 use reqwest::redirect::Policy;
 use reqwest::{Method, Request, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use tokio::time::Instant;
 
-use super::{Error, Property};
+use super::{Error, Grant, Property};
 
 const API_REQUEST_DEADLINE: Duration = Duration::from_secs(15);
 const MAX_API_RESPONSE_BYTES: usize = 16 << 20;
@@ -110,11 +112,7 @@ pub(super) async fn within<T>(
         .unwrap_or_else(|_| Err(deadline_exceeded()))
 }
 
-pub(super) async fn fetch_json<T: Payload>(
-    client: &reqwest::Client,
-    request: RequestBuilder,
-    deadline: Instant,
-) -> Result<T, Error> {
+fn asking_for_json(request: RequestBuilder) -> Result<Request, Error> {
     let mut request = request.build().map_err(transport_failed)?;
     request
         .headers_mut()
@@ -122,6 +120,15 @@ pub(super) async fn fetch_json<T: Payload>(
     request
         .headers_mut()
         .insert(ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
+    Ok(request)
+}
+
+pub(super) async fn fetch_json<T: Payload>(
+    client: &reqwest::Client,
+    request: RequestBuilder,
+    deadline: Instant,
+) -> Result<T, Error> {
+    let request = asking_for_json(request)?;
     within(deadline, async {
         let is_post = request.method() == Method::POST;
         let response = send_waiting_out_short_limits(client, request).await?;
@@ -214,14 +221,54 @@ pub(super) async fn get_json<T: Payload>(
     fetch_json(client, request, deadline).await
 }
 
+pub(super) async fn post_json<T: Payload>(
+    client: &reqwest::Client,
+    address: &str,
+    headers: &[(&str, &str)],
+    body: &impl Serialize,
+    deadline: Instant,
+    refusal: impl FnOnce(StatusCode, &[u8]) -> Error,
+) -> Result<T, Error> {
+    let body = serde_json::to_vec(body).map_err(failed)?;
+    let mut request = client
+        .post(address)
+        .header(CONTENT_TYPE, "application/json")
+        .body(body);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let request = asking_for_json(request)?;
+    within(deadline, async {
+        let response = client.execute(request).await.map_err(transport_failed)?;
+        let status = response.status();
+        let body = read_limited(response).await?;
+        if !status.is_success() {
+            return Err(refusal(status, &body));
+        }
+        decode_payload(&body).ok_or_else(|| failed("decode: unexpected response"))
+    })
+    .await
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct TokenResponse {
     pub(super) access_token: String,
+    pub(super) refresh_token: String,
     pub(super) expires_in: i64,
 }
 
 impl Payload for TokenResponse {}
+
+impl TokenResponse {
+    pub(super) fn grant(self) -> Grant {
+        Grant {
+            access_token: self.access_token,
+            refresh_token: self.refresh_token,
+            expires_in: self.expires_in,
+        }
+    }
+}
 
 pub(super) async fn fetch_token(
     client: &reqwest::Client,
@@ -314,7 +361,7 @@ pub(super) fn cents(amount: FlexibleNumber) -> i64 {
     (amount * 100.0 + 0.5) as i64
 }
 
-pub(super) fn whole_cents(amount: FlexibleNumber) -> i64 {
+pub(super) fn sensible_nightly_cents(amount: FlexibleNumber) -> i64 {
     const LARGEST: f64 = 10_000_000.0;
     let amount = amount.0;
     if amount.is_nan() || amount <= 0.0 || amount > LARGEST {

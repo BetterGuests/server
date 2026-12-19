@@ -4,7 +4,7 @@ mod names;
 mod service;
 mod verifier;
 
-pub use clerk::{ClerkUsers, PublicProfile};
+pub use clerk::{ClerkUsers, ContactDetails, PublicProfile};
 pub use layer::{Authenticator, optional_sign_in, require_sign_in};
 pub use names::NamingProvisioner;
 pub use service::{

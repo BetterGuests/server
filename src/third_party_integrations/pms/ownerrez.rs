@@ -12,7 +12,7 @@ use super::client::{FlexibleId, FlexibleNumber, Payload, fetch_token, get_json, 
 use super::countries::country_code;
 use super::property_types::property_type_named;
 use super::text::{first_filled, form_encode};
-use super::{Authorizer, Credentials, Error, MAX_PROPERTIES, Property, Source};
+use super::{Authorizer, Credentials, Error, Grant, MAX_PROPERTIES, Property, Source};
 use crate::listings::{Address, ListingType};
 
 const OWNERREZ_ADDRESS: &str = "https://api.ownerrez.com";
@@ -180,7 +180,7 @@ impl Authorizer for OwnerRezSource {
         format!("{}/oauth/authorize?{query}", self.auth_address)
     }
 
-    async fn exchange(&self, code: &str, deadline: Instant) -> Result<String, Error> {
+    async fn exchange(&self, code: &str, deadline: Instant) -> Result<Grant, Error> {
         let form = form_encode(&[
             ("grant_type", "authorization_code"),
             ("code", code),
@@ -194,9 +194,7 @@ impl Authorizer for OwnerRezSource {
             .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
             .header(USER_AGENT, self.user_agent())
             .body(form);
-        Ok(fetch_token(&self.client, request, deadline)
-            .await?
-            .access_token)
+        Ok(fetch_token(&self.client, request, deadline).await?.grant())
     }
 }
 

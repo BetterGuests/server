@@ -2,8 +2,10 @@ use axum::body::Body;
 use axum::extract::State as Shared;
 use axum::routing::{get, post};
 
+use chrono::{TimeDelta, Utc};
+
 use super::*;
-use crate::listings::HostPms;
+use crate::listings::{HostPms, ListingService, PostgresListingStore};
 use crate::testing;
 use crate::web::MaybeUser;
 
@@ -159,4 +161,349 @@ async fn the_handlers_mount_as_routes() {
         .route("/preview", post(preview))
         .route("/import", post(import_properties))
         .with_state(state);
+}
+
+#[tokio::test]
+async fn a_kept_sign_in_is_replaced_only_by_the_generation_it_was_read_at_and_only_its_host_sees_it()
+ {
+    let Some(pool) = testing::pool().await else {
+        return;
+    };
+    let host = testing::signed_up_account(&pool).await;
+    let store = PostgresConnectionStore::new(pool);
+    let expires = Utc::now() + TimeDelta::hours(12);
+    let first = SealedTokens {
+        sealed: "sealed-one".to_owned(),
+        access_expires_at: Some(expires),
+    };
+    let second = SealedTokens {
+        sealed: "sealed-two".to_owned(),
+        access_expires_at: None,
+    };
+
+    assert_eq!(
+        store.kept(host, &ProviderName::HOSPITABLE).await.unwrap(),
+        None
+    );
+    store
+        .keep(host, &ProviderName::HOSPITABLE, &first)
+        .await
+        .unwrap();
+    let kept = store
+        .kept(host, &ProviderName::HOSPITABLE)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept.tokens.sealed, "sealed-one");
+    assert_eq!(
+        kept.tokens
+            .access_expires_at
+            .map(|at| at.timestamp_micros()),
+        Some(expires.timestamp_micros())
+    );
+    assert!(
+        store
+            .replace(host, &ProviderName::HOSPITABLE, kept.generation, &second)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .replace(host, &ProviderName::HOSPITABLE, kept.generation, &first)
+            .await
+            .unwrap()
+    );
+    let replaced = store
+        .kept(host, &ProviderName::HOSPITABLE)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(replaced.tokens, second);
+    assert_eq!(replaced.generation, kept.generation + 1);
+    store
+        .keep(host, &ProviderName::HOSPITABLE, &first)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .kept(host, &ProviderName::HOSPITABLE)
+            .await
+            .unwrap()
+            .unwrap()
+            .generation,
+        kept.generation + 2
+    );
+    assert_eq!(
+        store
+            .kept(Uuid::new_v4(), &ProviderName::HOSPITABLE)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        store.kept(host, &ProviderName::OWNERREZ).await.unwrap(),
+        None
+    );
+}
+
+fn street_property(id: &str, title: &str, street: &str) -> Property {
+    Property {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        description: "A quiet cabin with a wide porch and a fire pit.".to_owned(),
+        address: Address {
+            line1: street.to_owned(),
+            city: "Bend".to_owned(),
+            country_code: "US".to_owned(),
+            latitude: 44.05,
+            longitude: -121.31,
+            ..Address::default()
+        },
+        property_type: PropertyType::CABIN,
+        max_guests: 4,
+        bedrooms: 2,
+        beds: 3,
+        bathrooms: 1.5,
+        ..Property::default()
+    }
+}
+
+#[tokio::test]
+async fn imported_and_earlier_listings_are_linked_and_readable_without_a_session() {
+    let Some(pool) = testing::pool().await else {
+        return;
+    };
+    let host = testing::signed_up_account(&pool).await;
+    let listings = Arc::new(PostgresListingStore::new(pool.clone()));
+    let writer = Arc::new(ListingService::new(listings.clone()));
+    let links = Arc::new(PostgresConnectionStore::new(pool.clone()));
+    let earlier = street_property(
+        "h-earlier",
+        "Earlier cabin",
+        &format!("1 Pine Road {}", testing::unique_street_code()),
+    );
+    let fresh = street_property(
+        "h-fresh",
+        "Fresh cabin",
+        &format!("2 Pine Road {}", testing::unique_street_code()),
+    );
+    let earlier_listing = writer
+        .create_listing(
+            host,
+            CreateListingInput {
+                title: earlier.title.clone(),
+                description: earlier.description.clone(),
+                address: earlier.address.clone(),
+                listing_type: ListingType::ENTIRE_PLACE,
+                property_type: PropertyType::CABIN,
+                max_guests: 4,
+                minimum_age_to_book: 18,
+                bedrooms: 2,
+                beds: 3,
+                bathrooms: 1.5,
+                ..CreateListingInput::default()
+            },
+        )
+        .await
+        .unwrap()
+        .id;
+    assert_eq!(links.property_for(earlier_listing).await.unwrap(), None);
+    let service = ImportService::new(
+        HashMap::from([(
+            ProviderName::HOSPITABLE,
+            Arc::new(SourceStub(vec![earlier, fresh])) as Arc<dyn Source>,
+        )]),
+        listings,
+        writer,
+        Arc::new(FetcherStub),
+    )
+    .with_links(links.clone())
+    .with_background(|_| {});
+
+    let candidates = service
+        .preview(host, &ProviderName::HOSPITABLE, &secret("token"))
+        .await
+        .unwrap();
+    assert_eq!(candidates[0].state, State::AlreadyAdded);
+    assert_eq!(
+        links.property_for(earlier_listing).await.unwrap(),
+        Some(LinkedProperty {
+            host_id: host,
+            provider: ProviderName::HOSPITABLE,
+            property_id: "h-earlier".to_owned(),
+        })
+    );
+    let outcomes = service
+        .import(
+            host,
+            &ProviderName::HOSPITABLE,
+            &secret("token"),
+            &Selection {
+                property_ids: vec!["h-fresh".to_owned()],
+                answers: HashMap::new(),
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(outcomes[0].state, State::Imported);
+    let fresh_listing = outcomes[0].listing_id.unwrap();
+    assert_eq!(
+        links.property_for(fresh_listing).await.unwrap(),
+        Some(LinkedProperty {
+            host_id: host,
+            provider: ProviderName::HOSPITABLE,
+            property_id: "h-fresh".to_owned(),
+        })
+    );
+    let stranger = testing::signed_up_account(&pool).await;
+    links
+        .link(
+            stranger,
+            &ProviderName::HOSPITABLE,
+            &[Link {
+                listing_id: fresh_listing,
+                property_id: "taken-over".to_owned(),
+            }],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        links
+            .property_for(fresh_listing)
+            .await
+            .unwrap()
+            .unwrap()
+            .host_id,
+        host
+    );
+    links
+        .link(
+            host,
+            &ProviderName::HOSPITABLE,
+            &[Link {
+                listing_id: earlier_listing,
+                property_id: "h-other".to_owned(),
+            }],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        links
+            .property_for(earlier_listing)
+            .await
+            .unwrap()
+            .unwrap()
+            .property_id,
+        "h-earlier"
+    );
+}
+
+#[tokio::test]
+async fn a_dead_sign_in_is_forgotten_only_at_the_generation_it_was_read_and_only_by_its_host() {
+    let Some(pool) = testing::pool().await else {
+        return;
+    };
+    let host = testing::signed_up_account(&pool).await;
+    let stranger = testing::signed_up_account(&pool).await;
+    let store = PostgresConnectionStore::new(pool);
+    let tokens = SealedTokens {
+        sealed: "sealed".to_owned(),
+        access_expires_at: None,
+    };
+    store
+        .keep(host, &ProviderName::HOSPITABLE, &tokens)
+        .await
+        .unwrap();
+    let kept = store
+        .kept(host, &ProviderName::HOSPITABLE)
+        .await
+        .unwrap()
+        .unwrap();
+
+    store
+        .forget(host, &ProviderName::HOSPITABLE, kept.generation + 1)
+        .await
+        .unwrap();
+    store
+        .forget(stranger, &ProviderName::HOSPITABLE, kept.generation)
+        .await
+        .unwrap();
+    assert!(
+        store
+            .kept(host, &ProviderName::HOSPITABLE)
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    store
+        .forget(host, &ProviderName::HOSPITABLE, kept.generation)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.kept(host, &ProviderName::HOSPITABLE).await.unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn only_hospitable_sign_ins_and_links_can_be_stored() {
+    let Some(pool) = testing::pool().await else {
+        return;
+    };
+    let host = testing::signed_up_account(&pool).await;
+    let store = PostgresConnectionStore::new(pool.clone());
+    let tokens = SealedTokens {
+        sealed: "sealed".to_owned(),
+        access_expires_at: None,
+    };
+
+    assert!(
+        store
+            .keep(host, &ProviderName::OWNERREZ, &tokens)
+            .await
+            .is_err()
+    );
+    let listing = ListingService::new(Arc::new(PostgresListingStore::new(pool)))
+        .create_listing(
+            host,
+            CreateListingInput {
+                title: "Owner cabin".to_owned(),
+                description: "A quiet cabin with a wide porch and a fire pit.".to_owned(),
+                address: Address {
+                    line1: format!("4 Pine Road {}", testing::unique_street_code()),
+                    city: "Bend".to_owned(),
+                    country_code: "US".to_owned(),
+                    latitude: 44.05,
+                    longitude: -121.31,
+                    ..Address::default()
+                },
+                listing_type: ListingType::ENTIRE_PLACE,
+                property_type: PropertyType::CABIN,
+                max_guests: 4,
+                minimum_age_to_book: 18,
+                bedrooms: 2,
+                beds: 3,
+                bathrooms: 1.5,
+                ..CreateListingInput::default()
+            },
+        )
+        .await
+        .unwrap()
+        .id;
+    assert!(
+        store
+            .link(
+                host,
+                &ProviderName::OWNERREZ,
+                &[Link {
+                    listing_id: listing,
+                    property_id: "o-1".to_owned(),
+                }],
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(store.property_for(listing).await.unwrap(), None);
 }
