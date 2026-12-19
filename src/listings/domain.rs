@@ -286,6 +286,8 @@ pub struct PublicListing {
         serialize_with = "web::rfc3339_option"
     )]
     pub published_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub airbnb: Option<crate::airbnb_prices::AirbnbPrice>,
     #[serde(skip)]
     pub boost_tier: i64,
 }

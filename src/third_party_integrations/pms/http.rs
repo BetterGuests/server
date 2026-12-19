@@ -122,7 +122,10 @@ fn status_for(error: &Error) -> (StatusCode, Option<String>) {
         | Error::CredentialsRequired
         | Error::NothingSelected
         | Error::TooManySelected => StatusCode::BAD_REQUEST,
-        Error::SignInExpired | Error::CredentialsRefused => StatusCode::UNPROCESSABLE_ENTITY,
+        Error::SignInExpired | Error::CredentialsRefused | Error::DirectBookingRefused => {
+            StatusCode::UNPROCESSABLE_ENTITY
+        }
+        Error::DatesUnavailable => StatusCode::CONFLICT,
         Error::ProviderBusy => StatusCode::SERVICE_UNAVAILABLE,
         Error::ProviderFailed(_) => StatusCode::BAD_GATEWAY,
         Error::Context(..) | Error::Other(_) => {
@@ -326,12 +329,12 @@ pub async fn disconnect(
         return web::no_content();
     };
     match book
-        .forget(host_id, &ProviderName::from(provider.as_str()))
+        .disconnect(host_id, &ProviderName::from(provider.as_str()))
         .await
     {
         Ok(()) => web::no_content(),
         Err(error) => {
-            tracing::error!(%error, "forget property system connection");
+            tracing::error!(%error, "disconnect property system");
             web::error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "could not disconnect that system",

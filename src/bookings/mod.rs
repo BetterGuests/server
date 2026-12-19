@@ -16,8 +16,8 @@ pub use crate::auth::BanChecker;
 pub use crate::guest_tier::VerificationChecker;
 pub use http::{
     BookingApi, BookingCreator, BookingReader, BookingResponder, approve_booking, cancel_booking,
-    create_booking, decline_booking, get_booking, list_host_bookings, list_host_requests,
-    list_my_bookings,
+    create_booking, create_failure, decline_booking, get_booking, list_host_bookings,
+    list_host_requests, list_my_bookings,
 };
 pub use service::BookingService;
 pub use store::PostgresBookingStore;

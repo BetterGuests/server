@@ -6,6 +6,7 @@ DELETE /api/v1/conversations/{conversation_id}/messages/{message_id}
 DELETE /api/v1/hosting/listings/{listing_id}/boost
 DELETE /api/v1/hosting/pms/connections/{provider}
 DELETE /api/v1/listings/{listing_id}
+DELETE /api/v1/listings/{listing_id}/airbnb
 DELETE /api/v1/listings/{listing_id}/auto-messages/{auto_message_id}
 DELETE /api/v1/listings/{listing_id}/calendar-sync/blocks/{block_id}
 DELETE /api/v1/listings/{listing_id}/calendar-sync/feeds/{feed_id}
@@ -57,6 +58,7 @@ GET /api/v1/hosting/pms/providers
 GET /api/v1/identity/requirements
 GET /api/v1/identity/sessions/{session_id}/status
 GET /api/v1/identity/status
+GET /api/v1/listings/{listing_id}/airbnb
 GET /api/v1/listings/{listing_id}/arrival-guide
 GET /api/v1/listings/{listing_id}/auto-messages
 GET /api/v1/listings/{listing_id}/calendar-sync
@@ -129,6 +131,7 @@ POST /api/v1/listings/{listing_id}/calendar-sync/blocks
 POST /api/v1/listings/{listing_id}/calendar-sync/feeds
 POST /api/v1/listings/{listing_id}/calendar-sync/feeds/{feed_id}/refresh
 POST /api/v1/listings/{listing_id}/calendar-sync/link
+POST /api/v1/listings/{listing_id}/checkout-quote
 POST /api/v1/listings/{listing_id}/photos
 POST /api/v1/listings/{listing_id}/photos/uploads
 POST /api/v1/listings/{listing_id}/proof
@@ -152,6 +155,7 @@ PUT /api/v1/conversations/{conversation_id}/pin
 PUT /api/v1/email/preferences
 PUT /api/v1/hosting/discount-tiers
 PUT /api/v1/hosting/listings/{listing_id}/boost
+PUT /api/v1/listings/{listing_id}/airbnb
 PUT /api/v1/listings/{listing_id}/arrival-guide
 PUT /api/v1/listings/{listing_id}/auto-messages/{auto_message_id}
 PUT /api/v1/listings/{listing_id}/guest-id-requirement

@@ -105,3 +105,51 @@ async fn only_a_verified_primary_email_counts() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn contact_details_hold_only_verified_ways_to_reach_the_guest_from_one_lookup() {
+    let found = users(Some(user(serde_json::json!({
+        "first_name": " Maria ",
+        "last_name": "Santos",
+        "primary_email_address_id": "mail",
+        "email_addresses": [{"id": "mail", "email_address": "maria@example.test", "verification": {"status": "verified"}}],
+        "primary_phone_number_id": "phone",
+        "phone_numbers": [
+            {"id": "other", "phone_number": "+15550000000", "verification": {"status": "unverified"}},
+            {"id": "phone", "phone_number": "+15551234567", "verification": {"status": "verified"}}
+        ]
+    }))))
+    .contact_details("u")
+    .await
+    .unwrap();
+    assert_eq!(
+        found,
+        ContactDetails {
+            first_name: "Maria".to_owned(),
+            last_name: "Santos".to_owned(),
+            email: "maria@example.test".to_owned(),
+            phone: "+15551234567".to_owned(),
+        }
+    );
+    assert_eq!(format!("{found:?}"), "ContactDetails([redacted])");
+
+    let unverified = users(Some(user(serde_json::json!({
+        "first_name": "Maria",
+        "primary_email_address_id": "mail",
+        "email_addresses": [{"id": "mail", "email_address": "maria@example.test", "verification": {"status": "unverified"}}]
+    }))))
+    .contact_details("u")
+    .await
+    .unwrap();
+    assert_eq!(
+        unverified,
+        ContactDetails {
+            first_name: "Maria".to_owned(),
+            ..ContactDetails::default()
+        }
+    );
+    assert!(matches!(
+        users(None).contact_details("u").await,
+        Err(ClerkError::Api(_))
+    ));
+}

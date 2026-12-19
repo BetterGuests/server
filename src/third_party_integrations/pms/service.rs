@@ -10,11 +10,12 @@ use uuid::Uuid;
 use super::markup::{clip, plain_text};
 use super::text::{go_lower, go_upper, with_scheme};
 use super::{
-    Answer, Candidate, ConnectionRecorder, Credentials, Draft, DraftWriter, Error, Importer,
+    Answer, Candidate, ConnectionRecorder, Credentials, Draft, DraftWriter, Error, Importer, Link,
     MAX_CREDENTIAL_LENGTH, MAX_HOST_LISTINGS, MAX_PHOTOS_PER_LISTING, MAX_PROPERTIES,
     MAX_PROPERTIES_PER_BATCH, MINIMUM_BOOKING_AGE, MISSING_BATHROOMS, MISSING_BEDS,
     MISSING_PROPERTY_TYPE, Outcome, PARALLEL_PHOTO_JOBS, PHOTO_JOB_DEADLINE, PLATFORM_CURRENCY,
-    PROVIDER_DEADLINE, PassOpener, PhotoFetcher, Property, ProviderName, Selection, Source, State,
+    PROVIDER_DEADLINE, PassOpener, PhotoFetcher, Property, PropertyLinks, ProviderName, Selection,
+    Source, State,
 };
 use crate::contact_info;
 use crate::listings::{
@@ -23,6 +24,7 @@ use crate::listings::{
 };
 
 type BackgroundSpawner = Box<dyn Fn(BoxFuture<'static, ()>) + Send + Sync>;
+type Taken = HashMap<String, Option<Uuid>>;
 
 pub struct ImportService {
     sources: HashMap<ProviderName, Arc<dyn Source>>,
@@ -31,6 +33,7 @@ pub struct ImportService {
     photos: Arc<dyn PhotoFetcher>,
     passes: Option<Arc<dyn PassOpener>>,
     connections: Option<Arc<dyn ConnectionRecorder>>,
+    links: Option<Arc<dyn PropertyLinks>>,
     photo_slots: Arc<Semaphore>,
     in_background: BackgroundSpawner,
 }
@@ -67,6 +70,7 @@ impl ImportService {
             photos,
             passes: None,
             connections: None,
+            links: None,
             photo_slots: Arc::new(Semaphore::new(PARALLEL_PHOTO_JOBS)),
             in_background: Box::new(|work| {
                 tokio::spawn(work);
@@ -81,6 +85,11 @@ impl ImportService {
 
     pub fn with_connections(mut self, recorder: Arc<dyn ConnectionRecorder>) -> Self {
         self.connections = Some(recorder);
+        self
+    }
+
+    pub fn with_links(mut self, links: Arc<dyn PropertyLinks>) -> Self {
+        self.links = Some(links);
         self
     }
 
@@ -147,17 +156,42 @@ impl ImportService {
         Ok(properties)
     }
 
-    async fn taken(&self, host_id: Uuid) -> Result<(HashSet<String>, usize), Error> {
+    async fn taken(&self, host_id: Uuid) -> Result<(Taken, usize), Error> {
         let owned = self
             .existing
             .list_for_host(host_id)
             .await
             .map_err(|error| Error::Other(error.into()))?;
-        let taken = owned
-            .iter()
-            .map(|listing| listing_key(&listing.title, &listing.city))
-            .collect();
+        let mut taken = Taken::new();
+        for listing in &owned {
+            taken
+                .entry(listing_key(&listing.title, &listing.city))
+                .and_modify(|only| *only = None)
+                .or_insert(Some(listing.id));
+        }
         Ok((taken, owned.len()))
+    }
+
+    async fn link(&self, host_id: Uuid, provider: &ProviderName, links: Vec<Link>) {
+        let Some(recorder) = self
+            .links
+            .as_ref()
+            .filter(|_| *provider == ProviderName::HOSPITABLE && !links.is_empty())
+        else {
+            return;
+        };
+        let deadline = Instant::now() + PROVIDER_DEADLINE;
+        let linked = tokio::time::timeout_at(deadline, recorder.link(host_id, provider, &links))
+            .await
+            .unwrap_or_else(|elapsed| Err(Error::Other(elapsed.into())));
+        if let Err(error) = linked {
+            tracing::warn!(
+                host = %host_id,
+                provider = %provider,
+                %error,
+                "link imported listings to their property system"
+            );
+        }
     }
 
     async fn create(
@@ -287,10 +321,17 @@ impl Importer for ImportService {
     ) -> Result<Vec<Candidate>, Error> {
         let properties = self.read(host_id, provider, credentials).await?;
         let (taken, _) = self.taken(host_id).await?;
-        Ok(properties
+        let candidates: Vec<Candidate> = properties
             .iter()
             .map(|property| candidate_for(property, &taken))
-            .collect())
+            .collect();
+        let shared = shared_keys(&properties);
+        let links = candidates
+            .iter()
+            .filter_map(|candidate| already_added(candidate, &taken, &shared))
+            .collect();
+        self.link(host_id, provider, links).await;
+        Ok(candidates)
     }
 
     async fn import(
@@ -309,7 +350,9 @@ impl Importer for ImportService {
         }
         let properties = self.read(host_id, provider, credentials).await?;
         let (mut taken, mut owned) = self.taken(host_id).await?;
+        let shared = shared_keys(&properties);
         let mut outcomes = Vec::new();
+        let mut links = Vec::new();
         let mut queue = PhotoQueue {
             service: self,
             host_id,
@@ -333,7 +376,7 @@ impl Importer for ImportService {
                 message: String::new(),
             };
             match candidate.state {
-                State::AlreadyAdded => {}
+                State::AlreadyAdded => links.extend(already_added(&candidate, &taken, &shared)),
                 State::NeedsDetails => {
                     outcome.message = format!("Missing {}", candidate.missing.join(", "));
                 }
@@ -346,9 +389,13 @@ impl Importer for ImportService {
                     let job = self
                         .create(host_id, property, candidate.draft, &mut outcome)
                         .await;
-                    if outcome.state == State::Imported {
+                    if let Some(listing_id) = outcome.listing_id {
                         owned += 1;
-                        taken.insert(key);
+                        taken.entry(key).or_insert(Some(listing_id));
+                        links.push(Link {
+                            listing_id,
+                            property_id: property.id.clone(),
+                        });
                     }
                     queue.jobs.extend(job);
                 }
@@ -369,6 +416,7 @@ impl Importer for ImportService {
                 "record property system import"
             );
         }
+        self.link(host_id, provider, links).await;
         Ok(outcomes)
     }
 }
@@ -415,7 +463,32 @@ fn listing_key(title: &str, city: &str) -> String {
     go_lower(&format!("{}\0{}", collapsed(title), collapsed(city)))
 }
 
-fn candidate_for(property: &Property, taken: &HashSet<String>) -> Candidate {
+fn draft_key(property: &Property) -> String {
+    let draft = draft_from(property);
+    listing_key(&draft.title, &draft.address.city)
+}
+
+fn shared_keys(properties: &[Property]) -> HashSet<String> {
+    let mut seen = HashSet::new();
+    properties
+        .iter()
+        .map(draft_key)
+        .filter(|key| !seen.insert(key.clone()))
+        .collect()
+}
+
+fn already_added(candidate: &Candidate, taken: &Taken, shared: &HashSet<String>) -> Option<Link> {
+    let key = listing_key(&candidate.draft.title, &candidate.draft.address.city);
+    if candidate.state != State::AlreadyAdded || shared.contains(&key) {
+        return None;
+    }
+    taken.get(&key).copied().flatten().map(|listing_id| Link {
+        listing_id,
+        property_id: candidate.id.clone(),
+    })
+}
+
+fn candidate_for(property: &Property, taken: &Taken) -> Candidate {
     let draft = draft_from(property);
     let missing = missing_from(&draft);
     let mut state = State::Ready;
@@ -426,7 +499,7 @@ fn candidate_for(property: &Property, taken: &HashSet<String>) -> Candidate {
             .iter()
             .all(|name| [MISSING_PROPERTY_TYPE, MISSING_BEDS, MISSING_BATHROOMS].contains(name));
     }
-    if taken.contains(&listing_key(&draft.title, &draft.address.city)) {
+    if taken.contains_key(&listing_key(&draft.title, &draft.address.city)) {
         state = State::AlreadyAdded;
     }
     Candidate {

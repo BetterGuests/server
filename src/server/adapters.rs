@@ -7,6 +7,7 @@ use uuid::Uuid;
 use crate::accounts::PostgresAccountStore;
 use crate::auth::{BoxError, ClerkUsers};
 use crate::bookings;
+use crate::direct_checkout;
 use crate::guest_tier;
 use crate::host_billing;
 use crate::identity_proxy;
@@ -16,6 +17,7 @@ use crate::nearby;
 use crate::notifications::{AccountEmails, EmailAddresses as _};
 use crate::object_store;
 use crate::profiles;
+use crate::third_party_integrations::pms::GuestDetails;
 use crate::trust;
 use crate::verification::{CurrentChecker, CurrentVerifier};
 
@@ -110,6 +112,28 @@ impl identity_proxy::NameSource for AccountLegalNames {
             .await
             .map_err(|error| anyhow::anyhow!("find sign in identity: {error}"))?;
         self.fetcher.legal_name_of(&clerk_user_id).await
+    }
+}
+
+pub struct AccountContacts {
+    pub accounts: PostgresAccountStore,
+    pub clerk: Arc<ClerkUsers>,
+}
+
+#[async_trait]
+impl direct_checkout::GuestContacts for AccountContacts {
+    async fn contact(&self, account_id: Uuid) -> anyhow::Result<GuestDetails> {
+        let clerk_user_id = self.accounts.clerk_user_id(account_id).await?;
+        if clerk_user_id.is_empty() {
+            return Ok(GuestDetails::default());
+        }
+        let found = self.clerk.contact_details(&clerk_user_id).await?;
+        Ok(GuestDetails {
+            first_name: found.first_name,
+            last_name: found.last_name,
+            email: found.email,
+            phone: found.phone,
+        })
     }
 }
 

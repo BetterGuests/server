@@ -14,6 +14,7 @@ use super::status::{Pinger, features, health, ready};
 use crate::account_deletion::{self, AccountDeletionService};
 use crate::agent_api::{self, McpServer};
 use crate::agent_oauth::{self, OAuthServer};
+use crate::airbnb_prices;
 use crate::auth::{Authenticator, optional_sign_in, require_sign_in};
 use crate::auto_messages::{self, AutoMessageApi};
 use crate::availability;
@@ -24,6 +25,7 @@ use crate::calendars;
 use crate::cancellations::{self, CancellationService};
 use crate::compliance::{self, ComplianceService};
 use crate::destinations::{self, DestinationService};
+use crate::direct_checkout;
 use crate::feedback::{self, FeedbackService};
 use crate::host_billing;
 use crate::host_discounts;
@@ -70,6 +72,7 @@ pub struct RouteDeps {
     pub destinations: Option<Arc<DestinationService>>,
     pub reviews: Option<Arc<ReviewApi>>,
     pub bookings: Option<Arc<BookingApi>>,
+    pub direct_checkout: Option<Arc<dyn direct_checkout::Quotes>>,
     pub verification: Option<Arc<VerificationHttp>>,
     pub identity: Option<Arc<identity_proxy::HttpHandler>>,
     pub trust: Option<Arc<trust::Service>>,
@@ -98,6 +101,7 @@ pub struct RouteDeps {
     pub calendars: Option<Arc<dyn calendars::Manager>>,
     pub search_assist: Option<Arc<dyn search_assist::Interpreter>>,
     pub wishlists: Option<Arc<dyn wishlists::Shelf>>,
+    pub airbnb_prices: Option<Arc<airbnb_prices::Service>>,
 }
 
 impl RouteDeps {
@@ -115,6 +119,7 @@ impl RouteDeps {
             destinations: None,
             reviews: None,
             bookings: None,
+            direct_checkout: None,
             verification: None,
             identity: None,
             trust: None,
@@ -143,6 +148,7 @@ impl RouteDeps {
             calendars: None,
             search_assist: None,
             wishlists: None,
+            airbnb_prices: None,
         }
     }
 
@@ -414,6 +420,7 @@ fn authenticated_api(deps: &RouteDeps) -> Mux {
     mount_conversations(deps, &mut api);
     mount_account(deps, &mut api);
     mount_wishlists(deps, &mut api);
+    mount_airbnb_prices(deps, &mut api);
     api
 }
 
@@ -1091,6 +1098,14 @@ fn mount_bookings(deps: &RouteDeps, api: &mut Mux) {
         "POST /api/v1/hosting/bookings/{booking_id}/decline",
         call(bookings::decline_booking, bookings),
     );
+    if deps.direct_checkout.is_some() {
+        api.handle(
+            "POST /api/v1/listings/{listing_id}/checkout-quote",
+            limit_checkout_quotes(
+                deps.adult(call(direct_checkout::checkout_quote, &deps.direct_checkout)),
+            ),
+        );
+    }
 }
 
 fn mount_conversations(deps: &RouteDeps, api: &mut Mux) {
@@ -1183,6 +1198,25 @@ fn mount_account(deps: &RouteDeps, api: &mut Mux) {
     api.handle(
         "GET /api/v1/verification/status",
         call(verification::get_status, &deps.verification),
+    );
+}
+
+fn mount_airbnb_prices(deps: &RouteDeps, api: &mut Mux) {
+    let prices = &deps.airbnb_prices;
+    if prices.is_none() {
+        return;
+    }
+    api.handle(
+        "GET /api/v1/listings/{listing_id}/airbnb",
+        call(airbnb_prices::get, prices),
+    );
+    api.handle(
+        "PUT /api/v1/listings/{listing_id}/airbnb",
+        deps.adult(call(airbnb_prices::put, prices)),
+    );
+    api.handle(
+        "DELETE /api/v1/listings/{listing_id}/airbnb",
+        deps.adult(call(airbnb_prices::remove, prices)),
     );
 }
 

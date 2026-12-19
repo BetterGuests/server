@@ -134,6 +134,7 @@ pub struct ListingService {
     pub(super) store: Arc<dyn ListingStore>,
     publish_store: Option<Arc<dyn ListingPublishStore>>,
     verifier: Option<Arc<dyn HostVerifier>>,
+    host_verification_required: bool,
     cards: Option<Arc<dyn HostCards>>,
     media: Option<Arc<dyn MediaStore>>,
     objects: Option<Arc<dyn PhotoObjects>>,
@@ -150,6 +151,7 @@ impl ListingService {
             store,
             publish_store: None,
             verifier: None,
+            host_verification_required: true,
             cards: None,
             media: None,
             objects: None,
@@ -178,6 +180,11 @@ impl ListingService {
     ) -> Self {
         self.publish_store = Some(store);
         self.verifier = Some(verifier);
+        self
+    }
+
+    pub fn with_host_verification_required(mut self, required: bool) -> Self {
+        self.host_verification_required = required;
         self
     }
 
@@ -246,15 +253,20 @@ impl ListingService {
     }
 
     pub async fn publish_listing(&self, host_id: Uuid, listing_id: Uuid) -> Result<(), Error> {
-        let (Some(publish_store), Some(verifier)) = (&self.publish_store, &self.verifier) else {
+        let Some(publish_store) = &self.publish_store else {
             return Err(Error::VerificationRequired);
         };
-        let verified = verifier
-            .current_verification_id(host_id)
-            .await
-            .map_err(|error| Error::context("check host verification", error))?;
-        if verified.is_none() {
-            return Err(Error::VerificationRequired);
+        if self.host_verification_required {
+            let Some(verifier) = &self.verifier else {
+                return Err(Error::VerificationRequired);
+            };
+            let verified = verifier
+                .current_verification_id(host_id)
+                .await
+                .map_err(|error| Error::context("check host verification", error))?;
+            if verified.is_none() {
+                return Err(Error::VerificationRequired);
+            }
         }
         if let Some(cards) = &self.cards {
             let saved = cards
