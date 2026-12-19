@@ -53,6 +53,9 @@ impl ManualIdService {
 
     pub async fn verify(&self, admin_id: Uuid, account_id: Uuid) -> Result<(), Error> {
         self.require_admin(admin_id).await?;
+        if admin_id == account_id {
+            return Err(Error::OwnCheck);
+        }
         let reference = format!("{PASS_PREFIX}{}", Uuid::new_v4().simple());
         self.store
             .verify(admin_id, account_id, &reference, Utc::now())
