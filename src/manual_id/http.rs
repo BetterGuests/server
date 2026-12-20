@@ -71,6 +71,7 @@ fn fail(error: &Error) -> Response {
     let status = match error {
         Error::NotPassportOnly => StatusCode::BAD_REQUEST,
         Error::NotFound => StatusCode::NOT_FOUND,
+        Error::OwnCheck => StatusCode::FORBIDDEN,
         Error::CheckAdmin(_) | Error::RecordPass(_) | Error::Database(..) => {
             tracing::error!(%error, "Manual ID check request");
             return web::error(StatusCode::INTERNAL_SERVER_ERROR, "something went wrong");

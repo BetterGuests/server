@@ -167,7 +167,6 @@ fn verify_with(token: &str, key: &Jwk) -> Result<ClerkIdentity, BoxError> {
     validation.leeway = CLOCK_LEEWAY_SECONDS;
     validation.validate_aud = false;
     validation.validate_nbf = true;
-    validation.required_spec_claims.clear();
     let claims =
         jsonwebtoken::decode::<Claims>(token, &DecodingKey::from_jwk(key)?, &validation)?.claims;
     if !claims.iss.starts_with("https://clerk.") && !claims.iss.contains(".clerk.accounts") {

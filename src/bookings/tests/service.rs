@@ -326,6 +326,39 @@ impl HostFees for HostFeeStub {
             .push((host_id, booking_id, base_cents, currency.to_owned()));
         Ok(())
     }
+
+    async fn ready(&self, _: Uuid) -> anyhow::Result<bool> {
+        Ok(true)
+    }
+}
+
+struct UnreadyBilling;
+
+#[async_trait]
+impl HostFees for UnreadyBilling {
+    async fn charge(&self, _: Uuid, _: Uuid, _: i64, _: &str) -> anyhow::Result<()> {
+        panic!("a host without working billing must not be charged");
+    }
+
+    async fn ready(&self, _: Uuid) -> anyhow::Result<bool> {
+        Ok(false)
+    }
+}
+
+#[tokio::test]
+async fn a_host_without_a_card_or_on_billing_hold_cannot_approve() {
+    let fixture = approval_fixture();
+    let outcome = fixture
+        .service
+        .with_host_fees(Arc::new(UnreadyBilling))
+        .approve(fixture.detail.host_id, fixture.detail.booking.id)
+        .await;
+    assert!(
+        matches!(outcome, Err(Error::HostBillingRequired)),
+        "{outcome:?}"
+    );
+    assert_eq!(fixture.details.decided_to(), None);
+    assert!(fixture.publisher.events().is_empty());
 }
 
 #[tokio::test]

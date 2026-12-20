@@ -16,6 +16,10 @@ fn requests_never_reach_private_addresses() {
         "0.0.0.0:443",
         "224.0.0.1:443",
         "[fe80::1]:443",
+        "[64:ff9b::a9fe:a9fe]:80",
+        "[64:ff9b:1::a00:1]:443",
+        "[2002:a9fe:a9fe::1]:80",
+        "[::a9fe:a9fe]:80",
     ] {
         let target: SocketAddr = address.parse().unwrap();
         assert!(!is_public(target.ip()), "{address} was allowed");
@@ -23,6 +27,10 @@ fn requests_never_reach_private_addresses() {
     assert!(
         is_public("93.184.216.34".parse().unwrap()),
         "public address refused"
+    );
+    assert!(
+        is_public("2606:4700:4700::1111".parse().unwrap()),
+        "public IPv6 address refused"
     );
 }
 

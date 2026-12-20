@@ -152,6 +152,17 @@ async fn only_the_team_can_see_or_verify_requests() {
 }
 
 #[tokio::test]
+async fn a_team_member_cannot_verify_their_own_check() {
+    let fixture = fixture();
+    fixture.service.ask(fixture.admin, "NH").await.unwrap();
+    assert!(matches!(
+        fixture.service.verify(fixture.admin, fixture.admin).await,
+        Err(Error::OwnCheck)
+    ));
+    assert!(fixture.store.verified.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn the_team_cannot_verify_someone_who_never_asked() {
     let fixture = fixture();
     assert!(matches!(

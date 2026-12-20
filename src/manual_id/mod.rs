@@ -33,6 +33,8 @@ pub enum Error {
     NotPassportOnly,
     #[error("not found")]
     NotFound,
+    #[error("another team member has to verify your own ID check")]
+    OwnCheck,
     #[error("check admin: {0}")]
     CheckAdmin(BoxError),
     #[error("record manual ID pass: {0}")]

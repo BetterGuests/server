@@ -56,6 +56,11 @@ impl bookings::HostFees for BookingHostFees {
             .charge(host_id, booking_id, base_cents, currency)
             .await?)
     }
+
+    async fn ready(&self, host_id: Uuid) -> anyhow::Result<bool> {
+        let summary = self.0.summary(host_id).await?;
+        Ok(summary.has_card && !summary.on_hold)
+    }
 }
 
 #[async_trait]

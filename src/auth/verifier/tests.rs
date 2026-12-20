@@ -132,6 +132,16 @@ fn expired_tokens_and_foreign_issuers_are_refused() {
 }
 
 #[test]
+fn a_token_without_an_expiry_is_refused() {
+    let mut header = Header::new(Algorithm::HS256);
+    header.kid = Some("a".into());
+    let claims = json!({"iss": "https://clerk.example.com", "sub": "user_a", "userId": ""});
+    let token =
+        jsonwebtoken::encode(&header, &claims, &EncodingKey::from_secret(SECRET).unwrap()).unwrap();
+    assert!(verify_with(&token, &key("a")).is_err());
+}
+
+#[test]
 fn the_secret_key_is_required() {
     assert!(ClerkConfig::from_lookup(|_| "  ".into()).is_err());
 }

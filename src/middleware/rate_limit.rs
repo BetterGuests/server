@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -128,16 +128,30 @@ pub fn client_ip(request: &Request) -> String {
         .headers()
         .get(RAILWAY_CLIENT_IP_HEADER)
         .and_then(|value| value.to_str().ok())
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    if let Some(proxied) = proxied {
-        return proxied.to_owned();
-    }
-    request
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|info| info.0.ip().to_string())
+        .and_then(|value| value.trim().parse::<IpAddr>().ok());
+    proxied
+        .or_else(|| {
+            request
+                .extensions()
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|info| info.0.ip())
+        })
+        .map(bucket)
         .unwrap_or_default()
+}
+
+/// One bucket per IPv4 address and per IPv6 /64, the block one home or server usually gets.
+fn bucket(ip: IpAddr) -> String {
+    match ip {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => {
+                let [a, b, c, d, ..] = v6.segments();
+                format!("{a:x}:{b:x}:{c:x}:{d:x}::/64")
+            }
+        },
+    }
 }
 
 pub fn by_client_ip(request: &Request) -> String {
@@ -198,6 +212,33 @@ mod tests {
             .collect();
         assert_eq!(statuses, [200, 200, 429]);
         assert_eq!(answers[2].headers()[header::RETRY_AFTER], "60");
+    }
+
+    #[tokio::test]
+    async fn a_real_ip_that_is_not_an_address_cannot_mint_new_buckets() {
+        let app = limited(2, by_client_ip);
+        let mut statuses = Vec::new();
+        for junk in ["a", "b", "c"] {
+            statuses.push(send(&app, &[("x-real-ip", junk)]).await.status().as_u16());
+        }
+        assert_eq!(statuses, [200, 200, 429]);
+    }
+
+    #[tokio::test]
+    async fn addresses_in_one_ipv6_64_share_a_bucket() {
+        let app = limited(2, by_client_ip);
+        let mut statuses = Vec::new();
+        for address in ["2001:db8:1:2::1", "2001:db8:1:2::2", "2001:db8:1:2:ffff::9"] {
+            statuses.push(
+                send(&app, &[("x-real-ip", address)])
+                    .await
+                    .status()
+                    .as_u16(),
+            );
+        }
+        assert_eq!(statuses, [200, 200, 429]);
+        let other = send(&app, &[("x-real-ip", "2001:db8:1:3::1")]).await;
+        assert_eq!(other.status().as_u16(), 200);
     }
 
     #[tokio::test]

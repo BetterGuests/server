@@ -371,6 +371,10 @@ async fn approval_finishes_even_when_the_caller_gives_up() {
             self.1.notify_one();
             Ok(())
         }
+
+        async fn ready(&self, _: Uuid) -> anyhow::Result<bool> {
+            Ok(true)
+        }
     }
 
     let fixture = approval_fixture();
