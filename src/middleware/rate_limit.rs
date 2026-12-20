@@ -140,7 +140,6 @@ pub fn client_ip(request: &Request) -> String {
         .unwrap_or_default()
 }
 
-/// One bucket per IPv4 address and per IPv6 /64, the block one home or server usually gets.
 fn bucket(ip: IpAddr) -> String {
     match ip {
         IpAddr::V4(v4) => v4.to_string(),

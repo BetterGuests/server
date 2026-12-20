@@ -29,11 +29,10 @@ pub fn is_public(address: IpAddr) -> bool {
         }
         IpAddr::V6(address) => {
             let segments = address.segments();
-            // NAT64 (64:ff9b::/96, 64:ff9b:1::/48), 6to4 (2002::/16) and IPv4-compatible
-            // (::a.b.c.d) addresses can carry a private IPv4 address inside them.
-            let embeds_ipv4 = (segments[0] == 0x64 && segments[1] == 0xff9b)
-                || segments[0] == 0x2002
-                || segments[..6] == [0; 6];
+            let nat64 = segments[0] == 0x64 && segments[1] == 0xff9b;
+            let six_to_four = segments[0] == 0x2002;
+            let ipv4_compatible = segments[..6] == [0; 6];
+            let embeds_ipv4 = nat64 || six_to_four || ipv4_compatible;
             !(embeds_ipv4
                 || address.is_unspecified()
                 || address.is_loopback()

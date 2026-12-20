@@ -339,7 +339,6 @@ pub trait HostFees: Send + Sync {
         base_cents: i64,
         currency: &str,
     ) -> anyhow::Result<()>;
-    /// Whether the host can be charged right now: a card on file and no billing hold.
     async fn ready(&self, host_id: Uuid) -> anyhow::Result<bool>;
 }
 
