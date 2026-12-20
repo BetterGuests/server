@@ -401,7 +401,7 @@ async fn run() -> anyhow::Result<()> {
     let mut compare_faces = face_match_enabled(&setting("IDENTITY_FACE_MATCH"))?;
     if compare_faces && !SELFIE_CHECK_ALLOWED {
         tracing::warn!(
-            "IDENTITY_FACE_MATCH is ignored: the selfie comparison is off in every state; see docs/identity/FACE_MATCH_REGIONS.md"
+            "IDENTITY_FACE_MATCH is ignored: the selfie comparison is off in every state"
         );
         compare_faces = false;
     }
@@ -532,7 +532,7 @@ mod tests {
         const {
             assert!(
                 !SELFIE_CHECK_ALLOWED,
-                "the selfie comparison is off by decision (30 Nov 2026); turning it on needs a lawyer's sign-off and an update to docs/identity/FACE_MATCH_REGIONS.md"
+                "the selfie comparison is off by decision (30 Nov 2026); turning it on needs a lawyer's sign-off"
             );
         }
     }

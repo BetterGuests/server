@@ -11,6 +11,8 @@ pub mod bookings;
 pub mod boosts;
 pub mod calendars;
 pub mod cancellations;
+#[cfg(test)]
+mod comment_ban;
 pub mod compliance;
 pub mod contact_info;
 pub mod db;
