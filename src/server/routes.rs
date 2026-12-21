@@ -668,6 +668,17 @@ fn mount_own_pms(deps: &RouteDeps, api: &mut Mux) {
             call(talus::payments_status, payments),
         );
         api.handle(
+            "GET /api/v1/hosting/payments/application",
+            call(talus::application, payments),
+        );
+        api.handle(
+            "PUT /api/v1/hosting/payments/application",
+            per_account(
+                ACCOUNT_WRITES,
+                deps.adult(call(talus::save_application, payments)),
+            ),
+        );
+        api.handle(
             "POST /api/v1/hosting/payments/onboarding",
             per_account(
                 ACCOUNT_WRITES,

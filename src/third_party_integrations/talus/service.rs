@@ -7,7 +7,8 @@ use uuid::Uuid;
 use super::super::signed_hooks::{self, Rejection};
 use super::client::SANDBOX_ADDRESS;
 use super::{
-    ApiCredentials, Contacts, Error, Gateway, Merchant, MerchantEvent, MerchantStore, PaymentsState,
+    ApiCredentials, Application, Contacts, Error, Gateway, Merchant, MerchantEvent, MerchantStore,
+    OnFile, PaymentsState,
 };
 
 pub const RETURN_PATH: &str = "/hosting/payments";
@@ -131,22 +132,75 @@ impl PaymentsService {
             .unwrap_or_default())
     }
 
+    async fn ensure_merchant(&self, host_id: Uuid) -> Result<Merchant, Error> {
+        if let Some(merchant) = self.store.merchant_for(host_id).await? {
+            return Ok(merchant);
+        }
+        let contact = self.contacts.contact(host_id).await?;
+        if !contact.email.contains('@') {
+            return Err(Error::ContactMissing);
+        }
+        let merchant = self.gateway.create_merchant(&contact).await?;
+        self.store.keep(host_id, &merchant).await?;
+        Ok(merchant)
+    }
+
     pub async fn start(&self, host_id: Uuid) -> Result<String, Error> {
-        let merchant = match self.store.merchant_for(host_id).await? {
-            Some(merchant) => merchant,
-            None => {
-                let contact = self.contacts.contact(host_id).await?;
-                if !contact.email.contains('@') {
-                    return Err(Error::ContactMissing);
-                }
-                let merchant = self.gateway.create_merchant(&contact).await?;
-                self.store.keep(host_id, &merchant).await?;
-                merchant
-            }
-        };
+        let merchant = self.ensure_merchant(host_id).await?;
+        if merchant.state() == PaymentsState::NeedsAttention
+            && let Some(url) = self.gateway.review_link(&merchant.id).await?
+        {
+            return Ok(url);
+        }
         self.gateway
             .onboarding_link(&merchant.id, &self.return_url)
             .await
+    }
+
+    pub async fn application(&self, host_id: Uuid) -> Result<(Application, OnFile), Error> {
+        let saved = match self.store.merchant_for(host_id).await? {
+            Some(merchant) => self.gateway.application(&merchant.id).await?,
+            None => None,
+        };
+        let mut application = match saved {
+            Some(application) => application,
+            None => {
+                let contact = self.contacts.contact(host_id).await?;
+                let mut fresh = Application::default();
+                fresh.owner_one.first_name = contact.first_name;
+                fresh.owner_one.email = contact.email.clone();
+                fresh.main_contact_person.email = contact.email;
+                fresh
+            }
+        };
+        let on_file = application.hide_secrets();
+        Ok((application, on_file))
+    }
+
+    pub async fn save(
+        &self,
+        host_id: Uuid,
+        application: &Application,
+    ) -> Result<PaymentsState, Error> {
+        application
+            .validate()
+            .map_err(|invalid| Error::Invalid(invalid.0))?;
+        let merchant = self.ensure_merchant(host_id).await?;
+        let updated = self
+            .gateway
+            .update_application(&merchant.id, &application.to_talus())
+            .await?;
+        let updated = Merchant {
+            id: merchant.id,
+            ..updated
+        };
+        self.store
+            .record(&MerchantEvent {
+                merchant: updated.clone(),
+                sent_at: (self.now)(),
+            })
+            .await?;
+        Ok(updated.state())
     }
 
     pub async fn receive(&self, timestamp: &str, signature: &str, body: &[u8]) -> Delivery {

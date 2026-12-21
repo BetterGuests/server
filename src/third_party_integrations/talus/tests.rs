@@ -164,8 +164,12 @@ fn onboarding_states_read_as_one_host_facing_state() {
         deactivated,
     };
     assert_eq!(
-        merchant("READY_TO_SIGN", "NOT_STARTED", false).state(),
+        merchant("IN_PROGRESS", "NOT_STARTED", false).state(),
         PaymentsState::InProgress
+    );
+    assert_eq!(
+        merchant("READY_TO_SIGN", "NOT_STARTED", false).state(),
+        PaymentsState::ReadyToSign
     );
     assert_eq!(
         merchant("KYC_IN_PROGRESS", "NOT_STARTED", false).state(),
@@ -432,4 +436,205 @@ fn settings_need_every_secret_and_default_to_the_sandbox() {
         ("TALUS_API_URL", "http://api.taluspay.com"),
     ];
     assert!(settings_from_lookup(lookup(UNSAFE_ADDRESS)).is_err());
+}
+
+const READY: &str = r#"{"id":"merchant_01k","lead_onboarding_status":"READY_TO_SIGN","payment_onboarding_status":"NOT_STARTED","deactivated":false}"#;
+
+const SAVED: &str = r#"{"id":"merchant_01k","lead_onboarding_status":"IN_PROGRESS","payment_onboarding_status":"NOT_STARTED","deactivated":false,"merchant":{"legal_business_name":"Sam Rivers","tin":"*****6789","tin_type":"SSN","bank_account":{"bank_name":"Chase","routing_number":"*****0021","account_number":"****4321","account_number_confirm":"****4321"},"owner_one":{"first_name":"Sam","last_name":"Rivers","ssn":"*****6789","home_address":{"address":"1 Elm St","city":"Austin","state":"TX","zip":"78701"}},"capabilities":{"x":1}},"current_sales":{"average_monthly_in_credit_card":8000,"average_ticket_value":"900"}}"#;
+
+fn filled(seen: &Seen) -> (u16, String) {
+    match (seen.method.as_str(), seen.path.as_str()) {
+        ("PATCH", "/v1/merchants/merchant_01k") => (200, READY.to_owned()),
+        ("GET", "/v1/merchants/merchant_01k") => (200, SAVED.to_owned()),
+        _ => sandbox(seen),
+    }
+}
+
+fn application() -> Application {
+    let mut application = Application {
+        legal_business_name: "Sam Rivers".to_owned(),
+        legal_phone: "5125550100".to_owned(),
+        business_type: "Sole Proprietor".to_owned(),
+        tin: "123456789".to_owned(),
+        tin_type: "SSN".to_owned(),
+        business_established_date: "01/01/2024".to_owned(),
+        ..Application::default()
+    };
+    application.bank_account.routing_number = "021000021".to_owned();
+    application.bank_account.account_number = "000123456789".to_owned();
+    application.bank_account.account_number_confirm = "000123456789".to_owned();
+    application.owner_one.first_name = "Sam".to_owned();
+    application.owner_one.ssn = "123456789".to_owned();
+    application.owner_one.job_title = "Owner".to_owned();
+    application.owner_one.date_of_birth = "02/03/1985".to_owned();
+    application.main_product.website = "https://better-guests.com/".to_owned();
+    application.current_sales.average_ticket_value = "900".to_owned();
+    application
+}
+
+#[tokio::test]
+async fn saving_the_application_sends_it_to_talus_and_moves_the_host_to_signing() {
+    let talus = FakeTalus::start(filled).await;
+    let store = Arc::new(Store::default());
+    let payments = service(Arc::new(talus.client()), store.clone(), "host@example.test");
+    let host = Uuid::new_v4();
+    let state = payments.save(host, &application()).await.unwrap();
+    assert_eq!(state, PaymentsState::ReadyToSign);
+    assert_eq!(
+        payments.status(host).await.unwrap(),
+        PaymentsState::ReadyToSign
+    );
+    let patch = talus
+        .seen()
+        .into_iter()
+        .find(|seen| seen.method == "PATCH")
+        .unwrap();
+    assert_eq!(patch.path, "/v1/merchants/merchant_01k");
+    let body = &patch.body;
+    assert_eq!(body["owner_one"]["ssn"], "123456789");
+    assert_eq!(body["owner_one"]["holding_company"], false);
+    assert_eq!(body["main_product"]["category"], "Lodging");
+    assert_eq!(
+        body["current_sales"]["sales_percentage"]["online_percentage"],
+        "100"
+    );
+    assert!(body.get("owner_two").is_none());
+    assert!(body.get("doing_business_as").is_none());
+    assert!(body.get("capabilities").is_none());
+    assert!(body["owner_one"].get("middle_name").is_none());
+}
+
+#[tokio::test]
+async fn a_masked_or_mismatched_number_is_refused_before_anything_is_sent() {
+    let talus = FakeTalus::start(filled).await;
+    let payments = service(
+        Arc::new(talus.client()),
+        Arc::new(Store::default()),
+        "host@example.test",
+    );
+    let mut masked = application();
+    masked.owner_one.ssn = "*****6789".to_owned();
+    assert!(matches!(
+        payments.save(Uuid::new_v4(), &masked).await,
+        Err(Error::Invalid(_))
+    ));
+    let mut mismatched = application();
+    mismatched.bank_account.account_number_confirm = "000123456780".to_owned();
+    assert!(matches!(
+        payments.save(Uuid::new_v4(), &mismatched).await,
+        Err(Error::Invalid(_))
+    ));
+    assert!(talus.seen().is_empty());
+}
+
+#[tokio::test]
+async fn talus_validation_messages_reach_the_host_and_a_locked_application_is_named() {
+    let invalid = FakeTalus::start(|_| {
+        (
+            400,
+            r#"{"status_code":400,"error":"BadRequest","message":["tin is invalid","zip is invalid"]}"#
+                .to_owned(),
+        )
+    })
+    .await;
+    match invalid
+        .client()
+        .update_application("merchant_01k", &serde_json::json!({}))
+        .await
+    {
+        Err(Error::Invalid(message)) => assert_eq!(message, "tin is invalid; zip is invalid"),
+        other => panic!("expected a validation message, got {other:?}"),
+    }
+    let locked = FakeTalus::start(|_| {
+        (
+            400,
+            r#"{"status_code":400,"error":"LEAD_DATA_LOCKED","message":"locked"}"#.to_owned(),
+        )
+    })
+    .await;
+    assert!(matches!(
+        locked
+            .client()
+            .update_application("merchant_01k", &serde_json::json!({}))
+            .await,
+        Err(Error::Locked)
+    ));
+}
+
+#[tokio::test]
+async fn reading_the_application_never_returns_a_secret_number() {
+    let talus = FakeTalus::start(filled).await;
+    let store = Arc::new(Store::default());
+    let host = Uuid::new_v4();
+    store
+        .keep(
+            host,
+            &Merchant {
+                id: "merchant_01k".to_owned(),
+                ..Merchant::default()
+            },
+        )
+        .await
+        .unwrap();
+    let payments = service(Arc::new(talus.client()), store, "host@example.test");
+    let (application, on_file) = payments.application(host).await.unwrap();
+    assert_eq!(application.legal_business_name, "Sam Rivers");
+    assert_eq!(
+        application.current_sales.average_monthly_in_credit_card,
+        "8000"
+    );
+    assert!(application.tin.is_empty());
+    assert!(application.owner_one.ssn.is_empty());
+    assert!(application.bank_account.account_number.is_empty());
+    assert!(application.bank_account.account_number_confirm.is_empty());
+    assert_eq!(on_file.tin.as_deref(), Some("6789"));
+    assert_eq!(on_file.account_number.as_deref(), Some("4321"));
+    assert_eq!(on_file.ssn[0].as_deref(), Some("6789"));
+    let wire = serde_json::to_string(&application).unwrap();
+    assert!(!wire.contains('*'));
+}
+
+#[tokio::test]
+async fn a_new_host_sees_their_name_and_email_filled_in() {
+    let talus = FakeTalus::start(filled).await;
+    let payments = service(
+        Arc::new(talus.client()),
+        Arc::new(Store::default()),
+        "host@example.test",
+    );
+    let (application, _) = payments.application(Uuid::new_v4()).await.unwrap();
+    assert_eq!(application.owner_one.first_name, "Sam");
+    assert_eq!(application.main_contact_person.email, "host@example.test");
+    assert!(talus.seen().is_empty());
+}
+
+#[tokio::test]
+async fn a_host_asked_for_more_goes_to_the_review_page() {
+    let talus = FakeTalus::start(|seen| match seen.method.as_str() {
+        "GET" => (
+            200,
+            r#"{"id":"merchant_01k","approval_status":"PENDED_ACTION_REQUIRED","status_review_url":"https://verify.taluspay-sandbox.com/review/abc"}"#
+                .to_owned(),
+        ),
+        _ => (404, "{}".to_owned()),
+    })
+    .await;
+    let store = Arc::new(Store::default());
+    let host = Uuid::new_v4();
+    store
+        .keep(
+            host,
+            &Merchant {
+                id: "merchant_01k".to_owned(),
+                onboarding: "PENDED".to_owned(),
+                ..Merchant::default()
+            },
+        )
+        .await
+        .unwrap();
+    let payments = service(Arc::new(talus.client()), store, "host@example.test");
+    assert_eq!(
+        payments.start(host).await.unwrap(),
+        "https://verify.taluspay-sandbox.com/review/abc"
+    );
 }

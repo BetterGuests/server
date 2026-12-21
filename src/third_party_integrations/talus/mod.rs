@@ -1,3 +1,4 @@
+mod application;
 mod client;
 mod http;
 mod service;
@@ -8,8 +9,11 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub use application::{Application, Invalid, OnFile};
 pub use client::{SANDBOX_ADDRESS, TalusClient};
-pub use http::{TalusApi, payments_status, start_onboarding, webhook};
+pub use http::{
+    TalusApi, application, payments_status, save_application, start_onboarding, webhook,
+};
 pub use service::{PaymentsService, settings_from_lookup};
 pub use store::PostgresMerchantStore;
 
@@ -25,6 +29,10 @@ pub enum Error {
     AlreadyExists,
     #[error("the payments provider did not answer, try again")]
     Unavailable,
+    #[error("{0}")]
+    Invalid(String),
+    #[error("your details are locked while they are reviewed")]
+    Locked,
     #[error("{0}")]
     Other(#[source] BoxError),
 }
@@ -58,6 +66,7 @@ pub enum PaymentsState {
     #[default]
     NotStarted,
     InProgress,
+    ReadyToSign,
     InReview,
     NeedsAttention,
     Ready,
@@ -75,6 +84,7 @@ impl Merchant {
         }
         match self.onboarding.as_str() {
             "FAILED" => PaymentsState::Declined,
+            "READY_TO_SIGN" => PaymentsState::ReadyToSign,
             "PENDED" | "APPROVED_ON_HOLD" => PaymentsState::NeedsAttention,
             "COMPLETED" | "KYC_IN_PROGRESS" | "APPROVED" => PaymentsState::InReview,
             _ if self.payments == "FAILED" => PaymentsState::NeedsAttention,
@@ -100,6 +110,13 @@ pub trait Gateway: Send + Sync {
     async fn create_merchant(&self, contact: &HostContact) -> Result<Merchant, Error>;
     async fn merchant(&self, merchant_id: &str) -> Result<Merchant, Error>;
     async fn onboarding_link(&self, merchant_id: &str, return_url: &str) -> Result<String, Error>;
+    async fn application(&self, merchant_id: &str) -> Result<Option<Application>, Error>;
+    async fn update_application(
+        &self,
+        merchant_id: &str,
+        application: &serde_json::Value,
+    ) -> Result<Merchant, Error>;
+    async fn review_link(&self, merchant_id: &str) -> Result<Option<String>, Error>;
 }
 
 #[async_trait]
