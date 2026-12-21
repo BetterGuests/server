@@ -56,6 +56,7 @@ GET /api/v1/hosting/discount-tiers
 GET /api/v1/hosting/listings
 GET /api/v1/hosting/listings/{listing_id}/channels
 GET /api/v1/hosting/payments
+GET /api/v1/hosting/payments/application
 GET /api/v1/hosting/pms/connections
 GET /api/v1/hosting/pms/providers
 GET /api/v1/identity/requirements
@@ -160,6 +161,7 @@ PUT /api/v1/conversations/{conversation_id}/pin
 PUT /api/v1/email/preferences
 PUT /api/v1/hosting/discount-tiers
 PUT /api/v1/hosting/listings/{listing_id}/boost
+PUT /api/v1/hosting/payments/application
 PUT /api/v1/listings/{listing_id}/airbnb
 PUT /api/v1/listings/{listing_id}/arrival-guide
 PUT /api/v1/listings/{listing_id}/auto-messages/{auto_message_id}

@@ -6,11 +6,12 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::json;
 
-use super::Error;
 use super::service::{Delivery, PaymentsService};
+use super::{Application, Error};
 use crate::web::{self, MaybeUser};
 
 const MAX_WEBHOOK_BYTES: usize = 256 << 10;
+const MAX_APPLICATION_BYTES: usize = 32 << 10;
 pub const TIMESTAMP_HEADER: &str = "x-talus-webhook-timestamp";
 pub const SIGNATURE_HEADER: &str = "x-talus-webhook-signature";
 
@@ -28,7 +29,8 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
 fn refused(error: &Error) -> Response {
     let status = match error {
         Error::ContactMissing => StatusCode::UNPROCESSABLE_ENTITY,
-        Error::AlreadyExists => StatusCode::CONFLICT,
+        Error::AlreadyExists | Error::Locked => StatusCode::CONFLICT,
+        Error::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
         Error::Refused | Error::Unavailable => StatusCode::BAD_GATEWAY,
         Error::Other(_) => {
             tracing::error!(%error, "host payments");
@@ -63,6 +65,39 @@ pub async fn start_onboarding(
     };
     match api.service.start(host_id).await {
         Ok(url) => web::json(StatusCode::OK, &json!({ "url": url })),
+        Err(error) => refused(&error),
+    }
+}
+
+pub async fn application(State(api): State<Arc<TalusApi>>, MaybeUser(user): MaybeUser) -> Response {
+    let Some(host_id) = user else {
+        return web::error(StatusCode::UNAUTHORIZED, web::AUTHENTICATION_REQUIRED);
+    };
+    match api.service.application(host_id).await {
+        Ok((application, on_file)) => web::json(
+            StatusCode::OK,
+            &json!({ "application": application, "on_file": on_file }),
+        ),
+        Err(error) => refused(&error),
+    }
+}
+
+pub async fn save_application(
+    State(api): State<Arc<TalusApi>>,
+    MaybeUser(user): MaybeUser,
+    body: Body,
+) -> Response {
+    let Some(host_id) = user else {
+        return web::error(StatusCode::UNAUTHORIZED, web::AUTHENTICATION_REQUIRED);
+    };
+    let Some(body) = web::read_body(body, MAX_APPLICATION_BYTES).await else {
+        return web::error(StatusCode::PAYLOAD_TOO_LARGE, "too large");
+    };
+    let Some(application) = web::decode::<Application>(&body) else {
+        return web::error(StatusCode::BAD_REQUEST, "invalid JSON request");
+    };
+    match api.service.save(host_id, &application).await {
+        Ok(state) => web::json(StatusCode::OK, &json!({ "state": state })),
         Err(error) => refused(&error),
     }
 }
