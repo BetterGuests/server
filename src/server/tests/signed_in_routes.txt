@@ -4,6 +4,7 @@ DELETE /api/v1/auto-messages/{auto_message_id}
 DELETE /api/v1/conversations/{conversation_id}
 DELETE /api/v1/conversations/{conversation_id}/messages/{message_id}
 DELETE /api/v1/hosting/listings/{listing_id}/boost
+DELETE /api/v1/hosting/pms/connections/{provider}
 DELETE /api/v1/hosting/pms/tokens/{provider}
 DELETE /api/v1/listings/{listing_id}
 DELETE /api/v1/listings/{listing_id}/airbnb
@@ -55,6 +56,7 @@ GET /api/v1/hosting/discount-tiers
 GET /api/v1/hosting/listings
 GET /api/v1/hosting/listings/{listing_id}/channels
 GET /api/v1/hosting/payments
+GET /api/v1/hosting/pms/connections
 GET /api/v1/hosting/pms/providers
 GET /api/v1/identity/requirements
 GET /api/v1/identity/sessions/{session_id}/status

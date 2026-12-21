@@ -11,7 +11,9 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::personal_tokens::PersonalTokens;
-use super::{Answer, Credentials, Error, Importer, ProviderName, Selection, SignIns};
+use super::{
+    Answer, ConnectionBook, Credentials, Error, Importer, ProviderName, Selection, SignIns,
+};
 use crate::listings::HostPms;
 use crate::web::{self, MaybeUser};
 
@@ -22,6 +24,7 @@ pub struct PmsApi {
     sign_ins: Option<Arc<dyn SignIns>>,
     linked: Option<Arc<dyn HostPms>>,
     personal: Option<Arc<PersonalTokens>>,
+    book: Option<Arc<dyn ConnectionBook>>,
 }
 
 impl PmsApi {
@@ -31,6 +34,7 @@ impl PmsApi {
             sign_ins: None,
             linked: None,
             personal: None,
+            book: None,
         }
     }
 
@@ -46,6 +50,11 @@ impl PmsApi {
 
     pub fn with_connection_check(mut self, checker: Arc<dyn HostPms>) -> Self {
         self.linked = Some(checker);
+        self
+    }
+
+    pub fn with_connection_book(mut self, book: Arc<dyn ConnectionBook>) -> Self {
+        self.book = Some(book);
         self
     }
 }
@@ -332,5 +341,56 @@ pub async fn import_properties(
     {
         Ok(outcomes) => web::json(StatusCode::OK, &HashMap::from([("results", outcomes)])),
         Err(error) => refused(&error),
+    }
+}
+
+pub async fn connections(State(api): State<Arc<PmsApi>>, MaybeUser(user): MaybeUser) -> Response {
+    let Some(host_id) = user else {
+        return web::error(StatusCode::UNAUTHORIZED, web::AUTHENTICATION_REQUIRED);
+    };
+    let Some(book) = &api.book else {
+        return web::json(
+            StatusCode::OK,
+            &serde_json::json!({ "connections": Vec::<Value>::new() }),
+        );
+    };
+    match book.list(host_id).await {
+        Ok(found) => web::json(StatusCode::OK, &serde_json::json!({ "connections": found })),
+        Err(error) => {
+            tracing::error!(%error, "list property system connections");
+            web::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not load your property systems",
+            )
+        }
+    }
+}
+
+pub async fn disconnect(
+    State(api): State<Arc<PmsApi>>,
+    MaybeUser(user): MaybeUser,
+    Path(provider): Path<String>,
+) -> Response {
+    let Some(host_id) = user else {
+        return web::error(StatusCode::UNAUTHORIZED, web::AUTHENTICATION_REQUIRED);
+    };
+    let provider = ProviderName::from(provider.as_str());
+    if let Some(personal) = api.personal.as_ref().filter(|p| p.accepts(&provider))
+        && let Err(error) = personal.forget(host_id, &provider).await
+    {
+        return refused(&error);
+    }
+    let Some(book) = &api.book else {
+        return web::no_content();
+    };
+    match book.disconnect(host_id, &provider).await {
+        Ok(()) => web::no_content(),
+        Err(error) => {
+            tracing::error!(%error, "disconnect property system");
+            web::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not disconnect that system",
+            )
+        }
     }
 }
