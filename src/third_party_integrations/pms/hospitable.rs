@@ -11,7 +11,7 @@ use url::Url;
 
 use super::client::{
     FlexibleId, FlexibleNumber, Payload, complete_each, detail_address, failed, fetch_token,
-    get_json, go_order, new_api_client, post_json,
+    get_json, go_order, new_api_client, post_json, sensible_nightly_cents,
 };
 use super::countries::country_code;
 use super::property_types::property_type_named;
@@ -261,7 +261,7 @@ impl HospitableSource {
         else {
             return;
         };
-        property.nightly_cents = response.data.base.amount.0 as i64;
+        property.nightly_cents = sensible_nightly_cents(response.data.base.amount);
         property.currency = first_filled(&[&response.data.currency, &property.currency]);
     }
 
