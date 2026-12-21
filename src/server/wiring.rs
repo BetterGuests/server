@@ -5,8 +5,8 @@ use anyhow::anyhow;
 use sqlx::PgPool;
 
 use super::adapters::{
-    AccountContacts, AccountLegalNames, BannerObjects, BookingHostFees, ClerkPhones,
-    ListingLocations, ManualCheckEmails, Verified,
+    AccountContacts, AccountLegalNames, BannerObjects, BookingHostFees, ChannelListings,
+    ClerkPhones, ListingLocations, ManualCheckEmails, Verified,
 };
 use super::routes::{AgentAccess, RouteDeps};
 use crate::account_deletion::{AccountDeletionService, Dependencies, PostgresAccountDeletionStore};
@@ -62,6 +62,7 @@ use crate::stays::{PostgresStayStore, StayService};
 use crate::team_events::{PostgresTeamEventsStore, TeamEventsService};
 use crate::test_skip::Shortcuts;
 use crate::third_party_integrations::pms::{self, PmsApi};
+use crate::third_party_integrations::{channex, talus};
 use crate::time_zones::TimeZoneService;
 use crate::trust;
 use crate::user_map::{ClerkDirectory, UserMapService};
@@ -85,6 +86,7 @@ pub struct RouteJobs {
     pub calendar_sync: Arc<CalendarService>,
     pub account_deletion: Arc<AccountDeletionService>,
     pub listing_purge: Arc<PurgeJob>,
+    pub channel_feed: Option<Arc<channex::ChannelService>>,
 }
 
 fn photo_storage(lookup: Lookup<'_>) -> anyhow::Result<Option<Arc<dyn object_store::Store>>> {
@@ -207,10 +209,23 @@ fn property_import(
 ) -> anyhow::Result<PropertySystems> {
     let apps = pms::apps_from_lookup(lookup)?;
     let sign_ins = Arc::new(pms::SignInService::new(&apps).with_vault(connections.clone()));
+    let personal = match lookup("PMS_TOKEN_KEY").trim() {
+        "" => None,
+        key => Some(Arc::new(pms::PersonalTokens::new(
+            key,
+            connections.clone(),
+        )?)),
+    };
+    let token_source = Arc::new(pms::HospitableSource::new("", ""));
     let hospitable_quotes = apps
         .iter()
         .find(|app| app.provider == pms::ProviderName::HOSPITABLE)
-        .and_then(|app| app.quoter.clone());
+        .and_then(|app| app.quoter.clone())
+        .or_else(|| {
+            personal
+                .is_some()
+                .then(|| token_source.clone() as Arc<dyn pms::Quoter>)
+        });
     let mut sources: HashMap<pms::ProviderName, Arc<dyn pms::Source>> = HashMap::new();
     sources.insert(
         pms::ProviderName::LODGIFY,
@@ -225,17 +240,29 @@ fn property_import(
             sources.insert(app.provider.clone(), source.clone());
         }
     }
+    if personal.is_some() {
+        sources
+            .entry(pms::ProviderName::HOSPITABLE)
+            .or_insert(token_source);
+    }
     let photos = pms::WebPhotoFetcher::new(public_web::Client::new(pms::PHOTO_DOWNLOAD_DEADLINE)?);
-    let importer =
+    let mut importer =
         pms::ImportService::new(sources, listing_store, listing_service, Arc::new(photos))
             .with_sign_ins(sign_ins.clone())
             .with_connections(connections.clone())
             .with_links(connections.clone());
+    if let Some(personal) = &personal {
+        importer = importer.with_personal_tokens(personal.clone());
+    }
+    let mut api = PmsApi::new(Arc::new(importer))
+        .with_sign_ins(sign_ins.clone())
+        .with_connection_check(connections);
+    if let Some(personal) = &personal {
+        api = api.with_personal_tokens(personal.clone());
+    }
     Ok(PropertySystems {
-        api: PmsApi::new(Arc::new(importer))
-            .with_sign_ins(sign_ins.clone())
-            .with_connection_check(connections),
-        host_tokens: sign_ins,
+        api,
+        host_tokens: Arc::new(pms::EitherTokens { personal, sign_ins }),
         hospitable_quotes,
     })
 }
@@ -595,7 +622,7 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     let listing_api = ListingApi::new()
         .with_creator(listing_service.clone())
         .with_publisher(listing_service.clone())
-        .with_media(listing_service)
+        .with_media(listing_service.clone())
         .with_host_reader(listing_store.clone())
         .with_public_reader(public_listings.clone())
         .with_featured(public_listings.clone())
@@ -694,8 +721,21 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     deps.manual_id = Some(Arc::new(ManualIdService::new(
         Arc::new(PostgresManualIdStore::new(pool.clone())),
         proof_service,
-        Arc::new(ManualCheckEmails(AccountEmails::new(account_store, clerk))),
+        Arc::new(ManualCheckEmails(AccountEmails::new(
+            account_store.clone(),
+            clerk.clone(),
+        ))),
     )));
+
+    let payments_contacts = AccountContacts {
+        accounts: account_store.clone(),
+        clerk: clerk.clone(),
+    };
+    deps.payments = payments(lookup, pool, payments_contacts)?;
+    let channel_feed = channels(lookup, pool, listing_service.clone())?;
+    deps.channels = channel_feed
+        .clone()
+        .map(|service| Arc::new(channex::ChannelApi { service }));
 
     let jobs = RouteJobs {
         host_billing,
@@ -704,8 +744,55 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         calendar_sync: calendar_service,
         account_deletion,
         listing_purge,
+        channel_feed,
     };
     Ok((deps, jobs))
+}
+
+fn payments(
+    lookup: Lookup<'_>,
+    pool: &PgPool,
+    contacts: AccountContacts,
+) -> anyhow::Result<Option<Arc<talus::TalusApi>>> {
+    let Some(settings) = talus::settings_from_lookup(lookup)
+        .map_err(|error| anyhow!("payments configuration: {error}"))?
+    else {
+        tracing::warn!("Host payments are off: TALUS_ACCOUNT_ID is not set");
+        return Ok(None);
+    };
+    let service = talus::PaymentsService::new(
+        Arc::new(talus::TalusClient::new(
+            &settings.address,
+            settings.credentials,
+        )),
+        Arc::new(talus::PostgresMerchantStore::new(pool.clone())),
+        Arc::new(contacts),
+        &settings.webhook_secret,
+        &lookup("APP_WEB_URL"),
+    );
+    Ok(Some(Arc::new(talus::TalusApi { service })))
+}
+
+fn channels(
+    lookup: Lookup<'_>,
+    pool: &PgPool,
+    listings: Arc<ListingService>,
+) -> anyhow::Result<Option<Arc<channex::ChannelService>>> {
+    let Some(settings) = channex::settings_from_lookup(lookup)
+        .map_err(|error| anyhow!("channel manager configuration: {error}"))?
+    else {
+        tracing::warn!("Listing on other sites is off: CHANNEX_API_KEY is not set");
+        return Ok(None);
+    };
+    Ok(Some(Arc::new(channex::ChannelService::new(
+        Arc::new(channex::ChannexClient::new(
+            &settings.address,
+            &settings.api_key,
+        )),
+        Arc::new(channex::PostgresChannelStore::new(pool.clone())),
+        Arc::new(ChannelListings(listings)),
+        &settings.webhook_secret,
+    ))))
 }
 
 pub fn redaction(pool: &PgPool) -> anyhow::Result<RedactionService> {

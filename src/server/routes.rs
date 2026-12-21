@@ -46,6 +46,7 @@ use crate::stays::{self, StayService};
 use crate::team_events::{self, TeamEventsService};
 use crate::test_skip::{self, Shortcuts};
 use crate::third_party_integrations::pms::{self, PmsApi};
+use crate::third_party_integrations::{channex, talus};
 use crate::trust;
 use crate::verification::{self, VerificationHttp};
 use crate::waitlist::{self, WaitlistService};
@@ -96,6 +97,8 @@ pub struct RouteDeps {
     pub bans: Option<Arc<BanService>>,
     pub manual_id: Option<Arc<ManualIdService>>,
     pub pms: Option<Arc<PmsApi>>,
+    pub payments: Option<Arc<talus::TalusApi>>,
+    pub channels: Option<Arc<channex::ChannelApi>>,
     pub host_billing: Option<Arc<host_billing::Service>>,
     pub boosts: Option<Arc<boosts::Service>>,
     pub calendars: Option<Arc<dyn calendars::Manager>>,
@@ -143,6 +146,8 @@ impl RouteDeps {
             bans: None,
             manual_id: None,
             pms: None,
+            payments: None,
+            channels: None,
             host_billing: None,
             boosts: None,
             calendars: None,
@@ -210,6 +215,7 @@ pub fn tables(deps: &RouteDeps) -> Tables {
     public.handle("GET /ready", any(ready).with_state(deps.database.clone()));
     mount_verification(deps, &mut public);
     mount_public(deps, &mut public);
+    mount_webhooks(deps, &mut public);
     let signed_in = deps.authenticate.as_ref().map(|authenticate| {
         let api = authenticated_api(deps);
         public.handle(
@@ -410,6 +416,7 @@ fn authenticated_api(deps: &RouteDeps) -> Mux {
     mount_identity(deps, &mut api);
     mount_trust(deps, &mut api);
     mount_property_import(deps, &mut api);
+    mount_own_pms(deps, &mut api);
     mount_hosting(deps, &mut api);
     mount_listing_management(deps, &mut api);
     mount_reviews_and_stays(deps, &mut api);
@@ -639,6 +646,56 @@ fn mount_property_import(deps: &RouteDeps, api: &mut Mux) {
         "POST /api/v1/hosting/pms/import",
         per_account(PMS_IMPORT, deps.adult(call(pms::import_properties, pms))),
     );
+    api.handle(
+        "DELETE /api/v1/hosting/pms/tokens/{provider}",
+        per_account(PMS_SIGN_IN, call(pms::forget_token, pms)),
+    );
+}
+
+fn mount_own_pms(deps: &RouteDeps, api: &mut Mux) {
+    let payments = &deps.payments;
+    if payments.is_some() {
+        api.handle(
+            "GET /api/v1/hosting/payments",
+            call(talus::payments_status, payments),
+        );
+        api.handle(
+            "POST /api/v1/hosting/payments/onboarding",
+            per_account(
+                ACCOUNT_WRITES,
+                deps.adult(call(talus::start_onboarding, payments)),
+            ),
+        );
+    }
+    let channels = &deps.channels;
+    if channels.is_some() {
+        api.handle(
+            "GET /api/v1/hosting/listings/{listing_id}/channels",
+            call(channex::channel_status, channels),
+        );
+        api.handle(
+            "POST /api/v1/hosting/listings/{listing_id}/channels",
+            per_account(
+                ACCOUNT_WRITES,
+                deps.adult(call(channex::connect_listing, channels)),
+            ),
+        );
+    }
+}
+
+fn mount_webhooks(deps: &RouteDeps, mux: &mut Mux) {
+    if deps.payments.is_some() {
+        mux.handle(
+            "POST /api/v1/webhooks/talus",
+            call(talus::webhook, &deps.payments),
+        );
+    }
+    if deps.channels.is_some() {
+        mux.handle(
+            "POST /api/v1/webhooks/channex",
+            call(channex::webhook, &deps.channels),
+        );
+    }
 }
 
 fn mount_hosting(deps: &RouteDeps, api: &mut Mux) {

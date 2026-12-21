@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
@@ -10,6 +10,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::personal_tokens::PersonalTokens;
 use super::{Answer, Credentials, Error, Importer, ProviderName, Selection, SignIns};
 use crate::listings::HostPms;
 use crate::web::{self, MaybeUser};
@@ -20,6 +21,7 @@ pub struct PmsApi {
     importer: Arc<dyn Importer>,
     sign_ins: Option<Arc<dyn SignIns>>,
     linked: Option<Arc<dyn HostPms>>,
+    personal: Option<Arc<PersonalTokens>>,
 }
 
 impl PmsApi {
@@ -28,11 +30,17 @@ impl PmsApi {
             importer,
             sign_ins: None,
             linked: None,
+            personal: None,
         }
     }
 
     pub fn with_sign_ins(mut self, sign_ins: Arc<dyn SignIns>) -> Self {
         self.sign_ins = Some(sign_ins);
+        self
+    }
+
+    pub fn with_personal_tokens(mut self, personal: Arc<PersonalTokens>) -> Self {
+        self.personal = Some(personal);
         self
     }
 
@@ -161,10 +169,51 @@ pub async fn providers(State(api): State<Arc<PmsApi>>, MaybeUser(user): MaybeUse
             Err(error) => tracing::error!(%error, "Check property system connection"),
         }
     }
+    let mut token_saved = false;
+    if let (Some(host_id), Some(personal)) = (user, &api.personal) {
+        match personal.holds(host_id, &ProviderName::HOSPITABLE).await {
+            Ok(held) => token_saved = held,
+            Err(error) => tracing::error!(%error, "Check personal access token"),
+        }
+    }
+    let personal_token: Vec<ProviderName> = api
+        .personal
+        .iter()
+        .flat_map(|personal| {
+            [ProviderName::HOSPITABLE]
+                .into_iter()
+                .filter(|provider| personal.accepts(provider))
+        })
+        .collect();
     web::json(
         StatusCode::OK,
-        &serde_json::json!({ "sign_in": ready, "connected": connected }),
+        &serde_json::json!({
+            "sign_in": ready,
+            "connected": connected,
+            "personal_token": personal_token,
+            "token_saved": if token_saved { personal_token.clone() } else { Vec::new() },
+        }),
     )
+}
+
+pub async fn forget_token(
+    State(api): State<Arc<PmsApi>>,
+    MaybeUser(user): MaybeUser,
+    Path(provider): Path<String>,
+) -> Response {
+    let Some(host_id) = user else {
+        return web::error(StatusCode::UNAUTHORIZED, web::AUTHENTICATION_REQUIRED);
+    };
+    let Some(personal) = &api.personal else {
+        return refused(&Error::UnknownProvider);
+    };
+    match personal
+        .forget(host_id, &ProviderName::from(provider.as_str()))
+        .await
+    {
+        Ok(()) => web::no_content(),
+        Err(error) => refused(&error),
+    }
 }
 
 pub async fn authorize(

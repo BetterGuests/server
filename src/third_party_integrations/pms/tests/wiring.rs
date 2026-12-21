@@ -91,7 +91,11 @@ async fn requests_are_checked_the_way_the_previous_server_checked_them() {
     let listed = providers(api(|| Error::ProviderBusy), user).await;
     assert_eq!(
         answered(listed).await,
-        (200, "{\"connected\":false,\"sign_in\":[]}\n".to_owned())
+        (
+            200,
+            "{\"connected\":false,\"personal_token\":[],\"sign_in\":[],\"token_saved\":[]}\n"
+                .to_owned()
+        )
     );
 }
 

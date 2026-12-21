@@ -3,6 +3,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+use super::personal_tokens::TokenVault;
 use super::{
     ConnectionRecorder, Error, KeptTokens, Link, LinkedProperty, PropertyLinks, ProviderName,
     SealedTokens, SignInVault,
@@ -250,5 +251,67 @@ impl HostPms for PostgresConnectionStore {
         checked
             .await
             .map_err(|error| failed("check property system connection")(error).into())
+    }
+}
+
+#[async_trait]
+impl TokenVault for PostgresConnectionStore {
+    async fn keep_token(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+        sealed: &str,
+    ) -> Result<(), Error> {
+        let mut tx = db::user_tx(&self.pool, host_id)
+            .await
+            .map_err(unavailable)?;
+        ensure_host_account(&mut tx, host_id).await?;
+        sqlx::query(
+            "
+			INSERT INTO app.host_pms_tokens (host_id, provider, sealed_token) VALUES ($1, $2, $3)
+			ON CONFLICT (host_id, provider) DO UPDATE SET
+				sealed_token = EXCLUDED.sealed_token,
+				updated_at = now()",
+        )
+        .bind(host_id)
+        .bind(provider.as_str())
+        .bind(sealed)
+        .execute(&mut *tx)
+        .await
+        .map_err(failed("keep personal access token"))?;
+        tx.commit().await.map_err(unavailable)
+    }
+
+    async fn kept_token(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+    ) -> Result<Option<String>, Error> {
+        let mut tx = db::user_tx(&self.pool, host_id)
+            .await
+            .map_err(unavailable)?;
+        let sealed: Option<String> = sqlx::query_scalar(
+            "SELECT sealed_token FROM app.host_pms_tokens WHERE host_id = $1 AND provider = $2",
+        )
+        .bind(host_id)
+        .bind(provider.as_str())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(failed("read personal access token"))?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(sealed)
+    }
+
+    async fn forget_token(&self, host_id: Uuid, provider: &ProviderName) -> Result<(), Error> {
+        let mut tx = db::user_tx(&self.pool, host_id)
+            .await
+            .map_err(unavailable)?;
+        sqlx::query("DELETE FROM app.host_pms_tokens WHERE host_id = $1 AND provider = $2")
+            .bind(host_id)
+            .bind(provider.as_str())
+            .execute(&mut *tx)
+            .await
+            .map_err(failed("forget personal access token"))?;
+        tx.commit().await.map_err(unavailable)
     }
 }

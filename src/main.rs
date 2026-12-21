@@ -80,6 +80,7 @@ async fn run() -> anyhow::Result<()> {
             calendar_sync,
             account_deletion,
             listing_purge,
+            channel_feed,
         } = route_jobs;
         supervised!(jobs, "id redaction", redaction);
         supervised!(jobs, "document retention", documents);
@@ -94,6 +95,9 @@ async fn run() -> anyhow::Result<()> {
         supervised!(jobs, "calendar sync", calendar_sync);
         supervised!(jobs, "account deletion", account_deletion);
         supervised!(jobs, "removed listing cleanup", listing_purge);
+        if let Some(channel_feed) = channel_feed {
+            supervised!(jobs, "channel manager bookings", channel_feed);
+        }
     } else {
         tracing::warn!(
             "Background jobs are off outside a deployment; set BACKGROUND_JOBS_ENABLED=true to run them against this database"

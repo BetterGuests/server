@@ -7,7 +7,7 @@ use super::*;
 use crate::server::routes::tables;
 use crate::server::{route_deps, routes};
 
-const PUBLIC: [&str; 31] = [
+const PUBLIC: [&str; 33] = [
     "/mcp",
     "GET /.well-known/oauth-authorization-server",
     "GET /.well-known/oauth-protected-resource",
@@ -37,6 +37,8 @@ const PUBLIC: [&str; 31] = [
     "POST /api/v1/email/unsubscribe",
     "POST /api/v1/search/interpret",
     "POST /api/v1/waitlist",
+    "POST /api/v1/webhooks/channex",
+    "POST /api/v1/webhooks/talus",
     "POST /oauth/register",
     "POST /oauth/token",
 ];
@@ -64,6 +66,12 @@ fn setting(name: &str) -> String {
         "TEST_SKIP_ACCOUNTS" => "all",
         "HOSPITABLE_CLIENT_ID" => "route-table-hospitable",
         "HOSPITABLE_CLIENT_SECRET" => "route-table-hospitable-secret",
+        "PMS_TOKEN_KEY" => "route-table-personal-token-key-0123456789",
+        "TALUS_ACCOUNT_ID" => "account_route_table",
+        "TALUS_SECRET_KEY" => "sk_route_table",
+        "TALUS_WEBHOOK_SECRET" => "whs_route_table",
+        "CHANNEX_API_KEY" => "route-table-channex",
+        "CHANNEX_WEBHOOK_SECRET" => "route-table-channex-secret",
         _ => "",
     }
     .to_owned()
@@ -85,7 +93,7 @@ fn everything_on() -> RouteDeps {
 #[tokio::test]
 async fn checkout_quotes_are_mounted_only_when_hospitable_sign_in_is_set_up() {
     let without_hospitable = wired(&|name: &str| {
-        if name.starts_with("HOSPITABLE_") {
+        if name.starts_with("HOSPITABLE_") || name == "PMS_TOKEN_KEY" {
             String::new()
         } else {
             setting(name)

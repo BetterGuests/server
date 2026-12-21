@@ -8,6 +8,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::markup::{clip, plain_text};
+use super::personal_tokens::PersonalTokens;
 use super::text::{go_lower, go_upper, with_scheme};
 use super::{
     Answer, Candidate, ConnectionRecorder, Credentials, Draft, DraftWriter, Error, Importer, Link,
@@ -32,6 +33,7 @@ pub struct ImportService {
     writer: Arc<dyn DraftWriter>,
     photos: Arc<dyn PhotoFetcher>,
     passes: Option<Arc<dyn PassOpener>>,
+    personal: Option<Arc<PersonalTokens>>,
     connections: Option<Arc<dyn ConnectionRecorder>>,
     links: Option<Arc<dyn PropertyLinks>>,
     photo_slots: Arc<Semaphore>,
@@ -69,6 +71,7 @@ impl ImportService {
             writer,
             photos,
             passes: None,
+            personal: None,
             connections: None,
             links: None,
             photo_slots: Arc::new(Semaphore::new(PARALLEL_PHOTO_JOBS)),
@@ -80,6 +83,11 @@ impl ImportService {
 
     pub fn with_sign_ins(mut self, passes: Arc<dyn PassOpener>) -> Self {
         self.passes = Some(passes);
+        self
+    }
+
+    pub fn with_personal_tokens(mut self, personal: Arc<PersonalTokens>) -> Self {
+        self.personal = Some(personal);
         self
     }
 
@@ -122,15 +130,27 @@ impl ImportService {
         {
             return Err(Error::CredentialsRefused);
         }
+        let personal = self
+            .personal
+            .as_ref()
+            .filter(|personal| personal.accepts(provider));
+        let mut keep_token = personal.is_some();
         if let Some(passes) = self
             .passes
             .as_ref()
             .filter(|passes| passes.handles(provider))
         {
-            credentials = Credentials {
-                account: String::new(),
-                secret: passes.token(host_id, provider, &credentials.secret)?,
-            };
+            match passes.token(host_id, provider, &credentials.secret) {
+                Ok(token) => {
+                    keep_token = false;
+                    credentials = Credentials {
+                        account: String::new(),
+                        secret: token,
+                    };
+                }
+                Err(_) if personal.is_some() => {}
+                Err(error) => return Err(error),
+            }
         }
         let deadline = Instant::now() + PROVIDER_DEADLINE;
         let mut properties = source
@@ -139,6 +159,22 @@ impl ImportService {
             .map_err(|error| {
                 Error::Context(format!("read {provider} properties"), Box::new(error))
             })?;
+        if let Some(personal) = personal.filter(|_| keep_token) {
+            let kept = tokio::time::timeout_at(
+                deadline,
+                personal.keep(host_id, provider, &credentials.secret),
+            )
+            .await
+            .unwrap_or_else(|elapsed| Err(Error::Other(elapsed.into())));
+            if let Err(error) = kept {
+                tracing::warn!(
+                    host = %host_id,
+                    provider = %provider,
+                    %error,
+                    "keep personal access token"
+                );
+            }
+        }
         if let Some(connections) = &self.connections {
             let recorded = tokio::time::timeout_at(deadline, connections.record(host_id, provider))
                 .await

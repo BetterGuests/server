@@ -1,3 +1,4 @@
+mod personal_tokens;
 mod quotes;
 mod service;
 mod signin;

@@ -18,6 +18,7 @@ use crate::notifications::{AccountEmails, EmailAddresses as _};
 use crate::object_store;
 use crate::profiles;
 use crate::third_party_integrations::pms::GuestDetails;
+use crate::third_party_integrations::{channex, talus};
 use crate::trust;
 use crate::verification::{CurrentChecker, CurrentVerifier};
 
@@ -198,5 +199,45 @@ impl profiles::ObjectStore for BannerObjects {
 
     async fn remove(&self, key: &str) -> anyhow::Result<()> {
         Ok(self.0.remove(key).await?)
+    }
+}
+
+#[async_trait]
+impl talus::Contacts for AccountContacts {
+    async fn contact(&self, host_id: Uuid) -> Result<talus::HostContact, talus::Error> {
+        let found = direct_checkout::GuestContacts::contact(self, host_id)
+            .await
+            .map_err(|error| talus::Error::Other(error.into()))?;
+        Ok(talus::HostContact {
+            email: found.email,
+            first_name: found.first_name,
+        })
+    }
+}
+
+pub struct ChannelListings(pub Arc<listings::ListingService>);
+
+#[async_trait]
+impl channex::Listings for ChannelListings {
+    async fn facts(
+        &self,
+        host_id: Uuid,
+        listing_id: Uuid,
+    ) -> Result<channex::ListingFacts, channex::Error> {
+        let setup = self
+            .0
+            .setup(host_id, listing_id)
+            .await
+            .map_err(|error| match error {
+                listings::Error::ListingNotFound => channex::Error::ListingNotFound,
+                other => channex::Error::Other(other.into()),
+            })?;
+        Ok(channex::ListingFacts {
+            title: setup.title,
+            city: setup.city,
+            max_guests: setup.max_guests,
+            nightly_cents: setup.nightly_price_cents,
+            ..channex::ListingFacts::default()
+        })
     }
 }
