@@ -650,6 +650,14 @@ fn mount_property_import(deps: &RouteDeps, api: &mut Mux) {
         "DELETE /api/v1/hosting/pms/tokens/{provider}",
         per_account(PMS_SIGN_IN, call(pms::forget_token, pms)),
     );
+    api.handle(
+        "GET /api/v1/hosting/pms/connections",
+        call(pms::connections, pms),
+    );
+    api.handle(
+        "DELETE /api/v1/hosting/pms/connections/{provider}",
+        per_account(PMS_SIGN_IN, call(pms::disconnect, pms)),
+    );
 }
 
 fn mount_own_pms(deps: &RouteDeps, api: &mut Mux) {

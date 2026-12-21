@@ -1,12 +1,13 @@
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use super::personal_tokens::TokenVault;
 use super::{
-    ConnectionRecorder, Error, KeptTokens, Link, LinkedProperty, PropertyLinks, ProviderName,
-    SealedTokens, SignInVault,
+    Connection, ConnectionBook, ConnectionRecorder, Error, KeptTokens, Link, LinkedProperty,
+    PropertyLinks, ProviderName, SealedTokens, SignInVault,
 };
 use crate::db;
 use crate::listings::{BoxError, HostPms};
@@ -56,6 +57,23 @@ impl ConnectionRecorder for PostgresConnectionStore {
         .execute(&mut *tx)
         .await
         .map_err(failed("record property system connection"))?;
+        tx.commit().await.map_err(unavailable)
+    }
+
+    async fn imported(&self, host_id: Uuid, provider: &ProviderName) -> Result<(), Error> {
+        let mut tx = db::user_tx(&self.pool, host_id)
+            .await
+            .map_err(unavailable)?;
+        sqlx::query(
+            "
+			UPDATE app.host_pms_connections SET last_imported_at = now()
+			WHERE host_id = $1 AND provider = $2",
+        )
+        .bind(host_id)
+        .bind(provider.as_str())
+        .execute(&mut *tx)
+        .await
+        .map_err(failed("record property system import"))?;
         tx.commit().await.map_err(unavailable)
     }
 }
@@ -231,6 +249,54 @@ impl PropertyLinks for PostgresConnectionStore {
             provider: ProviderName::from(provider.as_str()),
             property_id,
         }))
+    }
+}
+
+#[async_trait]
+impl ConnectionBook for PostgresConnectionStore {
+    async fn list(&self, host_id: Uuid) -> Result<Vec<Connection>, Error> {
+        let mut tx = db::user_tx(&self.pool, host_id)
+            .await
+            .map_err(unavailable)?;
+        let rows: Vec<(String, DateTime<Utc>, Option<DateTime<Utc>>)> = sqlx::query_as(
+            "
+			SELECT provider, connected_at, last_imported_at
+			FROM app.host_pms_connections
+			WHERE host_id = $1
+			ORDER BY connected_at, provider",
+        )
+        .bind(host_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(failed("list property system connections"))?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(rows
+            .into_iter()
+            .map(|(provider, connected_at, last_imported_at)| Connection {
+                provider,
+                connected_at,
+                last_imported_at,
+            })
+            .collect())
+    }
+
+    async fn disconnect(&self, host_id: Uuid, provider: &ProviderName) -> Result<(), Error> {
+        let mut tx = db::user_tx(&self.pool, host_id)
+            .await
+            .map_err(unavailable)?;
+        sqlx::query("DELETE FROM app.host_pms_sign_ins WHERE host_id = $1 AND provider = $2")
+            .bind(host_id)
+            .bind(provider.as_str())
+            .execute(&mut *tx)
+            .await
+            .map_err(failed("delete kept property system sign in"))?;
+        sqlx::query("DELETE FROM app.host_pms_connections WHERE host_id = $1 AND provider = $2")
+            .bind(host_id)
+            .bind(provider.as_str())
+            .execute(&mut *tx)
+            .await
+            .map_err(failed("disconnect property system"))?;
+        tx.commit().await.map_err(unavailable)
     }
 }
 

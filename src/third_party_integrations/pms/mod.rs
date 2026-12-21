@@ -34,7 +34,10 @@ pub use download::{PhotoError, WebPhotoFetcher};
 pub use guesty::GuestySource;
 pub use hospitable::HospitableSource;
 pub use hostaway::HostawaySource;
-pub use http::{PmsApi, authorize, connect, forget_token, import_properties, preview, providers};
+pub use http::{
+    PmsApi, authorize, connect, connections, disconnect, forget_token, import_properties, preview,
+    providers,
+};
 pub use lodgify::LodgifySource;
 pub use ownerrez::OwnerRezSource;
 pub use personal_tokens::{EitherTokens, PersonalTokens, TokenVault, WeakKey};
@@ -455,6 +458,23 @@ pub trait SignIns: Send + Sync {
 #[async_trait]
 pub trait ConnectionRecorder: Send + Sync {
     async fn record(&self, host_id: Uuid, provider: &ProviderName) -> Result<(), Error>;
+
+    async fn imported(&self, _host_id: Uuid, _provider: &ProviderName) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Connection {
+    pub provider: String,
+    pub connected_at: chrono::DateTime<chrono::Utc>,
+    pub last_imported_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[async_trait]
+pub trait ConnectionBook: Send + Sync {
+    async fn list(&self, host_id: Uuid) -> Result<Vec<Connection>, Error>;
+    async fn disconnect(&self, host_id: Uuid, provider: &ProviderName) -> Result<(), Error>;
 }
 
 #[async_trait]

@@ -256,7 +256,8 @@ fn property_import(
     }
     let mut api = PmsApi::new(Arc::new(importer))
         .with_sign_ins(sign_ins.clone())
-        .with_connection_check(connections);
+        .with_connection_check(connections.clone())
+        .with_connection_book(connections);
     if let Some(personal) = &personal {
         api = api.with_personal_tokens(personal.clone());
     }
