@@ -1,3 +1,5 @@
+mod database;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -12,15 +14,19 @@ use uuid::Uuid;
 
 use super::super::signed_hooks::{self, Rejection};
 use super::client::decimal_cents;
+use super::service::Held;
 use super::*;
 
 #[derive(Debug, Clone)]
 struct Seen {
     method: String,
     path: String,
+    query: String,
     api_key: String,
     body: Value,
 }
+
+type Answer = fn(&Seen) -> (u16, Value);
 
 struct FakeChannex {
     address: String,
@@ -49,6 +55,7 @@ fn revision_json(id: &str, property: &str) -> Value {
             "departure_date": "2027-04-28",
             "amount": "420.50",
             "currency": "usd",
+            "inserted_at": "2027-01-01T11:39:50.111087",
             "occupancy": { "adults": 2, "children": 1, "infants": 0 },
             "customer": { "name": "User", "surname": "Channex", "mail": "user@channex.io" },
             "guarantee": { "card_number": "411111******1111" }
@@ -90,7 +97,7 @@ fn staging(seen: &Seen) -> (u16, Value) {
 }
 
 impl FakeChannex {
-    async fn start(answer: fn(&Seen) -> (u16, Value)) -> Self {
+    async fn start(answer: Answer) -> Self {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
         let app = Router::new().fallback(move |request: Request| {
@@ -101,6 +108,7 @@ impl FakeChannex {
                 let entry = Seen {
                     method: parts.method.to_string(),
                     path: parts.uri.path().to_owned(),
+                    query: parts.uri.query().unwrap_or_default().to_owned(),
                     api_key: parts
                         .headers
                         .get("user-api-key")
@@ -143,8 +151,39 @@ impl FakeChannex {
 
 #[derive(Default)]
 struct Store {
+    nightly_cents: i64,
     links: Mutex<HashMap<(Uuid, Uuid), ChannelProperty>>,
     revisions: Mutex<Vec<Revision>>,
+    holds: Mutex<Vec<(String, String)>>,
+    changed: Mutex<Vec<ClaimedCalendar>>,
+    finished: Mutex<Vec<(Uuid, bool)>>,
+}
+
+fn priced(nightly_cents: i64) -> Arc<Store> {
+    Arc::new(Store {
+        nightly_cents,
+        ..Store::default()
+    })
+}
+
+fn calendar(property: ChannelProperty) -> ClaimedCalendar {
+    let night = |day, sellable, price_cents| Night {
+        date: NaiveDate::from_ymd_opt(2027, 1, day).unwrap(),
+        sellable,
+        price_cents,
+    };
+    ClaimedCalendar {
+        listing_id: Uuid::new_v4(),
+        lease: Uuid::new_v4(),
+        held: false,
+        fingerprint: "calendar".to_owned(),
+        property,
+        nights: vec![
+            night(1, true, Some(15_000)),
+            night(2, false, Some(20_050)),
+            night(3, false, None),
+        ],
+    }
 }
 
 #[async_trait]
@@ -187,14 +226,49 @@ impl ChannelStore for Store {
         }
         Ok(known)
     }
-}
 
-struct FixedListing(ListingFacts);
+    async fn hold(&self, property_id: &str, revision_id: &str) -> Result<(), Error> {
+        self.holds
+            .lock()
+            .unwrap()
+            .push((property_id.to_owned(), revision_id.to_owned()));
+        Ok(())
+    }
 
-#[async_trait]
-impl Listings for FixedListing {
     async fn facts(&self, _: Uuid, _: Uuid) -> Result<ListingFacts, Error> {
-        Ok(self.0.clone())
+        Ok(cabin(self.nightly_cents))
+    }
+
+    async fn claim_calendar(&self, listing_id: Uuid) -> Result<Option<ClaimedCalendar>, Error> {
+        Ok(self
+            .links
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|((_, linked), _)| *linked == listing_id)
+            .map(|(_, property)| calendar(property.clone())))
+    }
+
+    async fn claim_changed_calendars(&self, most: usize, _: usize) -> Result<Claimed, Error> {
+        let mut waiting = self.changed.lock().unwrap();
+        let most = most.min(waiting.len());
+        let changed: Vec<_> = waiting.drain(..most).collect();
+        Ok(Claimed {
+            checked: changed.len(),
+            changed,
+        })
+    }
+
+    async fn finish_calendar(
+        &self,
+        calendar: &ClaimedCalendar,
+        delivered: bool,
+    ) -> Result<(), Error> {
+        self.finished
+            .lock()
+            .unwrap()
+            .push((calendar.listing_id, delivered));
+        Ok(())
     }
 }
 
@@ -212,25 +286,21 @@ fn cabin(nightly_cents: i64) -> ListingFacts {
         time_zone: "America/Los_Angeles".to_owned(),
         max_guests: 4,
         nightly_cents,
+        managed_elsewhere: false,
     }
 }
 
-fn service(channex: &FakeChannex, store: Arc<Store>, nightly_cents: i64) -> ChannelService {
-    let mut service = ChannelService::new(
-        Arc::new(channex.client()),
-        store,
-        Arc::new(FixedListing(cabin(nightly_cents))),
-        WEBHOOK_SECRET,
-    );
+fn service(channex: &FakeChannex, store: Arc<Store>) -> ChannelService {
+    let mut service = ChannelService::new(Arc::new(channex.client()), store, WEBHOOK_SECRET);
     service.set_clock(now);
     service
 }
 
 #[tokio::test]
-async fn listing_a_place_builds_one_property_room_and_rate_then_opens_a_year() {
+async fn listing_a_place_builds_one_property_room_and_rate_then_sends_its_calendar() {
     let channex = FakeChannex::start(staging).await;
-    let store = Arc::new(Store::default());
-    let channels = service(&channex, store.clone(), 15_000);
+    let store = priced(15_000);
+    let channels = service(&channex, store.clone());
     let host = Uuid::new_v4();
     let listing = Uuid::new_v4();
     let property = channels.connect(host, listing).await.unwrap();
@@ -243,8 +313,10 @@ async fn listing_a_place_builds_one_property_room_and_rate_then_opens_a_year() {
             "POST /api/v1/properties",
             "POST /api/v1/room_types",
             "POST /api/v1/rate_plans",
-            "POST /api/v1/restrictions",
+            "GET /api/v1/booking_revisions/feed",
+            &format!("POST /api/v1/booking_revisions/{REVISION}/ack"),
             "POST /api/v1/availability",
+            "POST /api/v1/restrictions",
         ]
     );
     let seen = channex.seen();
@@ -256,14 +328,31 @@ async fn listing_a_place_builds_one_property_room_and_rate_then_opens_a_year() {
     assert_eq!(seen[1].body["room_type"]["count_of_rooms"], 1);
     assert_eq!(seen[1].body["room_type"]["occ_adults"], 4);
     assert_eq!(seen[2].body["rate_plan"]["room_type_id"], ROOM);
-    let rate = &seen[3].body["values"][0];
-    assert_eq!(rate["rate_plan_id"], RATE);
-    assert_eq!(rate["rate"], "150.00");
-    assert_eq!(rate["date_from"], "2027-01-01");
-    assert_eq!(rate["date_to"], "2027-12-31");
-    let opened = &seen[4].body["values"][0];
-    assert_eq!(opened["room_type_id"], ROOM);
-    assert_eq!(opened["availability"], 1);
+    let updates = &seen[0].body["property"]["settings"];
+    assert_eq!(
+        updates["allow_availability_autoupdate_on_modification"],
+        false
+    );
+    assert_eq!(
+        updates["allow_availability_autoupdate_on_cancellation"],
+        false
+    );
+    assert_eq!(
+        seen[5].body["values"],
+        json!([
+            { "property_id": PROPERTY, "room_type_id": ROOM, "date": "2027-01-01", "availability": 1 },
+            { "property_id": PROPERTY, "room_type_id": ROOM, "date": "2027-01-02", "availability": 0 },
+            { "property_id": PROPERTY, "room_type_id": ROOM, "date": "2027-01-03", "availability": 0 },
+        ])
+    );
+    assert_eq!(
+        seen[6].body["values"],
+        json!([
+            { "property_id": PROPERTY, "rate_plan_id": RATE, "date": "2027-01-01", "rate": "150.00" },
+            { "property_id": PROPERTY, "rate_plan_id": RATE, "date": "2027-01-02", "rate": "200.50" },
+        ])
+    );
+    assert!(store.finished.lock().unwrap()[0].1);
 
     channels.connect(host, listing).await.unwrap();
     let created = channex
@@ -277,7 +366,7 @@ async fn listing_a_place_builds_one_property_room_and_rate_then_opens_a_year() {
 #[tokio::test]
 async fn a_place_without_a_price_is_not_sent_anywhere() {
     let channex = FakeChannex::start(staging).await;
-    let channels = service(&channex, Arc::new(Store::default()), 0);
+    let channels = service(&channex, priced(0));
     assert!(matches!(
         channels.connect(Uuid::new_v4(), Uuid::new_v4()).await,
         Err(Error::PriceMissing)
@@ -285,33 +374,249 @@ async fn a_place_without_a_price_is_not_sent_anywhere() {
     assert!(channex.seen().is_empty());
 }
 
+fn linked_property() -> ChannelProperty {
+    ChannelProperty {
+        property_id: PROPERTY.to_owned(),
+        room_type_id: ROOM.to_owned(),
+        rate_plan_id: RATE.to_owned(),
+    }
+}
+
 #[tokio::test]
-async fn closing_dates_sends_zero_availability_for_a_linked_place_only() {
-    let channex = FakeChannex::start(staging).await;
-    let store = Arc::new(Store::default());
-    let channels = service(&channex, store.clone(), 15_000);
-    let host = Uuid::new_v4();
-    let listing = Uuid::new_v4();
-    let from = NaiveDate::from_ymd_opt(2027, 2, 1).unwrap();
-    let to = NaiveDate::from_ymd_opt(2027, 2, 3).unwrap();
-    assert!(
-        !channels
-            .set_open(host, listing, from, to, false)
-            .await
-            .unwrap()
+async fn dates_refused_inside_a_successful_reply_count_as_not_sent() {
+    let channex = FakeChannex::start(|seen| {
+        if seen.method == "GET" {
+            return (200, json!({ "data": [] }));
+        }
+        let refused = seen.body["values"][0]["property_id"] == "refused";
+        let warnings = if refused {
+            json!([{ "warning": { "date": ["is invalid"] } }])
+        } else {
+            json!([])
+        };
+        (200, json!({ "data": [], "meta": { "warnings": warnings } }))
+    })
+    .await;
+    let store = priced(15_000);
+    let refused = calendar(ChannelProperty {
+        property_id: "refused".to_owned(),
+        ..linked_property()
+    });
+    let accepted = calendar(linked_property());
+    *store.changed.lock().unwrap() = vec![refused.clone(), accepted.clone()];
+    let channels = service(&channex, store.clone());
+    assert_eq!(channels.sync().await.unwrap(), 2);
+    let finished = store.finished.lock().unwrap();
+    assert!(finished.contains(&(refused.listing_id, false)));
+    assert!(finished.contains(&(accepted.listing_id, true)));
+}
+
+#[tokio::test]
+async fn every_page_of_the_feed_is_read_and_unreadable_bookings_are_named() {
+    let channex = FakeChannex::start(|seen| {
+        let first = seen.query.contains("page%5D=1") || seen.query.contains("page]=1");
+        let page: Vec<Value> = if first {
+            (0..100)
+                .map(|number| revision_json(&format!("first-{number}"), PROPERTY))
+                .collect()
+        } else {
+            let mut unreadable = revision_json("unreadable", PROPERTY);
+            unreadable["attributes"]["arrival_date"] = json!("soon");
+            let mut unpriced = revision_json("unpriced", PROPERTY);
+            for field in ["amount", "currency", "ota_name", "inserted_at"] {
+                unpriced["attributes"][field] = json!(null);
+            }
+            unpriced["attributes"]["occupancy"]["infants"] = json!(null);
+            let mut odd = revision_json("odd", PROPERTY);
+            odd["attributes"]["occupancy"]["adults"] = json!("two");
+            vec![unreadable, odd, unpriced]
+        };
+        (200, json!({ "data": page }))
+    })
+    .await;
+    let feed = channex.client().unacknowledged().await.unwrap();
+    assert_eq!(channex.seen().len(), 2);
+    assert_eq!(feed.revisions.len(), 101);
+    assert_eq!(feed.revisions[100].id, "unpriced");
+    assert_eq!(feed.revisions[100].amount_cents, None);
+    assert_eq!(feed.revisions[100].currency, None);
+    let named = |revision: &str| Unreadable {
+        revision_id: revision.to_owned(),
+        property_id: PROPERTY.to_owned(),
+    };
+    assert_eq!(feed.unreadable, [named("unreadable"), named("odd")]);
+    assert!(feed.complete);
+}
+
+fn offered(channex: &FakeChannex) -> Vec<Value> {
+    channex
+        .seen()
+        .into_iter()
+        .filter(|seen| seen.path == "/api/v1/availability")
+        .flat_map(|seen| seen.body["values"].as_array().unwrap().clone())
+        .map(|value| value["availability"].clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn no_night_is_opened_while_bookings_from_other_sites_may_be_missing() {
+    let feeds: [Answer; 5] = [
+        |seen| {
+            let page = |held: usize, total: usize| {
+                let data = vec![revision_json(REVISION, "elsewhere"); held];
+                (200, json!({ "data": data, "meta": { "total": total } }))
+            };
+            match seen.method.as_str() {
+                "GET" if seen.query.contains("page%5D=1") => page(100, 150),
+                "GET" if seen.query.contains("page%5D=2") => page(30, 130),
+                "GET" => page(0, 130),
+                _ => staging(seen),
+            }
+        },
+        |seen| match seen.method.as_str() {
+            "GET" => (500, json!({})),
+            _ => staging(seen),
+        },
+        |seen| match seen.method.as_str() {
+            "GET" if seen.query.contains("page%5D=1") => (
+                200,
+                json!({ "data": vec![revision_json(REVISION, "elsewhere"); 100] }),
+            ),
+            "GET" => (500, json!({})),
+            _ => staging(seen),
+        },
+        |seen| {
+            let mut unreadable = revision_json(REVISION, PROPERTY);
+            unreadable["attributes"]["arrival_date"] = json!("soon");
+            match seen.method.as_str() {
+                "GET" => (200, json!({ "data": [unreadable] })),
+                _ => staging(seen),
+            }
+        },
+        |seen| match seen.method.as_str() {
+            "GET" => (200, json!({ "data": ["nonsense"] })),
+            _ => staging(seen),
+        },
+    ];
+    for feed in feeds {
+        let channex = FakeChannex::start(feed).await;
+        let store = priced(15_000);
+        let changed = calendar(linked_property());
+        *store.changed.lock().unwrap() = vec![changed.clone()];
+        let channels = service(&channex, store.clone());
+        assert_eq!(channels.sync().await.unwrap(), 1);
+        assert_eq!(offered(&channex), [json!(0), json!(0)]);
+        assert_eq!(
+            *store.finished.lock().unwrap(),
+            [(changed.listing_id, false)],
+            "the open nights are sent later"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_feed_that_answers_in_short_pages_is_read_to_the_end() {
+    let channex = FakeChannex::start(|seen| {
+        let id = if seen.query.contains("page%5D=1") {
+            REVISION
+        } else {
+            OTHER_REVISION
+        };
+        let data = [revision_json(id, PROPERTY)];
+        (200, json!({ "data": data, "meta": { "total": 2 } }))
+    })
+    .await;
+    let feed = channex.client().unacknowledged().await.unwrap();
+    assert_eq!(feed.revisions.len(), 2);
+    assert!(feed.complete);
+}
+
+#[tokio::test]
+async fn bookings_are_read_again_between_groups_unless_only_closed_nights_go_out() {
+    let healthy: Answer = |seen| match seen.method.as_str() {
+        "GET" => (200, json!({ "data": [] })),
+        _ => staging(seen),
+    };
+    let failing: Answer = |seen| match seen.method.as_str() {
+        "GET" => (500, json!({})),
+        _ => staging(seen),
+    };
+    for (feed, reads) in [(healthy, 2), (failing, 1)] {
+        let channex = FakeChannex::start(feed).await;
+        let store = priced(15_000);
+        *store.changed.lock().unwrap() = vec![calendar(linked_property()); 6];
+        assert_eq!(service(&channex, store).sync().await.unwrap(), 6);
+        let read = channex
+            .seen()
+            .iter()
+            .filter(|seen| seen.method == "GET")
+            .count();
+        assert_eq!(read, reads);
+    }
+}
+
+#[tokio::test]
+async fn an_unreadable_booking_holds_back_only_its_own_place() {
+    let channex = FakeChannex::start(|seen| {
+        let mut unreadable = revision_json(REVISION, "another-property");
+        unreadable["attributes"]["arrival_date"] = json!("soon");
+        match seen.method.as_str() {
+            "GET" => (200, json!({ "data": [unreadable] })),
+            _ => staging(seen),
+        }
+    })
+    .await;
+    let store = priced(15_000);
+    *store.changed.lock().unwrap() = vec![calendar(linked_property())];
+    service(&channex, store.clone()).sync().await.unwrap();
+    assert_eq!(offered(&channex), [json!(1), json!(0), json!(0)]);
+    assert_eq!(
+        *store.holds.lock().unwrap(),
+        [("another-property".to_owned(), REVISION.to_owned())]
     );
-    assert!(channex.seen().is_empty());
-    channels.connect(host, listing).await.unwrap();
+    assert!(store.finished.lock().unwrap()[0].1);
+}
+
+#[tokio::test]
+async fn prices_are_sent_even_when_dates_are_refused() {
+    let channex = FakeChannex::start(|seen| match seen.path.as_str() {
+        "/api/v1/availability" => (429, json!({})),
+        "/api/v1/booking_revisions/feed" => (200, json!({ "data": [] })),
+        _ => staging(seen),
+    })
+    .await;
+    let store = priced(15_000);
+    *store.changed.lock().unwrap() = vec![calendar(linked_property())];
+    service(&channex, store.clone()).sync().await.unwrap();
     assert!(
-        channels
-            .set_open(host, listing, from, to, false)
-            .await
-            .unwrap()
+        channex
+            .paths()
+            .contains(&"POST /api/v1/restrictions".to_owned())
     );
-    let closed = channex.seen().pop().unwrap();
-    assert_eq!(closed.path, "/api/v1/availability");
-    assert_eq!(closed.body["values"][0]["availability"], 0);
-    assert_eq!(closed.body["values"][0]["date_from"], "2027-02-01");
+    assert!(!store.finished.lock().unwrap()[0].1);
+}
+
+#[tokio::test]
+async fn one_booking_that_fails_does_not_hold_up_the_next() {
+    let channex = FakeChannex::start(|seen| match seen.path.as_str() {
+        "/api/v1/booking_revisions/feed" => (
+            200,
+            json!({ "data": [
+                revision_json(REVISION, PROPERTY),
+                revision_json(OTHER_REVISION, PROPERTY),
+            ] }),
+        ),
+        path if path.ends_with("/ack") && path.contains(REVISION) => (500, json!({})),
+        _ => staging(seen),
+    })
+    .await;
+    let (channels, store) = linked(&channex).await;
+    let intake = channels.sync_feed().await;
+    assert_eq!(intake.taken, 2);
+    assert_eq!(intake.held, Held::default());
+    let acknowledged = format!("POST /api/v1/booking_revisions/{OTHER_REVISION}/ack");
+    assert!(channex.paths().contains(&acknowledged));
+    assert_eq!(store.revisions.lock().unwrap().len(), 2);
 }
 
 fn booking_event(revision_id: &str) -> Vec<u8> {
@@ -335,10 +640,10 @@ fn signature(body: &[u8]) -> String {
 }
 
 async fn linked(channex: &FakeChannex) -> (ChannelService, Arc<Store>) {
-    let store = Arc::new(Store::default());
-    let channels = service(channex, store.clone(), 15_000);
-    channels
-        .connect(Uuid::new_v4(), Uuid::new_v4())
+    let store = priced(15_000);
+    let channels = service(channex, store.clone());
+    store
+        .link(Uuid::new_v4(), Uuid::new_v4(), &linked_property())
         .await
         .unwrap();
     (channels, store)
@@ -356,8 +661,12 @@ async fn a_signed_booking_event_pulls_records_and_acknowledges_the_revision() {
     let recorded = store.revisions.lock().unwrap()[0].clone();
     assert_eq!(recorded.id, REVISION);
     assert_eq!(recorded.status, RevisionStatus::New);
-    assert_eq!(recorded.amount_cents, 42_050);
-    assert_eq!(recorded.currency, "USD");
+    assert_eq!(recorded.amount_cents, Some(42_050));
+    assert_eq!(
+        recorded.revised_at.unwrap().to_rfc3339(),
+        "2027-01-01T11:39:50.111087+00:00"
+    );
+    assert_eq!(recorded.currency.as_deref(), Some("USD"));
     assert_eq!(recorded.adults, 2);
     assert_eq!(recorded.children, 1);
     assert_eq!(recorded.channel, "Booking.com");
@@ -408,7 +717,7 @@ async fn other_events_are_accepted_and_ignored() {
 async fn the_feed_acknowledges_only_bookings_for_places_we_list() {
     let channex = FakeChannex::start(staging).await;
     let (channels, store) = linked(&channex).await;
-    assert_eq!(channels.sync_feed().await.unwrap(), 1);
+    assert_eq!(channels.sync_feed().await.taken, 1);
     assert_eq!(store.revisions.lock().unwrap().len(), 1);
     let acknowledged: Vec<String> = channex
         .paths()

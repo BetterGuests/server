@@ -5,8 +5,8 @@ use anyhow::anyhow;
 use sqlx::PgPool;
 
 use super::adapters::{
-    AccountContacts, AccountLegalNames, BannerObjects, BookingHostFees, ChannelListings,
-    ClerkPhones, ListingLocations, ManualCheckEmails, Verified,
+    AccountContacts, AccountLegalNames, BannerObjects, BookingHostFees, ClerkPhones,
+    ListingLocations, ManualCheckEmails, Verified,
 };
 use super::routes::{AgentAccess, RouteDeps};
 use crate::account_deletion::{AccountDeletionService, Dependencies, PostgresAccountDeletionStore};
@@ -733,7 +733,7 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         clerk: clerk.clone(),
     };
     deps.payments = payments(lookup, pool, payments_contacts)?;
-    let channel_feed = channels(lookup, pool, listing_service.clone())?;
+    let channel_feed = channels(lookup, pool)?;
     deps.channels = channel_feed
         .clone()
         .map(|service| Arc::new(channex::ChannelApi { service }));
@@ -777,7 +777,6 @@ fn payments(
 fn channels(
     lookup: Lookup<'_>,
     pool: &PgPool,
-    listings: Arc<ListingService>,
 ) -> anyhow::Result<Option<Arc<channex::ChannelService>>> {
     let Some(settings) = channex::settings_from_lookup(lookup)
         .map_err(|error| anyhow!("channel manager configuration: {error}"))?
@@ -791,7 +790,6 @@ fn channels(
             &settings.api_key,
         )),
         Arc::new(channex::PostgresChannelStore::new(pool.clone())),
-        Arc::new(ChannelListings(listings)),
         &settings.webhook_secret,
     ))))
 }

@@ -21,7 +21,7 @@ pub struct ChannelApi {
 fn refused(error: &Error) -> Response {
     let status = match error {
         Error::ListingNotFound => StatusCode::NOT_FOUND,
-        Error::PriceMissing => StatusCode::UNPROCESSABLE_ENTITY,
+        Error::PriceMissing | Error::ManagedElsewhere => StatusCode::UNPROCESSABLE_ENTITY,
         Error::Refused | Error::Invalid(_) | Error::NotFound | Error::Unavailable => {
             tracing::warn!(%error, "channel manager");
             return web::error(

@@ -638,3 +638,27 @@ async fn a_host_asked_for_more_goes_to_the_review_page() {
         "https://verify.taluspay-sandbox.com/review/abc"
     );
 }
+
+#[tokio::test]
+async fn a_merchant_event_is_saved_and_an_older_one_does_not_undo_it() {
+    let Some(pool) = crate::testing::pool().await else {
+        return;
+    };
+    let host = crate::testing::signed_up_account(&pool).await;
+    let store = PostgresMerchantStore::new(pool);
+    let merchant = |onboarding: &str| Merchant {
+        id: format!("merchant_{host}"),
+        onboarding: onboarding.to_owned(),
+        ..Merchant::default()
+    };
+    store.keep(host, &merchant("IN_PROGRESS")).await.unwrap();
+    let event = |onboarding: &str, sent_at| MerchantEvent {
+        merchant: merchant(onboarding),
+        sent_at,
+    };
+    assert!(store.record(&event("APPROVED", now())).await.unwrap());
+    let earlier = now() - chrono::TimeDelta::minutes(1);
+    assert!(!store.record(&event("PENDED", earlier)).await.unwrap());
+    let kept = store.merchant_for(host).await.unwrap().unwrap();
+    assert_eq!(kept.onboarding, "APPROVED");
+}

@@ -1,19 +1,23 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use reqwest::{Method, RequestBuilder, StatusCode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::{
-    CURRENCY, ChannelManager, ChannelProperty, Error, ListingFacts, Revision, RevisionStatus,
+    CURRENCY, ChannelManager, ChannelProperty, Error, Feed, ListingFacts, Night, Revision,
+    RevisionStatus, Unreadable,
 };
+use crate::web::null_as_default;
 
 pub const STAGING_ADDRESS: &str = "https://staging.channex.io";
 const REQUEST_DEADLINE: Duration = Duration::from_secs(20);
 const MAX_RESPONSE_BYTES: usize = 4 << 20;
+const FEED_PAGE: usize = 100;
+const MAX_FEED_PAGES: usize = 50;
 const MAX_TITLE_CHARS: usize = 255;
 const RATE_PLAN_TITLE: &str = "Better Guests nightly rate";
 const VACATION_RENTAL_TYPE: &str = "apartment";
@@ -48,25 +52,40 @@ struct Resource {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Occupancy {
+    #[serde(deserialize_with = "null_as_default")]
     adults: i32,
+    #[serde(deserialize_with = "null_as_default")]
     children: i32,
+    #[serde(deserialize_with = "null_as_default")]
     infants: i32,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct RevisionAttributes {
+    #[serde(deserialize_with = "null_as_default")]
     id: String,
+    #[serde(deserialize_with = "null_as_default")]
     booking_id: String,
+    #[serde(deserialize_with = "null_as_default")]
     property_id: String,
+    #[serde(deserialize_with = "null_as_default")]
     status: String,
+    #[serde(deserialize_with = "null_as_default")]
     ota_name: String,
+    #[serde(deserialize_with = "null_as_default")]
     ota_reservation_code: String,
+    #[serde(deserialize_with = "null_as_default")]
     arrival_date: String,
+    #[serde(deserialize_with = "null_as_default")]
     departure_date: String,
     amount: Value,
+    #[serde(deserialize_with = "null_as_default")]
     currency: String,
+    #[serde(deserialize_with = "null_as_default")]
     occupancy: Occupancy,
+    #[serde(deserialize_with = "null_as_default")]
+    inserted_at: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -84,7 +103,20 @@ struct OneRevision {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct RevisionFeed {
-    data: Vec<RevisionResource>,
+    data: Vec<Value>,
+    meta: Value,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Accepted {
+    meta: AcceptedMeta,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AcceptedMeta {
+    warnings: Vec<Value>,
 }
 
 #[derive(Default, Deserialize)]
@@ -127,6 +159,15 @@ fn safe_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
+fn moment(text: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(text)
+        .map(|at| at.to_utc())
+        .or_else(|_| {
+            NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S%.f").map(|at| at.and_utc())
+        })
+        .ok()
+}
+
 fn revision_from(attributes: RevisionAttributes) -> Option<Revision> {
     let status = match attributes.status.as_str() {
         "new" => RevisionStatus::New,
@@ -136,13 +177,12 @@ fn revision_from(attributes: RevisionAttributes) -> Option<Revision> {
     };
     let arrival = NaiveDate::parse_from_str(&attributes.arrival_date, "%Y-%m-%d").ok()?;
     let departure = NaiveDate::parse_from_str(&attributes.departure_date, "%Y-%m-%d").ok()?;
-    let currency = attributes.currency.trim().to_ascii_uppercase();
+    let currency = Some(attributes.currency.trim().to_ascii_uppercase())
+        .filter(|code| code.len() == 3 && code.bytes().all(|byte| byte.is_ascii_alphabetic()));
     if !safe_id(&attributes.id)
         || !safe_id(&attributes.booking_id)
         || !safe_id(&attributes.property_id)
         || departure <= arrival
-        || currency.len() != 3
-        || !currency.bytes().all(|byte| byte.is_ascii_alphabetic())
     {
         return None;
     }
@@ -155,12 +195,25 @@ fn revision_from(attributes: RevisionAttributes) -> Option<Revision> {
         reservation_code: attributes.ota_reservation_code,
         arrival,
         departure,
-        amount_cents: decimal_cents(&attributes.amount)?,
+        amount_cents: decimal_cents(&attributes.amount),
         currency,
         adults: attributes.occupancy.adults.max(0),
         children: attributes.occupancy.children.max(0),
         infants: attributes.occupancy.infants.max(0),
+        revised_at: moment(&attributes.inserted_at),
     })
+}
+
+fn read_revision(resource: Value) -> Result<Revision, Unreadable> {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let unreadable = Unreadable {
+        revision_id: text(&resource["id"]),
+        property_id: text(&resource["attributes"]["property_id"]),
+    };
+    serde_json::from_value::<RevisionResource>(resource)
+        .ok()
+        .and_then(|resource| revision_from(resource.attributes))
+        .ok_or(unreadable)
 }
 
 fn titled(title: &str) -> String {
@@ -231,14 +284,29 @@ impl ChannexClient {
         }
     }
 
-    async fn post_values(&self, path: &str, values: Value) -> Result<(), Error> {
-        let _: Value = self
+    async fn post_values(&self, path: &str, values: Vec<Value>) -> Result<(), Error> {
+        if values.is_empty() {
+            return Ok(());
+        }
+        let accepted: Accepted = self
             .send(
                 self.request(Method::POST, path)
-                    .json(&json!({ "values": [values] })),
+                    .json(&json!({ "values": values })),
             )
             .await?;
-        Ok(())
+        match accepted.meta.warnings.first() {
+            None => Ok(()),
+            Some(warning) => Err(Error::Invalid(
+                format!(
+                    "{} of {} dates refused, first: {warning}",
+                    accepted.meta.warnings.len(),
+                    values.len()
+                )
+                .chars()
+                .take(500)
+                .collect(),
+            )),
+        }
     }
 }
 
@@ -251,8 +319,8 @@ impl ChannelManager for ChannexClient {
             "property_type": VACATION_RENTAL_TYPE,
             "settings": {
                 "allow_availability_autoupdate_on_confirmation": true,
-                "allow_availability_autoupdate_on_modification": true,
-                "allow_availability_autoupdate_on_cancellation": true,
+                "allow_availability_autoupdate_on_modification": false,
+                "allow_availability_autoupdate_on_cancellation": false,
                 "min_stay_type": "both",
             },
         });
@@ -323,44 +391,35 @@ impl ChannelManager for ChannexClient {
     async fn set_availability(
         &self,
         property: &ChannelProperty,
-        from: NaiveDate,
-        to: NaiveDate,
-        units: i64,
+        nights: &[Night],
     ) -> Result<(), Error> {
-        self.post_values(
-            "/availability",
-            json!({
-                "property_id": property.property_id,
-                "room_type_id": property.room_type_id,
-                "date_from": from.to_string(),
-                "date_to": to.to_string(),
-                "availability": units.max(0),
-            }),
-        )
-        .await
+        let values = nights
+            .iter()
+            .map(|night| {
+                json!({
+                    "property_id": property.property_id,
+                    "room_type_id": property.room_type_id,
+                    "date": night.date.to_string(),
+                    "availability": i64::from(night.sellable),
+                })
+            })
+            .collect();
+        self.post_values("/availability", values).await
     }
 
-    async fn set_rate(
-        &self,
-        property: &ChannelProperty,
-        from: NaiveDate,
-        to: NaiveDate,
-        cents: i64,
-    ) -> Result<(), Error> {
-        if cents <= 0 {
-            return Err(Error::PriceMissing);
-        }
-        self.post_values(
-            "/restrictions",
-            json!({
-                "property_id": property.property_id,
-                "rate_plan_id": property.rate_plan_id,
-                "date_from": from.to_string(),
-                "date_to": to.to_string(),
-                "rate": cents_as_decimal(cents),
-            }),
-        )
-        .await
+    async fn set_rates(&self, property: &ChannelProperty, nights: &[Night]) -> Result<(), Error> {
+        let values = nights
+            .iter()
+            .filter_map(|night| {
+                Some(json!({
+                    "property_id": property.property_id,
+                    "rate_plan_id": property.rate_plan_id,
+                    "date": night.date.to_string(),
+                    "rate": cents_as_decimal(night.price_cents?),
+                }))
+            })
+            .collect();
+        self.post_values("/restrictions", values).await
     }
 
     async fn revision(&self, revision_id: &str) -> Result<Revision, Error> {
@@ -374,18 +433,47 @@ impl ChannelManager for ChannexClient {
             .ok_or_else(|| Error::Invalid("unreadable booking revision".to_owned()))
     }
 
-    async fn unacknowledged(&self) -> Result<Vec<Revision>, Error> {
-        let feed: RevisionFeed = self
-            .send(
-                self.request(Method::GET, "/booking_revisions/feed")
-                    .query(&[("order[inserted_at]", "asc")]),
-            )
-            .await?;
-        Ok(feed
-            .data
-            .into_iter()
-            .filter_map(|resource| revision_from(resource.attributes))
-            .collect())
+    async fn unacknowledged(&self) -> Result<Feed, Error> {
+        let mut feed = Feed::default();
+        let mut received = 0;
+        let mut waiting = None;
+        for page in 1..=MAX_FEED_PAGES {
+            let found: RevisionFeed = match self
+                .send(
+                    self.request(Method::GET, "/booking_revisions/feed")
+                        .query(&[
+                            ("order[inserted_at]", "asc"),
+                            ("pagination[page]", &page.to_string()),
+                            ("pagination[limit]", &FEED_PAGE.to_string()),
+                        ]),
+                )
+                .await
+            {
+                Ok(found) => found,
+                Err(error) if page == 1 => return Err(error),
+                Err(error) => {
+                    tracing::warn!(%error, page, "channel manager booking feed stopped early");
+                    return Ok(feed);
+                }
+            };
+            let on_page = found.data.len();
+            received += on_page;
+            waiting = waiting.max(found.meta["total"].as_u64());
+            for resource in found.data {
+                match read_revision(resource) {
+                    Ok(revision) => feed.revisions.push(revision),
+                    Err(unreadable) => feed.unreadable.push(unreadable),
+                }
+            }
+            feed.complete = match waiting {
+                Some(total) => received as u64 >= total,
+                None => on_page < FEED_PAGE,
+            };
+            if feed.complete || on_page == 0 {
+                break;
+            }
+        }
+        Ok(feed)
     }
 
     async fn acknowledge(&self, revision_id: &str) -> Result<(), Error> {

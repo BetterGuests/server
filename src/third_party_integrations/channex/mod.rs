@@ -4,7 +4,7 @@ mod service;
 mod store;
 
 use async_trait::async_trait;
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -23,6 +23,8 @@ pub enum Error {
     ListingNotFound,
     #[error("set a nightly price before listing this place on other sites")]
     PriceMissing,
+    #[error("this place is already kept in step by Hospitable, so list it on other sites there")]
+    ManagedElsewhere,
     #[error("the channel manager refused our key")]
     Refused,
     #[error("the channel manager could not accept that: {0}")]
@@ -43,6 +45,7 @@ pub struct ListingFacts {
     pub time_zone: String,
     pub max_guests: i64,
     pub nightly_cents: i64,
+    pub managed_elsewhere: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -81,11 +84,48 @@ pub struct Revision {
     pub reservation_code: String,
     pub arrival: NaiveDate,
     pub departure: NaiveDate,
-    pub amount_cents: i64,
-    pub currency: String,
+    pub amount_cents: Option<i64>,
+    pub currency: Option<String>,
     pub adults: i32,
     pub children: i32,
     pub infants: i32,
+    pub revised_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Night {
+    pub date: NaiveDate,
+    pub sellable: bool,
+    pub price_cents: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimedCalendar {
+    pub listing_id: Uuid,
+    pub lease: Uuid,
+    pub held: bool,
+    pub fingerprint: String,
+    pub property: ChannelProperty,
+    pub nights: Vec<Night>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Claimed {
+    pub checked: usize,
+    pub changed: Vec<ClaimedCalendar>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Unreadable {
+    pub revision_id: String,
+    pub property_id: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Feed {
+    pub revisions: Vec<Revision>,
+    pub unreadable: Vec<Unreadable>,
+    pub complete: bool,
 }
 
 #[async_trait]
@@ -105,19 +145,11 @@ pub trait ChannelManager: Send + Sync {
     async fn set_availability(
         &self,
         property: &ChannelProperty,
-        from: NaiveDate,
-        to: NaiveDate,
-        units: i64,
+        nights: &[Night],
     ) -> Result<(), Error>;
-    async fn set_rate(
-        &self,
-        property: &ChannelProperty,
-        from: NaiveDate,
-        to: NaiveDate,
-        cents: i64,
-    ) -> Result<(), Error>;
+    async fn set_rates(&self, property: &ChannelProperty, nights: &[Night]) -> Result<(), Error>;
     async fn revision(&self, revision_id: &str) -> Result<Revision, Error>;
-    async fn unacknowledged(&self) -> Result<Vec<Revision>, Error>;
+    async fn unacknowledged(&self) -> Result<Feed, Error>;
     async fn acknowledge(&self, revision_id: &str) -> Result<(), Error>;
 }
 
@@ -135,11 +167,19 @@ pub trait ChannelStore: Send + Sync {
         property: &ChannelProperty,
     ) -> Result<(), Error>;
     async fn record(&self, revision: &Revision) -> Result<bool, Error>;
-}
-
-#[async_trait]
-pub trait Listings: Send + Sync {
+    async fn hold(&self, property_id: &str, revision_id: &str) -> Result<(), Error>;
     async fn facts(&self, host_id: Uuid, listing_id: Uuid) -> Result<ListingFacts, Error>;
+    async fn claim_calendar(&self, listing_id: Uuid) -> Result<Option<ClaimedCalendar>, Error>;
+    async fn claim_changed_calendars(
+        &self,
+        most_changed: usize,
+        most_checked: usize,
+    ) -> Result<Claimed, Error>;
+    async fn finish_calendar(
+        &self,
+        calendar: &ClaimedCalendar,
+        delivered: bool,
+    ) -> Result<(), Error>;
 }
 
 #[cfg(test)]
