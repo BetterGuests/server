@@ -20,7 +20,7 @@ fn discounts_round_and_stay_within_bounds() {
         ("under half a cent rounds down", 1009, 5, 50),
         ("zero percent", 30000, 0, 0),
         ("negative percent", 30000, -5, 0),
-        ("percent above the maximum is capped", 10000, 90, 2000),
+        ("percent above the maximum is capped", 10000, 150, 10000),
         ("zero stay", 0, 10, 0),
         ("negative stay", -100, 10, 0),
         ("one cent stay never goes below zero", 1, 20, 0),

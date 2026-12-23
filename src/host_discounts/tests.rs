@@ -95,7 +95,7 @@ async fn get_returns_the_own_tiers_in_the_agreed_shape() {
     let host = Uuid::new_v4();
     let stub = Arc::new(ManagerStub::default());
     let (status, caching, body) = send(stub.clone(), "GET", "/tiers", "", Some(host)).await;
-    let want = r#"{"tiers":[{"tier":"new","label":"New guests","percent":0},{"tier":"good","label":"Good guests","percent":5},{"tier":"great","label":"Great guests","percent":10},{"tier":"top","label":"Top guests","percent":15}],"max_percent":20}"#;
+    let want = r#"{"tiers":[{"tier":"new","label":"New guests","percent":10},{"tier":"good","label":"Good guests","percent":10},{"tier":"great","label":"Great guests","percent":10},{"tier":"top","label":"Top guests","percent":15}],"max_percent":100}"#;
     assert_eq!((status, body.trim_end()), (200, want));
     assert_eq!(caching, None);
     assert_eq!(*stub.host_id.lock().unwrap(), Some(host));
@@ -233,10 +233,10 @@ async fn a_host_with_no_rows_gets_the_defaults() {
         percent,
     };
     let want = Settings {
-        max_percent: 20,
+        max_percent: 100,
         tiers: vec![
-            setting("new", "New guests", 0),
-            setting("good", "Good guests", 5),
+            setting("new", "New guests", 10),
+            setting("good", "Good guests", 10),
             setting("great", "Great guests", 10),
             setting("top", "Top guests", 15),
         ],
@@ -255,7 +255,7 @@ async fn stored_percents_override_only_their_own_tier() {
         .await
         .unwrap();
     let got: Vec<_> = settings.tiers.iter().map(|tier| tier.percent).collect();
-    assert_eq!(got, [0, 7, 10, 15]);
+    assert_eq!(got, [10, 7, 10, 15]);
 }
 
 #[tokio::test]
@@ -273,7 +273,7 @@ async fn setting_tiers_validates_before_saving() {
         change("top", 15),
     ];
     let tiers = Some("send each of the four guest tiers exactly once: new, good, great and top");
-    let percent = Some("each discount must be a whole number from 0 to 20 percent");
+    let percent = Some("each discount must be a whole number from 0 to 100 percent");
     for (name, sent, want) in [
         ("valid", changes([0, 7, 12, 20]), None),
         ("all equal", changes([5, 5, 5, 5]), None),
@@ -286,7 +286,7 @@ async fn setting_tiers_validates_before_saving() {
         ("an unknown tier", unknown, tiers),
         ("a repeated tier", repeated, tiers),
         ("no tiers", Vec::new(), tiers),
-        ("above the maximum", changes([0, 5, 10, 21]), percent),
+        ("above the maximum", changes([0, 5, 10, 101]), percent),
         ("below zero", changes([-1, 5, 10, 15]), percent),
         (
             "flat 17 for all four tiers",
@@ -312,7 +312,7 @@ async fn setting_tiers_validates_before_saving() {
             "{name}"
         );
         if let Ok(settings) = result {
-            assert_eq!((settings.tiers.len(), settings.max_percent), (4, 20));
+            assert_eq!((settings.tiers.len(), settings.max_percent), (4, 100));
         }
     }
 }
@@ -348,7 +348,7 @@ async fn guest_discount() {
             Tier::Great,
             12,
         ),
-        ("new guest", Some(host), Percents::new(), Tier::New, 0),
+        ("new guest", Some(host), Percents::new(), Tier::New, 10),
         (
             "the host booking their own place",
             Some(guest),
@@ -400,7 +400,7 @@ async fn listing_percents_skip_own_listings() {
 }
 
 #[tokio::test]
-async fn listing_percents_leave_new_guests_without_discounts() {
+async fn listing_percents_give_new_guests_the_default_discount() {
     let store = Arc::new(StoreStub {
         published: HashMap::from([(Uuid::new_v4(), Uuid::new_v4())]),
         ..StoreStub::default()
@@ -409,7 +409,7 @@ async fn listing_percents_leave_new_guests_without_discounts() {
         .listing_percents(Uuid::new_v4())
         .await
         .unwrap();
-    assert!(percents.is_empty());
+    assert_eq!(percents.into_values().collect::<Vec<_>>(), [10]);
 }
 
 #[tokio::test]

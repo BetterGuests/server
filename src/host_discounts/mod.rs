@@ -15,15 +15,13 @@ pub use http::{get, guest_listing_discounts, put};
 pub use service::HostDiscountService;
 pub use store::PostgresHostDiscountStore;
 
-pub const MAX_PERCENT: i64 = 20;
+pub const MAX_PERCENT: i64 = 100;
 
 pub type Percents = HashMap<Tier, i64>;
 
 pub fn default_percent(tier: Tier) -> i64 {
     match tier {
-        Tier::New => 0,
-        Tier::Good => 5,
-        Tier::Great => 10,
+        Tier::New | Tier::Good | Tier::Great => 10,
         Tier::Top => 15,
     }
 }
@@ -63,7 +61,7 @@ pub struct TierChange {
 pub enum Error {
     #[error("send each of the four guest tiers exactly once: new, good, great and top")]
     InvalidTiers,
-    #[error("each discount must be a whole number from 0 to 20 percent")]
+    #[error("each discount must be a whole number from 0 to 100 percent")]
     InvalidPercent,
     #[error(transparent)]
     Tier(#[from] guest_tier::Error),
