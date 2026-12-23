@@ -196,7 +196,7 @@ impl World {
         .expect("pay");
     }
 
-    async fn end_free_cancellation(&self, booking: Uuid) {
+    async fn reach_arrival_window(&self, booking: Uuid) {
         self.administer(
             "UPDATE app.bookings SET decided_at = now() - interval '5 hours' WHERE id = $1",
             booking,
@@ -218,7 +218,7 @@ impl World {
         let (guest, booking) = self.request_on(listing, starts_in_days).await;
         self.confirm(booking).await;
         self.pay(booking, "succeeded").await;
-        self.end_free_cancellation(booking).await;
+        self.reach_arrival_window(booking).await;
         (guest, booking)
     }
 
@@ -504,7 +504,7 @@ async fn check_in_details_reach_only_the_parties_and_close_at_checkout() {
     let (guest, booking) = w.request(1).await;
     w.confirm(booking).await;
     w.pay(booking, "succeeded").await;
-    w.end_free_cancellation(booking).await;
+    w.reach_arrival_window(booking).await;
     w.sweep().await;
     assert!(
         w.thread(guest).await.iter().all(|message| !message.private),
@@ -573,7 +573,7 @@ async fn a_typed_entry_code_is_treated_as_private() {
     let (guest, booking) = w.request(1).await;
     w.confirm(booking).await;
     w.pay(booking, "succeeded").await;
-    w.end_free_cancellation(booking).await;
+    w.reach_arrival_window(booking).await;
     w.send().await;
     let thread = w.thread(guest).await;
     assert_eq!(thread.len(), 1);
@@ -598,7 +598,7 @@ async fn a_far_future_booking_does_not_receive_check_in_details_early() {
 }
 
 #[tokio::test]
-async fn a_last_minute_booking_waits_for_free_cancellation_to_end_before_sharing_the_code() {
+async fn a_last_minute_booking_waits_for_the_arrival_window_before_sharing_the_code() {
     let Some(w) = World::new().await else {
         return;
     };

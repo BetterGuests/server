@@ -51,7 +51,7 @@ pub const FILL_WIFI_NAME: &str = "{wifi_name}";
 pub const FILL_WIFI_PASSWORD: &str = "{wifi_password}";
 pub const FILL_CHECKOUT_INSTRUCTIONS: &str = "{checkout_instructions}";
 
-pub const PRIVATE_NOTICE: &str = "Your host sent private stay details. They show here from 48 hours before check-in until checkout, once free cancellation has ended.";
+pub const PRIVATE_NOTICE: &str = "Your host sent private stay details. They show here from 48 hours before check-in until checkout.";
 
 pub const MAX_PER_LISTING: i64 = 10;
 
