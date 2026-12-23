@@ -1,7 +1,7 @@
 use chrono::NaiveDate;
 use serde::Serialize;
 
-pub const AGREEMENT_VERSION: &str = "guest-agreement-2026-11-30";
+pub const AGREEMENT_VERSION: &str = "guest-agreement-2026-12-23";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

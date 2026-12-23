@@ -564,7 +564,7 @@ fn welcome(content: &mut Letter, booking: &BookingDetails) {
     content.steps = vec![
         Step {
             title: "Check-in details",
-            body: "Entry instructions show on your trip page 48 hours before check-in, once free cancellation has ended.",
+            body: "Entry instructions show on your trip page 48 hours before check-in.",
         },
         Step {
             title: "House rules",

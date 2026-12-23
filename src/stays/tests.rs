@@ -139,7 +139,7 @@ async fn only_a_booked_guest_and_the_host_see_the_street_address() {
 }
 
 #[test]
-fn arrival_details_wait_until_free_cancellation_is_over() {
+fn arrival_details_wait_until_48_hours_before_check_in() {
     let check_in = Utc.with_ymd_and_hms(2027, 1, 10, 22, 0, 0).unwrap();
     let ago = |hours| Some(check_in - TimeDelta::hours(hours));
     let reveal = check_in - ARRIVAL_LEAD_TIME;
