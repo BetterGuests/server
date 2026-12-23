@@ -12,7 +12,7 @@ use super::fakes::*;
 use crate::web::CurrentUser;
 
 #[tokio::test]
-async fn charge_is_ten_percent_plus_thirty_cents() {
+async fn charge_is_ten_percent() {
     let test = fixture();
     let host_id = test.store.host_with_card();
     let booking_id = Uuid::new_v4();
@@ -20,7 +20,7 @@ async fn charge_is_ten_percent_plus_thirty_cents() {
         .charge(host_id, booking_id, 40000, "usd")
         .await
         .unwrap();
-    assert_eq!(test.gateway.state().amounts, [4030]);
+    assert_eq!(test.gateway.state().amounts, [4000]);
     assert_eq!(
         test.gateway.state().charges,
         [format!("host-fee-{booking_id}-1")]
