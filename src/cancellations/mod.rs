@@ -33,6 +33,7 @@ const MAX_POPULAR_CITIES: usize = 200;
 const MAX_POPULAR_CITY_CHARS: usize = 120;
 const MAX_PAUSE_REASON_CHARS: usize = 200;
 const JOB_BATCH_SIZE: i32 = 100;
+const STATUS_AWAITING_PAYMENT: &str = "awaiting_payment";
 const STATUS_REQUESTED: &str = "requested";
 const STATUS_CONFIRMED: &str = "confirmed";
 const STATUS_COMPLETED: &str = "completed";
@@ -53,6 +54,8 @@ pub enum CancelledBy {
     Host,
     Expired,
     Team,
+    PaymentFailed,
+    DatesTaken,
 }
 
 impl CancelledBy {
@@ -62,13 +65,22 @@ impl CancelledBy {
             CancelledBy::Host => "host",
             CancelledBy::Expired => "expired",
             CancelledBy::Team => "team",
+            CancelledBy::PaymentFailed => "payment_failed",
+            CancelledBy::DatesTaken => "dates_taken",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        [Self::Guest, Self::Host, Self::Expired, Self::Team]
-            .into_iter()
-            .find(|by| by.as_str() == value)
+        [
+            Self::Guest,
+            Self::Host,
+            Self::Expired,
+            Self::Team,
+            Self::PaymentFailed,
+            Self::DatesTaken,
+        ]
+        .into_iter()
+        .find(|by| by.as_str() == value)
     }
 }
 

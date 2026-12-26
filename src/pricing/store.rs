@@ -54,9 +54,10 @@ impl Store for PostgresPricingStore {
         let mut tx = db::public_tx(&self.pool)
             .await
             .map_err(failed("begin transaction"))?;
-        let listing: Option<(String, i32)> = sqlx::query_as(
+        let listing: Option<(String, i32, bool)> = sqlx::query_as(
             "SELECT l.currency,
-                    COALESCE((SELECT r.minimum_nights FROM app.listing_night_rates r WHERE r.listing_id = l.id AND r.night = $2), l.minimum_nights)
+                    COALESCE((SELECT r.minimum_nights FROM app.listing_night_rates r WHERE r.listing_id = l.id AND r.night = $2), l.minimum_nights),
+                    l.booking_url IS NOT NULL
              FROM app.listings l
              WHERE l.id = $1 AND l.status = 'published' AND NOT app.listing_taken_down(l.id)",
         )
@@ -65,7 +66,7 @@ impl Store for PostgresPricingStore {
         .fetch_optional(&mut *tx)
         .await
         .map_err(failed("look up listing"))?;
-        let (currency, minimum_nights) = listing.ok_or(Error::ListingNotFound)?;
+        let (currency, minimum_nights, booking_link) = listing.ok_or(Error::ListingNotFound)?;
         let prices: Vec<(NaiveDate, Option<i32>)> =
             sqlx::query_as("SELECT night, price_cents FROM app.stay_night_prices($1, $2, $3)")
                 .bind(listing_id)
@@ -77,6 +78,7 @@ impl Store for PostgresPricingStore {
         let mut quote = Quote {
             currency,
             minimum_nights: minimum_nights.into(),
+            booking_link,
             ..Quote::default()
         };
         for (night, price) in prices {

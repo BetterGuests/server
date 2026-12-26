@@ -50,6 +50,7 @@ fn stay(listing_id: Uuid, starts_in: u64) -> CreateBookingInput {
         starts_on: day(starts_in),
         ends_on: day(starts_in + 2),
         expected_total_cents: None,
+        can_take_payment: false,
     }
 }
 

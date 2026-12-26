@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
-use super::service::GRAPH_DAYS;
+use super::service::{GRAPH_DAYS, MAX_ACTIVITY_LOOKUPS};
 use super::*;
 use crate::accounts::deterministic_id;
 use crate::web::CurrentUser;
@@ -22,6 +22,7 @@ struct StubDirectory {
     members: Vec<Member>,
     activities: HashMap<String, MemberActivity>,
     reads: AtomicUsize,
+    lookups: AtomicUsize,
 }
 
 #[async_trait]
@@ -32,6 +33,7 @@ impl Directory for StubDirectory {
     }
 
     async fn activity(&self, clerk_user_id: &str) -> Result<MemberActivity, BoxError> {
+        self.lookups.fetch_add(1, Ordering::SeqCst);
         Ok(self
             .activities
             .get(clerk_user_id)
@@ -136,6 +138,32 @@ async fn summary_counts_activity_and_places() {
     );
     assert_eq!(summary.members[0].city, "Lisbon");
     assert_eq!(summary.members[0].country, "PT");
+}
+
+#[tokio::test]
+async fn every_member_is_listed_but_only_the_newest_have_history() {
+    let directory = Arc::new(StubDirectory {
+        members: (0..=MAX_ACTIVITY_LOOKUPS)
+            .map(|index| member(&format!("user_{index}"), "", days_ago(1)))
+            .collect(),
+        ..StubDirectory::default()
+    });
+    let summary = UserMapService::with_clock(directory.clone(), Arc::new(Admins(true)), noon)
+        .summary(Uuid::new_v4())
+        .await
+        .unwrap();
+    assert_eq!(summary.members.len(), MAX_ACTIVITY_LOOKUPS + 1);
+    assert_eq!(
+        directory.lookups.load(Ordering::SeqCst),
+        MAX_ACTIVITY_LOOKUPS
+    );
+    let without_history: Vec<&str> = summary
+        .members
+        .iter()
+        .filter(|member| !member.has_history)
+        .map(|member| member.id.as_str())
+        .collect();
+    assert_eq!(without_history, ["user_500"]);
 }
 
 #[tokio::test]

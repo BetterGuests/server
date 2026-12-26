@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use futures_util::future::BoxFuture;
@@ -11,21 +11,22 @@ use super::markup::{clip, plain_text};
 use super::personal_tokens::PersonalTokens;
 use super::text::{go_lower, go_upper, with_scheme};
 use super::{
-    Answer, Candidate, ConnectionRecorder, Credentials, Draft, DraftWriter, Error, Importer, Link,
-    MAX_CREDENTIAL_LENGTH, MAX_HOST_LISTINGS, MAX_PHOTOS_PER_LISTING, MAX_PROPERTIES,
-    MAX_PROPERTIES_PER_BATCH, MINIMUM_BOOKING_AGE, MISSING_BATHROOMS, MISSING_BEDS,
-    MISSING_PROPERTY_TYPE, Outcome, PARALLEL_PHOTO_JOBS, PHOTO_JOB_DEADLINE, PLATFORM_CURRENCY,
-    PROVIDER_DEADLINE, PassOpener, PhotoFetcher, Property, PropertyLinks, ProviderName, Selection,
-    Source, State,
+    Answer, Candidate, ConnectionRecorder, Credentials, Draft, DraftWriter, Error, HostTokens,
+    Importer, Link, MAX_CREDENTIAL_LENGTH, MAX_HOST_LISTINGS, MAX_PHOTOS_PER_LISTING,
+    MAX_PROPERTIES, MAX_PROPERTIES_PER_BATCH, MINIMUM_BOOKING_AGE, MISSING_BATHROOMS, MISSING_BEDS,
+    MISSING_PROPERTY_TYPE, Outcome, PARALLEL_PHOTO_JOBS, PHOTO_JOB_DEADLINE, PHOTO_PROGRESS_KEPT,
+    PHOTO_RETRY_DELAYS, PLATFORM_CURRENCY, PROVIDER_DEADLINE, PassOpener, PhotoError, PhotoFetcher,
+    PhotoProgress, Property, PropertyLinks, ProviderName, Selection, Source, State,
 };
 use crate::contact_info;
 use crate::listings::{
-    self, Address, CreateListingInput, HostListingReader, ListingService, ListingType,
-    is_property_type,
+    self, Address, CreateListingInput, HostListingReader, ListingService, ListingStatus,
+    ListingType, is_property_type,
 };
 
 type BackgroundSpawner = Box<dyn Fn(BoxFuture<'static, ()>) + Send + Sync>;
 type Taken = HashMap<String, Option<Uuid>>;
+type Filling = Arc<Mutex<HashMap<Uuid, Fill>>>;
 
 pub struct ImportService {
     sources: HashMap<ProviderName, Arc<dyn Source>>,
@@ -37,12 +38,84 @@ pub struct ImportService {
     connections: Option<Arc<dyn ConnectionRecorder>>,
     links: Option<Arc<dyn PropertyLinks>>,
     photo_slots: Arc<Semaphore>,
+    filling: Filling,
     in_background: BackgroundSpawner,
 }
 
-struct PhotoJob {
+struct Fill {
+    host_id: Uuid,
+    total: usize,
+    saved: usize,
+    settled_at: Option<Instant>,
+}
+
+struct Claim {
     listing_id: Uuid,
+    filling: Filling,
+}
+
+impl Claim {
+    fn take(host_id: Uuid, listing_id: Uuid, total: usize, filling: &Filling) -> Option<Self> {
+        let mut fills = filling.lock().unwrap_or_else(PoisonError::into_inner);
+        fills.retain(|_, fill| {
+            fill.settled_at
+                .is_none_or(|settled| settled.elapsed() < PHOTO_PROGRESS_KEPT)
+        });
+        if fills
+            .get(&listing_id)
+            .is_some_and(|fill| fill.settled_at.is_none())
+        {
+            return None;
+        }
+        fills.insert(
+            listing_id,
+            Fill {
+                host_id,
+                total,
+                saved: 0,
+                settled_at: None,
+            },
+        );
+        Some(Self {
+            listing_id,
+            filling: filling.clone(),
+        })
+    }
+
+    fn update(&self, change: impl FnOnce(&mut Fill)) {
+        if let Some(fill) = self
+            .filling
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(&self.listing_id)
+        {
+            change(fill);
+        }
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.update(|fill| fill.settled_at = Some(Instant::now()));
+    }
+}
+
+struct PhotoJob {
+    claim: Claim,
     addresses: Vec<String>,
+    publish_after: bool,
+}
+
+struct Owned {
+    taken: Taken,
+    count: usize,
+    drafts_without_photos: HashSet<Uuid>,
+}
+
+struct Brought<'a> {
+    outcomes: Vec<Outcome>,
+    links: Vec<Link>,
+    photos: PhotoQueue<'a>,
 }
 
 struct PhotoQueue<'a> {
@@ -75,6 +148,7 @@ impl ImportService {
             connections: None,
             links: None,
             photo_slots: Arc::new(Semaphore::new(PARALLEL_PHOTO_JOBS)),
+            filling: Filling::default(),
             in_background: Box::new(|work| {
                 tokio::spawn(work);
             }),
@@ -120,6 +194,26 @@ impl ImportService {
             account: credentials.account.trim().to_owned(),
             secret: credentials.secret.trim().to_owned(),
         };
+        let deadline = Instant::now() + PROVIDER_DEADLINE;
+        let personal = self
+            .personal
+            .as_ref()
+            .filter(|personal| personal.accepts(provider));
+        let mut from_vault = false;
+        if let Some(personal) = personal.filter(|_| credentials.secret.is_empty()) {
+            let saved = tokio::time::timeout_at(
+                deadline,
+                personal.access_token(host_id, provider, deadline),
+            )
+            .await
+            .unwrap_or_else(|elapsed| Err(Error::Other(elapsed.into())));
+            credentials.secret = match saved {
+                Ok(token) => token,
+                Err(Error::SignInExpired) => return Err(Error::CredentialsRequired),
+                Err(error) => return Err(error),
+            };
+            from_vault = true;
+        }
         if credentials.secret.is_empty()
             || (needs_account(provider) && credentials.account.is_empty())
         {
@@ -130,15 +224,11 @@ impl ImportService {
         {
             return Err(Error::CredentialsRefused);
         }
-        let personal = self
-            .personal
-            .as_ref()
-            .filter(|personal| personal.accepts(provider));
-        let mut keep_token = personal.is_some();
+        let mut keep_token = personal.is_some() && !from_vault;
         if let Some(passes) = self
             .passes
             .as_ref()
-            .filter(|passes| passes.handles(provider))
+            .filter(|passes| !from_vault && passes.handles(provider))
         {
             match passes.token(host_id, provider, &credentials.secret) {
                 Ok(token) => {
@@ -152,7 +242,6 @@ impl ImportService {
                 Err(error) => return Err(error),
             }
         }
-        let deadline = Instant::now() + PROVIDER_DEADLINE;
         let mut properties = source
             .properties(&credentials, deadline)
             .await
@@ -175,24 +264,138 @@ impl ImportService {
                 );
             }
         }
-        if let Some(connections) = &self.connections {
-            let recorded = tokio::time::timeout_at(deadline, connections.record(host_id, provider))
-                .await
-                .unwrap_or_else(|elapsed| Err(Error::Other(elapsed.into())));
-            if let Err(error) = recorded {
-                tracing::warn!(
-                    host = %host_id,
-                    provider = %provider,
-                    %error,
-                    "record property system connection"
-                );
-            }
-        }
+        self.record_connection(host_id, provider, deadline).await;
         properties.truncate(MAX_PROPERTIES);
         Ok(properties)
     }
 
-    async fn taken(&self, host_id: Uuid) -> Result<(Taken, usize), Error> {
+    async fn record_connection(&self, host_id: Uuid, provider: &ProviderName, deadline: Instant) {
+        let Some(connections) = &self.connections else {
+            return;
+        };
+        let recorded = tokio::time::timeout_at(deadline, connections.record(host_id, provider))
+            .await
+            .unwrap_or_else(|elapsed| Err(Error::Other(elapsed.into())));
+        if let Err(error) = recorded {
+            tracing::warn!(
+                host = %host_id,
+                provider = %provider,
+                %error,
+                "record property system connection"
+            );
+        }
+    }
+
+    pub async fn import_all(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+        mut properties: Vec<Property>,
+    ) -> Result<Vec<Outcome>, Error> {
+        self.record_connection(host_id, provider, Instant::now() + PROVIDER_DEADLINE)
+            .await;
+        properties.truncate(MAX_PROPERTIES);
+        let brought = self
+            .bring_in(host_id, provider, &properties, |_| true, &HashMap::new())
+            .await?;
+        Ok(brought.outcomes)
+    }
+
+    async fn bring_in<'a>(
+        &'a self,
+        host_id: Uuid,
+        provider: &ProviderName,
+        properties: &[Property],
+        wanted: impl Fn(&Property) -> bool,
+        answers: &HashMap<String, Answer>,
+    ) -> Result<Brought<'a>, Error> {
+        let Owned {
+            mut taken,
+            count: mut owned,
+            drafts_without_photos,
+        } = self.owned(host_id).await?;
+        let shared = shared_keys(properties);
+        let mut outcomes = Vec::new();
+        let mut links = Vec::new();
+        let mut queue = PhotoQueue {
+            service: self,
+            host_id,
+            jobs: Vec::new(),
+        };
+        for property in properties.iter().filter(|property| wanted(property)) {
+            let answer = answers.get(&property.id).cloned();
+            let completed = answered(property.clone(), answer.unwrap_or_default());
+            let candidate = candidate_for(&completed, &taken);
+            let mut outcome = Outcome {
+                id: property.id.clone(),
+                title: candidate.draft.title.clone(),
+                city: candidate.draft.address.city.clone(),
+                state: candidate.state,
+                listing_id: None,
+                photos_queued: 0,
+                price_set: false,
+                message: String::new(),
+            };
+            match candidate.state {
+                State::AlreadyAdded => {
+                    if let Some(link) = already_added(&candidate, &taken, &shared) {
+                        if drafts_without_photos.contains(&link.listing_id)
+                            && let Some(mut job) =
+                                self.photo_job(host_id, link.listing_id, property)
+                        {
+                            outcome.photos_queued = job.addresses.len();
+                            job.publish_after = true;
+                            queue.jobs.push(job);
+                        }
+                        links.push(link);
+                    }
+                }
+                State::NeedsDetails => {
+                    outcome.message = format!("Missing {}", candidate.missing.join(", "));
+                }
+                _ if owned >= MAX_HOST_LISTINGS => {
+                    outcome.state = State::Failed;
+                    outcome.message = "You have reached the listing limit".to_owned();
+                }
+                _ => {
+                    let key = listing_key(&candidate.draft.title, &candidate.draft.address.city);
+                    let job = self
+                        .create(host_id, property, candidate.draft, &mut outcome)
+                        .await;
+                    if let Some(listing_id) = outcome.listing_id {
+                        owned += 1;
+                        taken.entry(key).or_insert(Some(listing_id));
+                        links.push(Link {
+                            listing_id,
+                            property_id: property.id.clone(),
+                        });
+                    }
+                    queue.jobs.extend(job);
+                }
+            }
+            outcomes.push(outcome);
+        }
+        if outcomes
+            .iter()
+            .any(|outcome| outcome.state == State::Imported)
+            && let Some(connections) = &self.connections
+            && let Err(error) = connections.imported(host_id, provider).await
+        {
+            tracing::warn!(
+                host = %host_id,
+                provider = %provider,
+                %error,
+                "record property system import"
+            );
+        }
+        Ok(Brought {
+            outcomes,
+            links,
+            photos: queue,
+        })
+    }
+
+    async fn owned(&self, host_id: Uuid) -> Result<Owned, Error> {
         let owned = self
             .existing
             .list_for_host(host_id)
@@ -205,7 +408,15 @@ impl ImportService {
                 .and_modify(|only| *only = None)
                 .or_insert(Some(listing.id));
         }
-        Ok((taken, owned.len()))
+        Ok(Owned {
+            taken,
+            count: owned.len(),
+            drafts_without_photos: owned
+                .iter()
+                .filter(|listing| listing.status == ListingStatus::DRAFT && !listing.has_photos)
+                .map(|listing| listing.id)
+                .collect(),
+        })
     }
 
     async fn link(&self, host_id: Uuid, provider: &ProviderName, links: Vec<Link>) {
@@ -281,18 +492,27 @@ impl ImportService {
                 }
             }
         }
+        let mut job = self.photo_job(host_id, listing.id, property)?;
+        outcome.photos_queued = job.addresses.len();
+        job.publish_after = true;
+        Some(job)
+    }
+
+    fn photo_job(&self, host_id: Uuid, listing_id: Uuid, property: &Property) -> Option<PhotoJob> {
         let addresses: Vec<String> = property
             .photo_urls
             .iter()
             .take(MAX_PHOTOS_PER_LISTING)
             .cloned()
             .collect();
-        outcome.photos_queued = addresses.len();
+        if addresses.is_empty() {
+            return None;
+        }
         Some(PhotoJob {
-            listing_id: listing.id,
+            claim: Claim::take(host_id, listing_id, addresses.len(), &self.filling)?,
             addresses,
+            publish_after: false,
         })
-        .filter(|job| !job.addresses.is_empty())
     }
 
     fn fetch_later(&self, host_id: Uuid, jobs: Vec<PhotoJob>) {
@@ -314,6 +534,29 @@ impl ImportService {
     }
 }
 
+async fn copy_photo(
+    photos: &dyn PhotoFetcher,
+    writer: &dyn DraftWriter,
+    host_id: Uuid,
+    listing_id: Uuid,
+    address: &str,
+) -> Result<(), listings::BoxError> {
+    let (data, content_type) = photos.fetch(address).await?;
+    writer
+        .import_photo(host_id, listing_id, &content_type, data)
+        .await?;
+    Ok(())
+}
+
+fn worth_another_try(error: &listings::BoxError) -> bool {
+    error
+        .downcast_ref::<PhotoError>()
+        .is_some_and(PhotoError::is_temporary)
+        || error
+            .downcast_ref::<listings::Error>()
+            .is_some_and(listings::Error::is_temporary)
+}
+
 async fn fetch_photos(
     photos: &dyn PhotoFetcher,
     writer: &dyn DraftWriter,
@@ -321,13 +564,16 @@ async fn fetch_photos(
     job: PhotoJob,
     deadline: Instant,
 ) {
+    let listing_id = job.claim.listing_id;
     for (position, address) in job.addresses.iter().enumerate() {
         let copy = async {
-            let (data, content_type) = photos.fetch(address).await?;
-            writer
-                .import_photo(host_id, job.listing_id, &content_type, data)
-                .await?;
-            Ok::<(), listings::BoxError>(())
+            for delay in PHOTO_RETRY_DELAYS {
+                match copy_photo(photos, writer, host_id, listing_id, address).await {
+                    Err(error) if worth_another_try(&error) => tokio::time::sleep(delay).await,
+                    settled => return settled,
+                }
+            }
+            copy_photo(photos, writer, host_id, listing_id, address).await
         };
         let copied = if Instant::now() >= deadline {
             Err("context deadline exceeded".into())
@@ -336,14 +582,20 @@ async fn fetch_photos(
                 .await
                 .unwrap_or_else(|_| Err("context deadline exceeded".into()))
         };
-        if let Err(error) = copied {
-            tracing::warn!(
-                listing = %job.listing_id,
+        match copied {
+            Ok(()) => job.claim.update(|fill| fill.saved += 1),
+            Err(error) => tracing::warn!(
+                listing = %listing_id,
                 position,
                 %error,
                 "import listing photo"
-            );
+            ),
         }
+    }
+    if job.publish_after
+        && let Err(error) = writer.publish(host_id, listing_id).await
+    {
+        tracing::warn!(listing = %listing_id, %error, "publish imported listing");
     }
 }
 
@@ -356,16 +608,24 @@ impl Importer for ImportService {
         credentials: &Credentials,
     ) -> Result<Vec<Candidate>, Error> {
         let properties = self.read(host_id, provider, credentials).await?;
-        let (taken, _) = self.taken(host_id).await?;
+        let owned = self.owned(host_id).await?;
         let candidates: Vec<Candidate> = properties
             .iter()
-            .map(|property| candidate_for(property, &taken))
+            .map(|property| candidate_for(property, &owned.taken))
             .collect();
         let shared = shared_keys(&properties);
-        let links = candidates
-            .iter()
-            .filter_map(|candidate| already_added(candidate, &taken, &shared))
-            .collect();
+        let mut links = Vec::new();
+        let mut jobs = Vec::new();
+        for (property, candidate) in properties.iter().zip(&candidates) {
+            let Some(link) = already_added(candidate, &owned.taken, &shared) else {
+                continue;
+            };
+            if owned.drafts_without_photos.contains(&link.listing_id) {
+                jobs.extend(self.photo_job(host_id, link.listing_id, property));
+            }
+            links.push(link);
+        }
+        self.fetch_later(host_id, jobs);
         self.link(host_id, provider, links).await;
         Ok(candidates)
     }
@@ -385,75 +645,33 @@ impl Importer for ImportService {
             return Err(Error::TooManySelected);
         }
         let properties = self.read(host_id, provider, credentials).await?;
-        let (mut taken, mut owned) = self.taken(host_id).await?;
-        let shared = shared_keys(&properties);
-        let mut outcomes = Vec::new();
-        let mut links = Vec::new();
-        let mut queue = PhotoQueue {
-            service: self,
-            host_id,
-            jobs: Vec::new(),
-        };
-        for property in properties
+        let brought = self
+            .bring_in(
+                host_id,
+                provider,
+                &properties,
+                |property| wanted.contains(&property.id),
+                &selection.answers,
+            )
+            .await?;
+        self.link(host_id, provider, brought.links).await;
+        drop(brought.photos);
+        Ok(brought.outcomes)
+    }
+
+    fn photo_progress(&self, host_id: Uuid) -> Vec<PhotoProgress> {
+        self.filling
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
             .iter()
-            .filter(|property| wanted.contains(&property.id))
-        {
-            let answer = selection.answers.get(&property.id).cloned();
-            let completed = answered(property.clone(), answer.unwrap_or_default());
-            let candidate = candidate_for(&completed, &taken);
-            let mut outcome = Outcome {
-                id: property.id.clone(),
-                title: candidate.draft.title.clone(),
-                city: candidate.draft.address.city.clone(),
-                state: candidate.state,
-                listing_id: None,
-                photos_queued: 0,
-                price_set: false,
-                message: String::new(),
-            };
-            match candidate.state {
-                State::AlreadyAdded => links.extend(already_added(&candidate, &taken, &shared)),
-                State::NeedsDetails => {
-                    outcome.message = format!("Missing {}", candidate.missing.join(", "));
-                }
-                _ if owned >= MAX_HOST_LISTINGS => {
-                    outcome.state = State::Failed;
-                    outcome.message = "You have reached the listing limit".to_owned();
-                }
-                _ => {
-                    let key = listing_key(&candidate.draft.title, &candidate.draft.address.city);
-                    let job = self
-                        .create(host_id, property, candidate.draft, &mut outcome)
-                        .await;
-                    if let Some(listing_id) = outcome.listing_id {
-                        owned += 1;
-                        taken.entry(key).or_insert(Some(listing_id));
-                        links.push(Link {
-                            listing_id,
-                            property_id: property.id.clone(),
-                        });
-                    }
-                    queue.jobs.extend(job);
-                }
-            }
-            outcomes.push(outcome);
-        }
-        drop(queue);
-        if outcomes
-            .iter()
-            .any(|outcome| outcome.state == State::Imported)
-            && let Some(connections) = &self.connections
-            && let Err(error) = connections.imported(host_id, provider).await
-        {
-            tracing::warn!(
-                host = %host_id,
-                provider = %provider,
-                %error,
-                "record property system import"
-            );
-        }
-        self.link(host_id, provider, links).await;
-        Ok(outcomes)
+            .filter(|(_, fill)| fill.host_id == host_id)
+            .map(|(listing_id, fill)| PhotoProgress {
+                listing_id: *listing_id,
+                total: fill.total,
+                saved: fill.saved,
+                done: fill.settled_at.is_some(),
+            })
+            .collect()
     }
 }
 
@@ -484,6 +702,10 @@ impl DraftWriter for ListingService {
         data: Vec<u8>,
     ) -> Result<(), listings::Error> {
         ListingService::import_photo(self, host_id, listing_id, content_type, data).await
+    }
+
+    async fn publish(&self, host_id: Uuid, listing_id: Uuid) -> Result<(), listings::Error> {
+        ListingService::publish_listing(self, host_id, listing_id).await
     }
 }
 

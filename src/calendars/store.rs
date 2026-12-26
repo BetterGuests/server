@@ -172,17 +172,11 @@ impl Store for PostgresCalendarStore {
         let blocks = read_blocks(
             &mut tx,
             "
-			SELECT CASE WHEN b.feed_id IS NULL AND b.channel_booking_id IS NULL THEN b.id::text ELSE '' END,
-			       coalesce(f.name, nullif(c.channel, ''),
-			                CASE WHEN b.channel_booking_id IS NULL THEN 'Blocked by you' ELSE 'Another site' END),
-			       b.starts_on, b.ends_on
+			SELECT CASE WHEN b.feed_id IS NULL AND b.repull_place_id IS NULL THEN b.id::text ELSE '' END,
+			       CASE WHEN b.repull_place_id IS NULL THEN coalesce(f.name, 'Blocked by you')
+			            ELSE 'Closed in your booking system' END, b.starts_on, b.ends_on
 			FROM app.listing_calendar_blocks b
 			LEFT JOIN app.listing_calendar_feeds f ON f.id = b.feed_id
-			LEFT JOIN LATERAL (
-			    SELECT r.channel FROM app.channel_booking_revisions r
-			    WHERE r.listing_id = b.listing_id AND r.booking_id = b.channel_booking_id
-			    ORDER BY r.revised_at DESC LIMIT 1
-			) c ON true
 			WHERE b.listing_id = $1 AND b.ends_on >= $2
 			ORDER BY b.starts_on, f.name
 			LIMIT 500",
@@ -193,22 +187,16 @@ impl Store for PostgresCalendarStore {
         let conflicts = read_blocks(
             &mut tx,
             "
-			SELECT '', coalesce(f.name, nullif(c.channel, ''), 'Another site'), b.starts_on, b.ends_on
+			SELECT '', f.name, b.starts_on, b.ends_on
 			FROM app.listing_calendar_blocks b
-			LEFT JOIN app.listing_calendar_feeds f ON f.id = b.feed_id
-			LEFT JOIN LATERAL (
-			    SELECT r.channel FROM app.channel_booking_revisions r
-			    WHERE r.listing_id = b.listing_id AND r.booking_id = b.channel_booking_id
-			    ORDER BY r.revised_at DESC LIMIT 1
-			) c ON true
+			JOIN app.listing_calendar_feeds f ON f.id = b.feed_id
 			WHERE b.listing_id = $1 AND b.ends_on >= $2
-			  AND (b.feed_id IS NOT NULL OR b.channel_booking_id IS NOT NULL)
 			  AND EXISTS (
 			      SELECT 1 FROM app.bookings k
 			      WHERE k.listing_id = b.listing_id
 			        AND k.status IN ('requested', 'pending', 'confirmed')
 			        AND daterange(k.starts_on, k.ends_on, '[)') && daterange(b.starts_on, b.ends_on, '[)')
-			        AND (b.channel_booking_id IS NOT NULL OR (k.starts_on, k.ends_on) <> (b.starts_on, b.ends_on))
+			        AND (k.starts_on, k.ends_on) <> (b.starts_on, b.ends_on)
 			  )
 			ORDER BY b.starts_on, f.name
 			LIMIT 100",
@@ -373,7 +361,7 @@ impl Store for PostgresCalendarStore {
         let removed = sqlx::query(
             "
 			DELETE FROM app.listing_calendar_blocks
-			WHERE id = $1 AND listing_id = $2 AND feed_id IS NULL AND channel_booking_id IS NULL",
+			WHERE id = $1 AND listing_id = $2 AND feed_id IS NULL",
         )
         .bind(block_id)
         .bind(listing_id)

@@ -122,6 +122,7 @@ struct WriterStub {
     created: Mutex<Vec<CreateListingInput>>,
     prices: Mutex<Vec<i64>>,
     photos: Mutex<Vec<String>>,
+    published: Mutex<Vec<(Uuid, usize)>>,
     refuse: Option<fn() -> listings::Error>,
 }
 
@@ -166,15 +167,29 @@ impl DraftWriter for WriterStub {
             .push(String::from_utf8_lossy(&data).into_owned());
         Ok(())
     }
+
+    async fn publish(&self, _: Uuid, listing_id: Uuid) -> Result<(), listings::Error> {
+        let photos_in = self.photos.lock().unwrap().len();
+        self.published.lock().unwrap().push((listing_id, photos_in));
+        Ok(())
+    }
 }
 
-struct FetcherStub;
+#[derive(Default)]
+struct FetcherStub {
+    busy_once: Mutex<Vec<String>>,
+}
 
 #[async_trait]
 impl PhotoFetcher for FetcherStub {
     async fn fetch(&self, address: &str) -> Result<(Vec<u8>, String), BoxError> {
         if address.ends_with("broken") {
-            return Err("gone".into());
+            return Err(PhotoError::Status(404).into());
+        }
+        let mut busy_once = self.busy_once.lock().unwrap();
+        if address.ends_with("busy") && !busy_once.iter().any(|seen| seen == address) {
+            busy_once.push(address.to_owned());
+            return Err(PhotoError::Status(503).into());
         }
         Ok((address.as_bytes().to_vec(), "image/jpeg".to_owned()))
     }
@@ -194,7 +209,7 @@ fn import_service(
         HashMap::from([(provider, source)]),
         Arc::new(OwnedStub(owned)),
         writer,
-        Arc::new(FetcherStub),
+        Arc::new(FetcherStub::default()),
     )
     .with_background(move |job| queued.lock().unwrap().push(job));
     (service, work)

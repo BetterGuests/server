@@ -13,7 +13,7 @@ fn is_letter(character: char) -> bool {
     )
 }
 
-pub(super) fn property_type_named(name: &str) -> PropertyType {
+pub(in crate::third_party_integrations) fn property_type_named(name: &str) -> PropertyType {
     let simplified: String = name
         .chars()
         .filter(|&character| is_letter(character))

@@ -72,6 +72,7 @@ pub struct MemberView {
     #[serde(serialize_with = "web::rfc3339_option")]
     pub last_active_at: Option<DateTime<Utc>>,
     pub sign_ins_30d: i64,
+    pub has_history: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

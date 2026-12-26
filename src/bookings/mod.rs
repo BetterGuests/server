@@ -15,9 +15,9 @@ use crate::{contact_info, stays, web};
 pub use crate::auth::BanChecker;
 pub use crate::guest_tier::VerificationChecker;
 pub use http::{
-    BookingApi, BookingCreator, BookingReader, BookingResponder, approve_booking, cancel_booking,
-    create_booking, create_failure, decline_booking, get_booking, list_host_bookings,
-    list_host_requests, list_my_bookings,
+    APP_UPDATE_NEEDED_CODE, BookingApi, BookingCreator, BookingReader, BookingResponder,
+    approve_booking, cancel_booking, continue_checkout, create_booking, create_failure,
+    decline_booking, get_booking, list_host_bookings, list_host_requests, list_my_bookings,
 };
 pub use service::BookingService;
 pub use store::PostgresBookingStore;
@@ -30,6 +30,7 @@ pub const MAX_OPEN_REQUESTS: i64 = 5;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
+    AwaitingPayment,
     #[default]
     Requested,
     Declined,
@@ -40,7 +41,8 @@ pub enum Status {
 }
 
 impl Status {
-    const ALL: [Status; 6] = [
+    const ALL: [Status; 7] = [
+        Status::AwaitingPayment,
         Status::Requested,
         Status::Declined,
         Status::Pending,
@@ -51,6 +53,7 @@ impl Status {
 
     pub fn as_str(self) -> &'static str {
         match self {
+            Status::AwaitingPayment => "awaiting_payment",
             Status::Requested => "requested",
             Status::Declined => "declined",
             Status::Pending => "pending",
@@ -108,6 +111,29 @@ pub struct Booking {
     #[serde(skip)]
     pub expected_total_cents: Option<i64>,
     pub discount_percent: i64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pays_here: bool,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "web::rfc3339_option"
+    )]
+    pub requested_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub checkout_url: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaymentState {
+    FinishPaying,
+    CardHeld,
+    Charging,
+    Paid,
+    Failed,
+    ReleasingHold,
+    HoldReleased,
+    NotFinished,
+    RefundDue,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -145,6 +171,8 @@ pub struct Detail {
     pub listing_time_zone: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub decline_reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payment: Option<PaymentState>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -173,6 +201,7 @@ pub struct CreateBookingInput {
     pub starts_on: NaiveDate,
     pub ends_on: NaiveDate,
     pub expected_total_cents: Option<i64>,
+    pub can_take_payment: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -221,6 +250,26 @@ pub enum Error {
     StepsRequired(Vec<String>),
     #[error("the price changed, check the new total")]
     PriceChanged { total_cents: i64 },
+    #[error("Update the app to book this place")]
+    AppUpdateNeeded,
+    #[error("Book this place on the host's checkout page, from betterguests.com")]
+    HostCheckoutOnly,
+    #[error("we could not open the payment page, try again")]
+    CheckoutUnavailable,
+    #[error("this payment page has closed, so book the stay again")]
+    CheckoutEnded,
+    #[error("Payments are paused. Try again later.")]
+    PaymentsPaused,
+    #[error("the payment did not go through, so this booking is off")]
+    PaymentFailed,
+    #[error(
+        "those dates were just booked somewhere else, so this request is closed and the guest was not charged"
+    )]
+    DatesTaken,
+    #[error(
+        "your booking system did not confirm the dates, so nothing is approved and the guest was not charged; try again in a few minutes"
+    )]
+    BookingSystemUnavailable,
     #[error("context deadline exceeded")]
     ApprovalTimedOut,
     #[error(transparent)]
@@ -340,6 +389,35 @@ pub trait HostFees: Send + Sync {
         currency: &str,
     ) -> anyhow::Result<()>;
     async fn ready(&self, host_id: Uuid) -> anyhow::Result<bool>;
+}
+
+#[async_trait]
+pub trait GuestPayments: Send + Sync {
+    async fn takes_payment(&self, listing_id: Uuid) -> anyhow::Result<bool>;
+    async fn can_charge(&self, listing_id: Uuid) -> anyhow::Result<bool>;
+    async fn open_checkout(&self, guest_id: Uuid, booking_id: Uuid) -> anyhow::Result<String>;
+    async fn continue_checkout(
+        &self,
+        guest_id: Uuid,
+        booking_id: Uuid,
+    ) -> anyhow::Result<Option<String>>;
+    async fn end_checkout(&self, booking_id: Uuid) -> anyhow::Result<()>;
+    async fn charge_or_release(&self, booking_id: Uuid);
+    async fn look_again(&self, guest_id: Uuid, booking_id: Uuid);
+    fn release_soon(&self, booking_id: Uuid);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reserved {
+    NotLinked,
+    Held,
+    DatesTaken,
+}
+
+#[async_trait]
+pub trait BookingSystem: Send + Sync {
+    async fn reserve(&self, detail: &Detail) -> Result<Reserved, Error>;
+    fn take_back_soon(&self, booking_ids: Vec<Uuid>);
 }
 
 #[cfg(test)]

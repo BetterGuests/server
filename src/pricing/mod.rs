@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::stays;
 
 pub use http::{quote, rates, set_rates};
-pub use service::{PricingService, discount_cents};
+pub use service::{MAX_NIGHTLY_CENTS, MIN_NIGHTLY_CENTS, PricingService, discount_cents};
 pub use store::PostgresPricingStore;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -32,6 +32,10 @@ pub struct Quote {
     pub discount_cents: i64,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub direct_checkout: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub booking_link: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pays_here: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -81,6 +85,8 @@ pub enum Error {
     Unpriced,
     #[error("work out guest discount: {0}")]
     Discount(#[source] anyhow::Error),
+    #[error("{0}: {1}")]
+    Check(&'static str, #[source] anyhow::Error),
     #[error(transparent)]
     TimeZone(#[from] stays::Error),
     #[error("{0}: {1}")]
@@ -103,6 +109,11 @@ pub trait GuestDiscounts: Send + Sync {
         guest_id: Uuid,
         listing_id: Uuid,
     ) -> Result<(String, i64), Error>;
+}
+
+#[async_trait]
+pub trait GuestPayments: Send + Sync {
+    async fn takes_payment(&self, listing_id: Uuid) -> anyhow::Result<bool>;
 }
 
 #[async_trait]

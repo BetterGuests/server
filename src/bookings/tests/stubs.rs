@@ -194,6 +194,7 @@ pub fn stay(starts_on: NaiveDate, nights: u64) -> CreateBookingInput {
         starts_on,
         ends_on: later(starts_on, nights),
         expected_total_cents: None,
+        can_take_payment: false,
     }
 }
 

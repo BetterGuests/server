@@ -17,6 +17,7 @@ use super::{
 };
 use crate::airbnb_prices::AirbnbPrice;
 use crate::db;
+use crate::third_party_integrations::pms::ProviderName;
 
 const FOREIGN_KEY_VIOLATION: &str = "23503";
 const RESTRICT_VIOLATION: &str = "23001";
@@ -469,14 +470,14 @@ pub async fn require_owned_listing(
     user_id: Uuid,
     listing_id: Uuid,
 ) -> Result<Setup, Error> {
-    let found: Option<(Uuid, String, i32, i32)> = sqlx::query_as(
-        "SELECT host_id, status, COALESCE(nightly_price_cents, 0), minimum_nights FROM app.listings WHERE id = $1",
+    let found: Option<(Uuid, String, i32, i32, String)> = sqlx::query_as(
+        "SELECT host_id, status, COALESCE(nightly_price_cents, 0), minimum_nights, COALESCE(to_jsonb(listings) ->> 'booking_url', '') FROM app.listings WHERE id = $1",
     )
     .bind(listing_id)
     .fetch_optional(connection)
     .await
     .map_err(failed("find listing"))?;
-    let (host_id, status, nightly_price_cents, minimum_nights) =
+    let (host_id, status, nightly_price_cents, minimum_nights, booking_url) =
         found.ok_or(Error::ListingNotFound)?;
     if host_id != user_id {
         return Err(Error::NotListingOwner);
@@ -485,6 +486,7 @@ pub async fn require_owned_listing(
         status: status.into(),
         nightly_price_cents: nightly_price_cents.into(),
         minimum_nights: minimum_nights.into(),
+        booking_url,
         ..Setup::default()
     })
 }
@@ -504,19 +506,27 @@ pub async fn lock_owned_listing(
     Ok(status.into())
 }
 
-async fn require_price_and_photo(
+async fn require_ready_to_publish(
     connection: &mut PgConnection,
     listing_id: Uuid,
 ) -> Result<(), Error> {
-    let (priced, pictured, unchecked): (bool, bool, bool) = sqlx::query_as(
+    let (priced, pictured, unchecked, bookable): (bool, bool, bool, bool) = sqlx::query_as(
         "
 		SELECT l.nightly_price_cents IS NOT NULL,
 		       (SELECT count(*) FROM app.listing_photos p WHERE p.listing_id = l.id) >= $2,
-		       EXISTS (SELECT 1 FROM app.listing_photos p WHERE p.listing_id = l.id AND p.screening <> 'passed')
+		       EXISTS (SELECT 1 FROM app.listing_photos p WHERE p.listing_id = l.id AND p.screening <> 'passed'),
+		       to_jsonb(l) ->> 'booking_url' IS NOT NULL
+		         OR EXISTS (SELECT 1 FROM app.listing_pms_properties m
+		                    WHERE m.listing_id = l.id AND m.provider = ANY($3::text[]))
 		FROM app.listings l WHERE l.id = $1 FOR UPDATE",
     )
     .bind(listing_id)
     .bind(MIN_PUBLISH_PHOTOS)
+    .bind(
+        ProviderName::WITH_CHECKOUT_PAGE
+            .map(|provider| provider.as_str().to_owned())
+            .to_vec(),
+    )
     .fetch_one(connection)
     .await
     .map_err(failed("check price and photos"))?;
@@ -528,6 +538,9 @@ async fn require_price_and_photo(
     }
     if !pictured {
         return Err(Error::PhotoRequired);
+    }
+    if !bookable {
+        return Err(Error::BookingLinkRequired);
     }
     Ok(())
 }
@@ -667,9 +680,10 @@ impl HostListingReader for PostgresListingStore {
     async fn list_for_host(&self, host_id: Uuid) -> Result<Vec<HostListing>, Error> {
         let listed = async {
             let mut tx = db::user_tx(&self.pool, host_id).await?;
-            let rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(
+            let rows: Vec<(Uuid, String, String, String, bool)> = sqlx::query_as(
                 "
-			SELECT id, title, city, status
+			SELECT id, title, city, status,
+			       EXISTS (SELECT 1 FROM app.listing_photos p WHERE p.listing_id = listings.id)
 			FROM app.listings
 			WHERE host_id = $1 AND archived_at IS NULL
 			ORDER BY created_at DESC, id
@@ -685,11 +699,12 @@ impl HostListingReader for PostgresListingStore {
         let rows = listed.await.map_err(failed("list host listings"))?;
         Ok(rows
             .into_iter()
-            .map(|(id, title, city, status)| HostListing {
+            .map(|(id, title, city, status, has_photos)| HostListing {
                 id,
                 title,
                 city,
                 status: status.into(),
+                has_photos,
             })
             .collect())
     }
@@ -713,7 +728,7 @@ impl ListingPublishStore for PostgresListingStore {
         if archived {
             return Err(Error::ListingNotFound);
         }
-        require_price_and_photo(&mut tx, listing_id).await?;
+        require_ready_to_publish(&mut tx, listing_id).await?;
         let updated = sqlx::query(
             "UPDATE app.listings SET status = 'published', published_at = coalesce(published_at, now()), updated_at = now() WHERE id = $1",
         )
@@ -1020,6 +1035,24 @@ impl MediaStore for PostgresListingStore {
         .execute(&mut *tx)
         .await
         .map_err(failed("set minimum nights"))?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn set_booking_url(
+        &self,
+        user_id: Uuid,
+        listing_id: Uuid,
+        booking_url: &str,
+    ) -> Result<(), Error> {
+        let mut tx = db::user_tx(&self.pool, user_id).await?;
+        lock_owned_listing(&mut tx, user_id, listing_id).await?;
+        sqlx::query("UPDATE app.listings SET booking_url = $2, updated_at = now() WHERE id = $1")
+            .bind(listing_id)
+            .bind(booking_url)
+            .execute(&mut *tx)
+            .await
+            .map_err(failed("set booking link"))?;
         tx.commit().await?;
         Ok(())
     }

@@ -138,6 +138,7 @@ async fn booked_dates_show_other_guests_holds_but_not_cancelled_stays() {
                     starts_on: first_day + Days::new(offset),
                     ends_on: first_day + Days::new(offset + 3),
                     expected_total_cents: None,
+                    can_take_payment: false,
                 },
             )
             .await

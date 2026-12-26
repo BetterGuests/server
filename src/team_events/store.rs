@@ -8,11 +8,12 @@ use crate::db;
 
 const EVENTS_SQL: &str = r#"
 WITH feed AS (
-	(SELECT 'booking_requested' AS kind, b.created_at AS at, b.id AS ref_id, l.id AS listing_id,
+	(SELECT 'booking_requested' AS kind, COALESCE(b.requested_at, b.created_at) AS at, b.id AS ref_id, l.id AS listing_id,
 	        l.title, l.city, l.latitude, l.longitude, 0 AS amount_cents, '' AS currency,
 	        b.guest_id, l.host_id, b.status AS detail
 	 FROM app.bookings b JOIN app.listings l ON l.id = b.listing_id
-	 WHERE b.created_at > $1 ORDER BY b.created_at DESC LIMIT $3)
+	 WHERE b.shown_to_host AND COALESCE(b.requested_at, b.created_at) > $1
+	 ORDER BY COALESCE(b.requested_at, b.created_at) DESC LIMIT $3)
 	UNION ALL
 	(SELECT 'booking_cancelled', c.created_at, c.booking_id, l.id,
 	        l.title, l.city, l.latitude, l.longitude, 0, '',

@@ -2,12 +2,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{Days, Utc};
+use chrono::{DateTime, Days, Utc};
 use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::{
-    CheckoutQuote, Error, GuestContacts, GuestScreening, Line, LineKind, Listings,
+    CheckoutListing, CheckoutQuote, Error, GuestContacts, GuestScreening, Line, LineKind, Listings,
     MAX_GUESTS_OF_ONE_KIND, Purpose, Quotes, Stay,
 };
 use crate::bookings::MAX_DAYS_AHEAD;
@@ -65,36 +65,14 @@ impl CheckoutService {
         stay: Stay,
         purpose: Purpose,
     ) -> Result<CheckoutQuote, Error> {
-        validate(&stay)?;
-        let listing = self
-            .listings
-            .listing(guest_id, stay.listing_id)
-            .await?
-            .ok_or(Error::ListingNotFound)?;
-        if listing.host_id == guest_id {
-            return Err(Error::OwnListing);
-        }
-        if !listing.open_for_booking {
-            return Err(Error::ListingPaused);
-        }
+        let listing = open_listing(self.listings.as_ref(), guest_id, &stay).await?;
         let linked = self
             .hospitable_property(stay.listing_id)
             .await
             .map_err(Error::Other)?
             .filter(|linked| linked.host_id == listing.host_id)
             .ok_or(Error::ListingNotFound)?;
-        let today = stays::date_in((self.now)(), &listing.time_zone)?;
-        if stay.starts_on < today {
-            return Err(invalid("starts_on cannot be in the past"));
-        }
-        if today
-            .checked_add_days(Days::new(MAX_DAYS_AHEAD))
-            .is_some_and(|furthest| stay.starts_on > furthest)
-        {
-            return Err(invalid(format!(
-                "starts_on cannot be more than {MAX_DAYS_AHEAD} days ahead"
-            )));
-        }
+        refuse_unbookable_dates(&stay, &listing.time_zone, (self.now)())?;
         let guest = match purpose {
             Purpose::PriceView => GuestDetails::default(),
             Purpose::Reserve => self.cleared_to_reserve(guest_id, &stay).await?,
@@ -128,17 +106,13 @@ impl CheckoutService {
     }
 
     async fn cleared_to_reserve(&self, guest_id: Uuid, stay: &Stay) -> Result<GuestDetails, Error> {
-        self.screening
-            .screen(guest_id, stay.listing_id, stay.starts_on, stay.ends_on)
-            .await
-            .map_err(Error::Screening)?;
-        if self
-            .listings
-            .dates_taken(stay.listing_id, stay.starts_on, stay.ends_on)
-            .await?
-        {
-            return Err(Error::DatesUnavailable);
-        }
+        clear_guest(
+            self.screening.as_ref(),
+            self.listings.as_ref(),
+            guest_id,
+            stay,
+        )
+        .await?;
         Ok(self.guest_details(guest_id).await)
     }
 
@@ -182,6 +156,64 @@ impl CheckoutService {
             outcome => outcome,
         }
     }
+}
+
+pub(super) async fn open_listing(
+    listings: &dyn Listings,
+    guest_id: Uuid,
+    stay: &Stay,
+) -> Result<CheckoutListing, Error> {
+    validate(stay)?;
+    let listing = listings
+        .listing(guest_id, stay.listing_id)
+        .await?
+        .ok_or(Error::ListingNotFound)?;
+    if listing.host_id == guest_id {
+        return Err(Error::OwnListing);
+    }
+    if !listing.open_for_booking {
+        return Err(Error::ListingPaused);
+    }
+    Ok(listing)
+}
+
+pub(super) fn refuse_unbookable_dates(
+    stay: &Stay,
+    time_zone: &str,
+    now: DateTime<Utc>,
+) -> Result<(), Error> {
+    let today = stays::date_in(now, time_zone)?;
+    if stay.starts_on < today {
+        return Err(invalid("starts_on cannot be in the past"));
+    }
+    if today
+        .checked_add_days(Days::new(MAX_DAYS_AHEAD))
+        .is_some_and(|furthest| stay.starts_on > furthest)
+    {
+        return Err(invalid(format!(
+            "starts_on cannot be more than {MAX_DAYS_AHEAD} days ahead"
+        )));
+    }
+    Ok(())
+}
+
+pub(super) async fn clear_guest(
+    screening: &dyn GuestScreening,
+    listings: &dyn Listings,
+    guest_id: Uuid,
+    stay: &Stay,
+) -> Result<(), Error> {
+    screening
+        .screen(guest_id, stay.listing_id, stay.starts_on, stay.ends_on)
+        .await
+        .map_err(Error::Screening)?;
+    if listings
+        .dates_taken(stay.listing_id, stay.starts_on, stay.ends_on)
+        .await?
+    {
+        return Err(Error::DatesUnavailable);
+    }
+    Ok(())
 }
 
 fn invalid(detail: impl Into<String>) -> Error {

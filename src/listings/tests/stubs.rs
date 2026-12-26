@@ -45,6 +45,7 @@ pub fn own_key(listing_id: Uuid) -> String {
 #[derive(Default)]
 pub struct MediaState {
     pub minimum_nights: i64,
+    pub booking_url: String,
     pub setup: Setup,
     pub added: Vec<ListingPhoto>,
     pub price: i64,
@@ -164,6 +165,11 @@ impl MediaStore for MediaStoreStub {
 
     async fn set_minimum_nights(&self, _: Uuid, _: Uuid, nights: i64) -> Result<(), Error> {
         self.state().minimum_nights = nights;
+        Ok(())
+    }
+
+    async fn set_booking_url(&self, _: Uuid, _: Uuid, booking_url: &str) -> Result<(), Error> {
+        self.state().booking_url = booking_url.to_owned();
         Ok(())
     }
 

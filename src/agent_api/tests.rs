@@ -15,6 +15,8 @@ use super::*;
 const LISTING: &str = "123e4567-e89b-12d3-a456-426614174000";
 const METADATA: &str = "https://api.example/.well-known/oauth-protected-resource";
 
+const WEB: &str = "https://stays.example/";
+
 type Hits = Arc<Mutex<Vec<String>>>;
 
 fn upstream(hits: Hits, status: StatusCode, body: &'static str) -> Router {
@@ -42,7 +44,7 @@ fn upstream(hits: Hits, status: StatusCode, body: &'static str) -> Router {
 }
 
 fn server(hits: &Hits) -> Arc<McpServer> {
-    let server = Arc::new(McpServer::new(METADATA, b"k".to_vec()));
+    let server = Arc::new(McpServer::new(METADATA, b"k".to_vec(), WEB));
     server.set_upstream(upstream(
         hits.clone(),
         StatusCode::OK,
@@ -161,7 +163,7 @@ async fn booking_needs_a_confirmed_quote_for_this_guest() {
 async fn an_expired_quote_is_refused() {
     let hits = Hits::default();
     let token = quote_token(&server(&hits), "Bearer a").await;
-    let later = Arc::new(McpServer::with_clock(METADATA, b"k".to_vec(), || {
+    let later = Arc::new(McpServer::with_clock(METADATA, b"k".to_vec(), WEB, || {
         Utc::now() + std::time::Duration::from_secs(16 * 60)
     }));
     later.set_upstream(upstream(hits, StatusCode::OK, "{}"));
@@ -264,7 +266,7 @@ async fn every_tool_is_listed_with_its_security_schemes() {
 async fn tool_calls_carry_the_callers_address_and_report_upstream_failures() {
     let seen: Hits = Hits::default();
     let recorded = seen.clone();
-    let server = Arc::new(McpServer::new(METADATA, Vec::new()));
+    let server = Arc::new(McpServer::new(METADATA, Vec::new(), WEB));
     server.set_upstream(Router::new().fallback(move |request: Request| {
         let recorded = recorded.clone();
         async move {
@@ -307,7 +309,7 @@ async fn tool_calls_carry_the_callers_address_and_report_upstream_failures() {
 
 #[tokio::test]
 async fn an_upstream_401_asks_the_agent_to_sign_in() {
-    let server = Arc::new(McpServer::new(METADATA, b"k".to_vec()));
+    let server = Arc::new(McpServer::new(METADATA, b"k".to_vec(), WEB));
     let without_upstream = call(&server, "", "search_stays", "{}").await;
     assert!(without_upstream.body.contains("service unavailable"));
     server.set_upstream(upstream(Hits::default(), StatusCode::UNAUTHORIZED, ""));
@@ -319,7 +321,7 @@ async fn an_upstream_401_asks_the_agent_to_sign_in() {
 #[tokio::test]
 async fn tool_calls_are_marked_for_the_api() {
     let marked = Arc::new(Mutex::new(false));
-    let server = Arc::new(McpServer::new(METADATA, b"k".to_vec()));
+    let server = Arc::new(McpServer::new(METADATA, b"k".to_vec(), WEB));
     let seen = marked.clone();
     server.set_upstream(Router::new().fallback(move |request: Request| {
         let seen = seen.clone();
@@ -333,4 +335,30 @@ async fn tool_calls_are_marked_for_the_api() {
     }));
     call(&server, "Bearer a", "list_my_bookings", "{}").await;
     assert!(*marked.lock().unwrap());
+}
+
+#[tokio::test]
+async fn a_paid_place_is_booked_on_the_website() {
+    let hits = Hits::default();
+    let server = server(&hits);
+    let token = quote_token(&server, "Bearer a").await;
+    server.set_upstream(upstream(
+        hits.clone(),
+        StatusCode::CONFLICT,
+        r#"{"error":"Update the app to book this place","code":"app_update_needed"}"#,
+    ));
+    let out = book(&server, "Bearer a", &token, 20000, true).await;
+    assert!(
+        out.contains(&format!("https://stays.example/stays/{LISTING}")),
+        "{out}"
+    );
+    assert!(!out.contains("Update the app"), "{out}");
+
+    server.set_upstream(upstream(
+        hits,
+        StatusCode::CONFLICT,
+        r#"{"error":"those dates are taken"}"#,
+    ));
+    let out = book(&server, "Bearer a", &token, 20000, true).await;
+    assert!(out.contains("those dates are taken"), "{out}");
 }

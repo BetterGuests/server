@@ -572,3 +572,188 @@ async fn an_earlier_listing_is_not_linked_when_its_name_and_city_are_shared() {
     );
     assert!(writer.created().is_empty());
 }
+
+#[tokio::test]
+async fn a_photo_that_is_busy_the_first_time_is_tried_again() {
+    let mut property = complete_property("1", "Pine cabin");
+    property.photo_urls = vec!["https://photos.test/busy".to_owned()];
+    let writer = Arc::new(WriterStub::default());
+    let (service, work) = service_with(vec![property], vec![], &writer);
+
+    import(&service, &chosen(&["1"])).await.unwrap();
+    run(&work).await;
+
+    assert_eq!(*writer.photos.lock().unwrap(), ["https://photos.test/busy"]);
+}
+
+#[test]
+fn only_failures_that_can_pass_are_tried_again() {
+    for status in [408, 429, 500, 503] {
+        assert!(PhotoError::Status(status).is_temporary(), "{status}");
+    }
+    for status in [401, 403, 404] {
+        assert!(!PhotoError::Status(status).is_temporary(), "{status}");
+    }
+    assert!(!PhotoError::Size.is_temporary());
+    assert!(listings::Error::PhotoCheckFailed("slow".into()).is_temporary());
+    assert!(!listings::Error::UploadsDisabled.is_temporary());
+    assert!(!listings::Error::DuplicatePhoto.is_temporary());
+}
+
+fn draft_listing(title: &str) -> HostListing {
+    HostListing {
+        status: listings::ListingStatus::DRAFT,
+        ..owned_listing(title)
+    }
+}
+
+#[tokio::test]
+async fn a_draft_left_without_photos_gets_them_when_its_places_are_found_again() {
+    let writer = Arc::new(WriterStub::default());
+    let (service, work) = service_with(
+        vec![complete_property("1", "Pine cabin")],
+        vec![draft_listing("pine cabin")],
+        &writer,
+    );
+
+    preview(&service).await;
+    preview(&service).await;
+    assert_eq!(work.lock().unwrap().len(), 1);
+    run(&work).await;
+
+    assert!(writer.created().is_empty());
+    assert_eq!(
+        *writer.photos.lock().unwrap(),
+        ["https://photos.test/a", "https://photos.test/c"]
+    );
+    preview(&service).await;
+    assert_eq!(work.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn importing_a_draft_left_without_photos_brings_them_in() {
+    let writer = Arc::new(WriterStub::default());
+    let (service, work) = service_with(
+        vec![complete_property("1", "Pine cabin")],
+        vec![draft_listing("pine cabin")],
+        &writer,
+    );
+
+    let outcomes = import(&service, &chosen(&["1"])).await.unwrap();
+    run(&work).await;
+
+    assert_eq!(outcomes[0].state, State::AlreadyAdded);
+    assert_eq!(outcomes[0].photos_queued, 3);
+    assert_eq!(writer.photos.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn places_with_photos_or_already_live_are_left_alone() {
+    let with_photos = HostListing {
+        has_photos: true,
+        ..draft_listing("pine cabin")
+    };
+    let live = HostListing {
+        status: listings::ListingStatus::PUBLISHED,
+        ..draft_listing("pine cabin")
+    };
+    for owned in [with_photos, live] {
+        let writer = Arc::new(WriterStub::default());
+        let (service, work) = service_with(
+            vec![complete_property("1", "Pine cabin")],
+            vec![owned],
+            &writer,
+        );
+        preview(&service).await;
+        import(&service, &chosen(&["1"])).await.unwrap();
+        assert!(work.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_host_can_follow_their_photos_and_nobody_elses() {
+    let writer = Arc::new(WriterStub::default());
+    let (service, work) = service_with(vec![complete_property("1", "Pine cabin")], vec![], &writer);
+    let host = Uuid::new_v4();
+
+    let outcomes = service
+        .import(
+            host,
+            &ProviderName::LODGIFY,
+            &secret("key"),
+            &chosen(&["1"]),
+        )
+        .await
+        .unwrap();
+    let waiting = PhotoProgress {
+        listing_id: outcomes[0].listing_id.unwrap(),
+        total: 3,
+        saved: 0,
+        done: false,
+    };
+    assert_eq!(service.photo_progress(host), [waiting]);
+    assert!(service.photo_progress(Uuid::new_v4()).is_empty());
+    run(&work).await;
+
+    assert_eq!(
+        service.photo_progress(host),
+        [PhotoProgress {
+            saved: 2,
+            done: true,
+            ..waiting
+        }]
+    );
+}
+
+#[tokio::test]
+async fn abandoned_photo_copying_is_reported_as_over() {
+    let writer = Arc::new(WriterStub::default());
+    let (service, work) = service_with(vec![complete_property("1", "Pine cabin")], vec![], &writer);
+    let host = Uuid::new_v4();
+
+    service
+        .import(
+            host,
+            &ProviderName::LODGIFY,
+            &secret("key"),
+            &chosen(&["1"]),
+        )
+        .await
+        .unwrap();
+    work.lock().unwrap().clear();
+
+    let progress = service.photo_progress(host);
+    assert!(progress[0].done);
+    assert_eq!(progress[0].saved, 0);
+}
+
+#[tokio::test]
+async fn an_imported_place_is_published_once_its_photos_are_in() {
+    let writer = Arc::new(WriterStub::default());
+    let (service, work) = service_with(vec![complete_property("1", "Pine cabin")], vec![], &writer);
+
+    let outcomes = import(&service, &chosen(&["1"])).await.unwrap();
+    assert!(writer.published.lock().unwrap().is_empty());
+    run(&work).await;
+
+    assert_eq!(
+        *writer.published.lock().unwrap(),
+        [(outcomes[0].listing_id.unwrap(), 2)]
+    );
+}
+
+#[tokio::test]
+async fn looking_for_places_never_publishes_one() {
+    let writer = Arc::new(WriterStub::default());
+    let (service, work) = service_with(
+        vec![complete_property("1", "Pine cabin")],
+        vec![draft_listing("pine cabin")],
+        &writer,
+    );
+
+    preview(&service).await;
+    run(&work).await;
+
+    assert_eq!(writer.photos.lock().unwrap().len(), 2);
+    assert!(writer.published.lock().unwrap().is_empty());
+}

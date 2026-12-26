@@ -311,6 +311,9 @@ pub async fn create_listing(State(api): Api, user: MaybeUser, body: Body) -> Res
         Err(error) if error.is_invalid_listing() => {
             failure(StatusCode::BAD_REQUEST, &error.to_string())
         }
+        Err(error @ Error::CardRequired) => {
+            failure(StatusCode::FORBIDDEN, &error.to_string())
+        }
         Err(error) => {
             tracing::error!(%error, "create listing");
             failure(
@@ -344,6 +347,7 @@ pub async fn publish_listing(State(api): Api, user: MaybeUser, Path(params): Par
         Error::ListingNotFound => StatusCode::NOT_FOUND,
         Error::NotListingOwner
         | Error::VerificationRequired
+        | Error::BookingLinkRequired
         | Error::PriceRequired
         | Error::PhotoRequired
         | Error::CardRequired => StatusCode::FORBIDDEN,
@@ -596,7 +600,8 @@ fn media_error_status(error: &Error) -> StatusCode {
         | Error::InvalidListing(_)
         | Error::ListingContact
         | Error::PhotoOrderMismatch
-        | Error::InvalidMinimumNights => StatusCode::BAD_REQUEST,
+        | Error::InvalidMinimumNights
+        | Error::InvalidBookingLink => StatusCode::BAD_REQUEST,
         Error::PhotoNotAllowed(_) | Error::PhotoTooLargeToCheck | Error::DuplicatePhoto => {
             StatusCode::UNPROCESSABLE_ENTITY
         }
@@ -691,6 +696,13 @@ struct PriceRequest {
 struct MinimumNightsRequest {
     #[serde(deserialize_with = "web::null_as_default")]
     minimum_nights: i64,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct BookingLinkRequest {
+    #[serde(deserialize_with = "web::null_as_default")]
+    booking_url: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -805,6 +817,20 @@ pub async fn set_minimum_nights(
     let setup = media
         .manager
         .set_minimum_nights(media.host_id, media.listing_id, request.minimum_nights)
+        .await;
+    media_result(StatusCode::OK, setup)
+}
+
+pub async fn set_booking_link(
+    State(api): Api,
+    user: MaybeUser,
+    Path(params): Params,
+    body: Body,
+) -> Response {
+    let (media, request): (_, BookingLinkRequest) = media_input!(api, user, params, body);
+    let setup = media
+        .manager
+        .set_booking_url(media.host_id, media.listing_id, &request.booking_url)
         .await;
     media_result(StatusCode::OK, setup)
 }

@@ -111,6 +111,7 @@ async fn synced_dates_block_bookings_and_our_bookings_are_exported() {
                     starts_on: date(from),
                     ends_on: date(to),
                     expected_total_cents: None,
+                    can_take_payment: false,
                 },
             )
             .await
@@ -209,6 +210,7 @@ async fn synced_dates_block_bookings_and_our_bookings_are_exported() {
                 starts_on: date(30),
                 ends_on: date(32),
                 expected_total_cents: None,
+                can_take_payment: false,
             },
         )
         .await;

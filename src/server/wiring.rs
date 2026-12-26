@@ -25,12 +25,16 @@ use crate::calendars::{self, CalendarService, PostgresCalendarStore};
 use crate::cancellations::{CancellationService, PostgresCancellationStore};
 use crate::compliance::{ComplianceService, PostgresComplianceStore};
 use crate::destinations::{self, DestinationService, PostgresDestinationStore};
-use crate::direct_checkout::{self, CheckoutService, PostgresCheckoutStore};
+use crate::direct_checkout::{
+    self, BookingLinkService, CheckoutService, PostgresCheckoutStore,
+};
 use crate::email::{self, ResendClient};
 use crate::feedback::{FeedbackService, PostgresFeedbackStore};
+use crate::guest_payments;
 use crate::guest_tier::{GuestTierService, PostgresGuestTierStore};
 use crate::host_billing;
 use crate::host_discounts::{HostDiscountService, PostgresHostDiscountStore};
+use crate::host_payouts;
 use crate::identity_proxy;
 use crate::listings::{
     self, ListingApi, ListingService, PostgresListingStore, PublicListingService, PurgeJob,
@@ -58,11 +62,13 @@ use crate::review_digest::{self, ReviewDigestService};
 use crate::reviews::{PostgresReviewStore, ReviewApi, ReviewService};
 use crate::screening::{self, ScreeningService};
 use crate::search_assist::{self, SearchAssistService};
+use crate::stay_payouts;
 use crate::stays::{PostgresStayStore, StayService};
+use crate::stripe_api;
 use crate::team_events::{PostgresTeamEventsStore, TeamEventsService};
 use crate::test_skip::Shortcuts;
 use crate::third_party_integrations::pms::{self, PmsApi};
-use crate::third_party_integrations::{channex, talus};
+use crate::third_party_integrations::repull;
 use crate::time_zones::TimeZoneService;
 use crate::trust;
 use crate::user_map::{ClerkDirectory, UserMapService};
@@ -81,12 +87,16 @@ const MINIMUM_AGENT_SECRET_BYTES: usize = 32;
 
 pub struct RouteJobs {
     pub host_billing: Arc<host_billing::Service>,
+    pub host_payouts: Arc<host_payouts::Service>,
+    pub guest_payments: Arc<guest_payments::Service>,
+    pub stay_payouts: Arc<stay_payouts::Service>,
     pub boosts: Arc<boosts::Service>,
     pub trip_updates: Arc<JourneyService>,
     pub calendar_sync: Arc<CalendarService>,
+    pub repull_sync: Option<Arc<repull::Syncer>>,
+    pub repull_sends: Option<Arc<repull::Sender>>,
     pub account_deletion: Arc<AccountDeletionService>,
     pub listing_purge: Arc<PurgeJob>,
-    pub channel_feed: Option<Arc<channex::ChannelService>>,
 }
 
 fn photo_storage(lookup: Lookup<'_>) -> anyhow::Result<Option<Arc<dyn object_store::Store>>> {
@@ -191,12 +201,14 @@ fn agent_sign_in(lookup: Lookup<'_>, pool: &PgPool) -> anyhow::Result<Option<Age
         access: AgentAccess {
             oauth,
             secret: secret.into_bytes(),
+            web_url,
         },
     }))
 }
 
 struct PropertySystems {
     api: PmsApi,
+    importer: Arc<pms::ImportService>,
     host_tokens: Arc<dyn pms::HostTokens>,
     hospitable_quotes: Option<Arc<dyn pms::Quoter>>,
 }
@@ -207,7 +219,8 @@ fn property_import(
     listing_service: Arc<ListingService>,
     connections: Arc<pms::PostgresConnectionStore>,
 ) -> anyhow::Result<PropertySystems> {
-    let apps = pms::apps_from_lookup(lookup)?;
+    let mut apps = pms::apps_from_lookup(lookup)?;
+    apps.retain(|app| app.provider.gives_checkout_page());
     let sign_ins = Arc::new(pms::SignInService::new(&apps).with_vault(connections.clone()));
     let personal = match lookup("PMS_TOKEN_KEY").trim() {
         "" => None,
@@ -227,14 +240,6 @@ fn property_import(
                 .then(|| token_source.clone() as Arc<dyn pms::Quoter>)
         });
     let mut sources: HashMap<pms::ProviderName, Arc<dyn pms::Source>> = HashMap::new();
-    sources.insert(
-        pms::ProviderName::LODGIFY,
-        Arc::new(pms::LodgifySource::new()),
-    );
-    sources.insert(
-        pms::ProviderName::HOSTAWAY,
-        Arc::new(pms::HostawaySource::new()),
-    );
     for app in &apps {
         if let Some(source) = &app.source {
             sources.insert(app.provider.clone(), source.clone());
@@ -254,7 +259,8 @@ fn property_import(
     if let Some(personal) = &personal {
         importer = importer.with_personal_tokens(personal.clone());
     }
-    let mut api = PmsApi::new(Arc::new(importer))
+    let importer = Arc::new(importer);
+    let mut api = PmsApi::new(importer.clone())
         .with_sign_ins(sign_ins.clone())
         .with_connection_check(connections.clone())
         .with_connection_book(connections);
@@ -263,6 +269,7 @@ fn property_import(
     }
     Ok(PropertySystems {
         api,
+        importer,
         host_tokens: Arc::new(pms::EitherTokens { personal, sign_ins }),
         hospitable_quotes,
     })
@@ -476,6 +483,41 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         Arc::new(PostgresHostDiscountStore::new(pool.clone())),
         guest_tiers.clone(),
     ));
+    let payout_store = host_payouts::PostgresStore::new(pool.clone());
+    let stripe_client = stripe_api::Client::new(stripe_key.clone());
+    let payments_switch = host_payouts::GuestPayments::from_lookup(lookup, &stripe_key);
+    let host_payouts = Arc::new(host_payouts::Service::new(
+        payout_store.clone(),
+        host_payouts::StripeGateway::new(&stripe_client),
+        Arc::new(AccountContacts {
+            accounts: account_store.clone(),
+            clerk: clerk.clone(),
+        }),
+        payments_switch.clone(),
+        &lookup("APP_WEB_URL"),
+    ));
+    let guest_payments = Arc::new(guest_payments::Service::new(
+        guest_payments::PostgresStore::new(pool.clone()),
+        guest_payments::StripeGateway::new(&stripe_client, &lookup("APP_WEB_URL")),
+        payments_switch.clone(),
+        trip_publisher.clone(),
+        stripe_api::is_test_key(&stripe_key),
+    ));
+    let stay_payouts = Arc::new(stay_payouts::Service::new(
+        stay_payouts::PostgresStore::new(pool.clone()),
+        stay_payouts::StripeGateway::new(&stripe_client),
+        payments_switch,
+        host_payouts.clone(),
+        stripe_api::is_test_key(&stripe_key),
+    ));
+    let stripe_events = host_payouts::EventReceiver::new(
+        payout_store,
+        host_payouts::signing_secrets(lookup),
+        !stripe_api::is_test_key(&stripe_key),
+    )
+    .with_handler(host_payouts.clone())
+    .with_handler(guest_payments.clone())
+    .with_handler(stay_payouts.clone());
     let host_billing_service = host_billing::Service::new(
         Arc::new(host_billing::PostgresStore::new(pool.clone())),
         Arc::new(host_billing::StripeGateway::new(stripe_key)),
@@ -502,13 +544,38 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         photo_storage(lookup).map_err(|error| anyhow!("photo storage configuration: {error:#}"))?;
     let listing_photos = storage.clone().map(listings::listing_objects_from);
 
+    let repull = repull::Link::from_lookup(lookup, pool).map(Arc::new);
+    let repull_sync = repull.clone().map(|link| {
+        let prices = Arc::new(PostgresPricingStore::new(pool.clone()));
+        Arc::new(repull::Syncer::new(link, prices))
+    });
+    let repull_sends = repull
+        .clone()
+        .zip(repull_sync.clone())
+        .map(|(link, syncer)| {
+            let contacts = AccountContacts {
+                accounts: account_store.clone(),
+                clerk: clerk.clone(),
+            };
+            Arc::new(repull::Sender::new(link, syncer, Arc::new(contacts)))
+        });
+    let repull_events = repull
+        .clone()
+        .zip(repull_sync.clone())
+        .and_then(|(link, syncer)| repull::EventReceiver::new(link, syncer))
+        .map(Arc::new);
+
     let mut cancellations = CancellationService::new(
         Arc::new(PostgresCancellationStore::new(pool.clone())),
         trip_publisher.clone(),
     )
-    .with_host_fees(host_billing.clone());
+    .with_host_fees(host_billing.clone())
+    .with_guest_payments(guest_payments.clone());
     if let Some(photos) = &listing_photos {
         cancellations = cancellations.with_listing_photos(photos.clone());
+    }
+    if let Some(sends) = &repull_sends {
+        cancellations = cancellations.with_booking_system(sends.clone());
     }
     let cancellations = Arc::new(cancellations);
     journey.with_upkeep(cancellations.clone());
@@ -539,6 +606,18 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         pms_connections.clone(),
     )
     .map_err(|error| anyhow!("property system configuration: {error:#}"))?;
+    let repull_connect = repull
+        .clone()
+        .zip(repull_sync.clone())
+        .and_then(|(link, syncer)| {
+            repull::ConnectService::new(
+                link,
+                syncer,
+                property_systems.importer.clone(),
+                &lookup("APP_WEB_URL"),
+            )
+        })
+        .map(Arc::new);
 
     let calendar_service = Arc::new(CalendarService::new(
         Arc::new(PostgresCalendarStore::new(pool.clone())),
@@ -552,6 +631,8 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         .with_guest_tiers(guest_tiers)
         .with_details(booking_store)
         .with_host_fees(Arc::new(BookingHostFees(host_billing_service)))
+        .with_guest_payments(guest_payments.clone())
+        .with_property_systems(pms_connections.clone())
         .with_publisher(trip_publisher)
         .with_bans(ban_store.clone())
         .with_calendars(calendar_service.clone());
@@ -563,7 +644,14 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
             .with_gate(trust.clone())
             .with_link_check(trust.clone());
     }
+    if let Some(sends) = &repull_sends {
+        booking_service = booking_service.with_booking_system(sends.clone());
+    }
     let booking_service = Arc::new(booking_service);
+    let booking_links = Arc::new(BookingLinkService::new(
+        Arc::new(PostgresCheckoutStore::new(pool.clone())),
+        booking_service.clone(),
+    ));
     let direct_checkout = direct_checkout(
         pool,
         &property_systems,
@@ -629,7 +717,8 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         .with_featured(public_listings.clone())
         .with_search(public_listings, destinations.clone(), destinations.clone());
     let mut pricing = PricingService::new(Arc::new(PostgresPricingStore::new(pool.clone())))
-        .with_discounts(guest_discounts.clone());
+        .with_discounts(guest_discounts.clone())
+        .with_guest_payments(guest_payments.clone());
     if let Some(checkout) = &direct_checkout {
         pricing = pricing.with_direct_checkout(checkout.clone());
     }
@@ -662,6 +751,7 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
             .with_reader(booking_service.clone())
             .with_responder(booking_service),
     ));
+    deps.booking_links = Some(booking_links);
     deps.direct_checkout =
         direct_checkout.map(|checkout| checkout as Arc<dyn direct_checkout::Quotes>);
     deps.messages = Some(Arc::new(MessageApi::from_service(message_service)));
@@ -705,6 +795,9 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     deps.calendars = Some(calendar_service.clone());
     deps.pms = Some(Arc::new(property_systems.api));
     deps.host_billing = Some(host_billing.clone());
+    deps.host_payouts = Some(host_payouts.clone());
+    deps.stay_payouts = Some(stay_payouts.clone());
+    deps.stripe_events = Some(Arc::new(stripe_events));
     deps.boosts = Some(boosts.clone());
     deps.feedback = Some(feedback);
     deps.wishlists = Some(Arc::new(WishlistService::new(Arc::new(
@@ -713,6 +806,9 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     deps.airbnb_prices = Some(Arc::new(airbnb_prices::Service::new(Arc::new(
         airbnb_prices::PostgresStore::new(pool.clone()),
     ))));
+    deps.repull = repull;
+    deps.repull_events = repull_events;
+    deps.repull_connect = repull_connect;
     deps.shortcuts = shortcuts;
     deps.bans = Some(Arc::new(BanService::new(
         ban_store,
@@ -728,70 +824,20 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         ))),
     )));
 
-    let payments_contacts = AccountContacts {
-        accounts: account_store.clone(),
-        clerk: clerk.clone(),
-    };
-    deps.payments = payments(lookup, pool, payments_contacts)?;
-    let channel_feed = channels(lookup, pool)?;
-    deps.channels = channel_feed
-        .clone()
-        .map(|service| Arc::new(channex::ChannelApi { service }));
-
     let jobs = RouteJobs {
         host_billing,
+        host_payouts,
+        guest_payments,
+        stay_payouts,
         boosts,
         trip_updates: journey,
         calendar_sync: calendar_service,
+        repull_sync,
+        repull_sends,
         account_deletion,
         listing_purge,
-        channel_feed,
     };
     Ok((deps, jobs))
-}
-
-fn payments(
-    lookup: Lookup<'_>,
-    pool: &PgPool,
-    contacts: AccountContacts,
-) -> anyhow::Result<Option<Arc<talus::TalusApi>>> {
-    let Some(settings) = talus::settings_from_lookup(lookup)
-        .map_err(|error| anyhow!("payments configuration: {error}"))?
-    else {
-        tracing::warn!("Host payments are off: TALUS_ACCOUNT_ID is not set");
-        return Ok(None);
-    };
-    let service = talus::PaymentsService::new(
-        Arc::new(talus::TalusClient::new(
-            &settings.address,
-            settings.credentials,
-        )),
-        Arc::new(talus::PostgresMerchantStore::new(pool.clone())),
-        Arc::new(contacts),
-        &settings.webhook_secret,
-        &lookup("APP_WEB_URL"),
-    );
-    Ok(Some(Arc::new(talus::TalusApi { service })))
-}
-
-fn channels(
-    lookup: Lookup<'_>,
-    pool: &PgPool,
-) -> anyhow::Result<Option<Arc<channex::ChannelService>>> {
-    let Some(settings) = channex::settings_from_lookup(lookup)
-        .map_err(|error| anyhow!("channel manager configuration: {error}"))?
-    else {
-        tracing::warn!("Listing on other sites is off: CHANNEX_API_KEY is not set");
-        return Ok(None);
-    };
-    Ok(Some(Arc::new(channex::ChannelService::new(
-        Arc::new(channex::ChannexClient::new(
-            &settings.address,
-            &settings.api_key,
-        )),
-        Arc::new(channex::PostgresChannelStore::new(pool.clone())),
-        &settings.webhook_secret,
-    ))))
 }
 
 pub fn redaction(pool: &PgPool) -> anyhow::Result<RedactionService> {

@@ -86,6 +86,7 @@ fn phoenix_record() -> Record {
         },
         checked_in_at: None,
         checked_out_at: None,
+        payment_due: false,
         arrival: Some(ArrivalDetails {
             entry_instructions: "Blue door".into(),
             entry_code: "4821".into(),
@@ -135,6 +136,21 @@ async fn only_a_booked_guest_and_the_host_see_the_street_address() {
             .await
             .unwrap();
         assert_eq!(view.address.is_some(), visible, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_guest_who_has_not_paid_sees_no_address_or_entry_code() {
+    for status in [STATUS_CONFIRMED, STATUS_COMPLETED] {
+        let mut record = phoenix_record();
+        record.status = status.into();
+        record.payment_due = true;
+        let (guest, host) = (record.guest_id, record.host_id);
+        let service = service_at(&stub(record), check_in_utc());
+        let seen = service.stay(guest, Uuid::new_v4()).await.unwrap();
+        assert_eq!((seen.address, seen.arrival), (None, None), "{status}");
+        let own = service.stay(host, Uuid::new_v4()).await.unwrap();
+        assert!(own.address.is_some() && own.arrival.is_some(), "{status}");
     }
 }
 
@@ -317,6 +333,23 @@ async fn check_in_and_out() {
     let view = service.check_out(guest, booking).await.unwrap();
     assert_eq!(view.phase, Phase::CheckedOut);
     assert_eq!(*store.completed.lock().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn a_guest_cannot_check_in_until_the_payment_is_paid() {
+    let mut record = phoenix_record();
+    record.payment_due = true;
+    let (guest, booking) = (record.guest_id, record.booking_id);
+    let store = stub(record);
+    let service = service_at(&store, check_in_utc() + TimeDelta::minutes(1));
+    assert!(!service.stay(guest, booking).await.unwrap().can_check_in);
+    assert!(matches!(
+        service.check_in(guest, booking).await,
+        Err(Error::CheckInClosed)
+    ));
+    store.record.lock().unwrap().payment_due = false;
+    let view = service.check_in(guest, booking).await.unwrap();
+    assert_eq!(view.phase, Phase::CheckedIn);
 }
 
 #[tokio::test]

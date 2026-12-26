@@ -29,6 +29,7 @@ use crate::direct_checkout;
 use crate::feedback::{self, FeedbackService};
 use crate::host_billing;
 use crate::host_discounts;
+use crate::host_payouts;
 use crate::identity_proxy;
 use crate::listings::{self, ListingApi};
 use crate::manual_id::{self, ManualIdService};
@@ -42,11 +43,12 @@ use crate::realtime::{self, RealtimeHandler};
 use crate::reports::{self, ReportApi};
 use crate::reviews::{self, ReviewApi};
 use crate::search_assist;
+use crate::stay_payouts;
 use crate::stays::{self, StayService};
 use crate::team_events::{self, TeamEventsService};
 use crate::test_skip::{self, Shortcuts};
 use crate::third_party_integrations::pms::{self, PmsApi};
-use crate::third_party_integrations::{channex, talus};
+use crate::third_party_integrations::repull;
 use crate::trust;
 use crate::verification::{self, VerificationHttp};
 use crate::waitlist::{self, WaitlistService};
@@ -58,6 +60,7 @@ pub type Wrapper = Arc<dyn Fn(MethodRouter) -> MethodRouter + Send + Sync>;
 pub struct AgentAccess {
     pub oauth: Arc<OAuthServer>,
     pub secret: Vec<u8>,
+    pub web_url: String,
 }
 
 pub struct RouteDeps {
@@ -74,6 +77,7 @@ pub struct RouteDeps {
     pub reviews: Option<Arc<ReviewApi>>,
     pub bookings: Option<Arc<BookingApi>>,
     pub direct_checkout: Option<Arc<dyn direct_checkout::Quotes>>,
+    pub booking_links: Option<Arc<dyn direct_checkout::BookingLinks>>,
     pub verification: Option<Arc<VerificationHttp>>,
     pub identity: Option<Arc<identity_proxy::HttpHandler>>,
     pub trust: Option<Arc<trust::Service>>,
@@ -97,14 +101,18 @@ pub struct RouteDeps {
     pub bans: Option<Arc<BanService>>,
     pub manual_id: Option<Arc<ManualIdService>>,
     pub pms: Option<Arc<PmsApi>>,
-    pub payments: Option<Arc<talus::TalusApi>>,
-    pub channels: Option<Arc<channex::ChannelApi>>,
     pub host_billing: Option<Arc<host_billing::Service>>,
+    pub host_payouts: Option<Arc<host_payouts::Service>>,
+    pub stay_payouts: Option<Arc<stay_payouts::Service>>,
+    pub stripe_events: Option<Arc<host_payouts::EventReceiver>>,
     pub boosts: Option<Arc<boosts::Service>>,
     pub calendars: Option<Arc<dyn calendars::Manager>>,
     pub search_assist: Option<Arc<dyn search_assist::Interpreter>>,
     pub wishlists: Option<Arc<dyn wishlists::Shelf>>,
     pub airbnb_prices: Option<Arc<airbnb_prices::Service>>,
+    pub repull: Option<Arc<repull::Link>>,
+    pub repull_events: Option<Arc<repull::EventReceiver>>,
+    pub repull_connect: Option<Arc<repull::ConnectService>>,
 }
 
 impl RouteDeps {
@@ -123,6 +131,7 @@ impl RouteDeps {
             reviews: None,
             bookings: None,
             direct_checkout: None,
+            booking_links: None,
             verification: None,
             identity: None,
             trust: None,
@@ -146,14 +155,18 @@ impl RouteDeps {
             bans: None,
             manual_id: None,
             pms: None,
-            payments: None,
-            channels: None,
             host_billing: None,
+            host_payouts: None,
+            stay_payouts: None,
+            stripe_events: None,
             boosts: None,
             calendars: None,
             search_assist: None,
             wishlists: None,
             airbnb_prices: None,
+            repull: None,
+            repull_events: None,
+            repull_connect: None,
         }
     }
 
@@ -215,7 +228,8 @@ pub fn tables(deps: &RouteDeps) -> Tables {
     public.handle("GET /ready", any(ready).with_state(deps.database.clone()));
     mount_verification(deps, &mut public);
     mount_public(deps, &mut public);
-    mount_webhooks(deps, &mut public);
+    mount_stripe_events(deps, &mut public);
+    mount_repull_events(deps, &mut public);
     let signed_in = deps.authenticate.as_ref().map(|authenticate| {
         let api = authenticated_api(deps);
         public.handle(
@@ -275,6 +289,7 @@ fn mount_agent_access(deps: &RouteDeps, mux: &mut Mux) -> Option<Arc<McpServer>>
     let agent = Arc::new(McpServer::new(
         access.oauth.resource_metadata_url(),
         access.secret.clone(),
+        &access.web_url,
     ));
     mux.handle(
         "/mcp",
@@ -408,6 +423,24 @@ fn mount_public(deps: &RouteDeps, mux: &mut Mux) {
     }
 }
 
+fn mount_stripe_events(deps: &RouteDeps, mux: &mut Mux) {
+    if deps.stripe_events.is_some() {
+        mux.handle(
+            "POST /webhooks/stripe",
+            call(host_payouts::webhook, &deps.stripe_events),
+        );
+    }
+}
+
+fn mount_repull_events(deps: &RouteDeps, mux: &mut Mux) {
+    if deps.repull_events.is_some() {
+        mux.handle(
+            "POST /webhooks/repull",
+            call(repull::webhook, &deps.repull_events),
+        );
+    }
+}
+
 fn authenticated_api(deps: &RouteDeps) -> Mux {
     let mut api = Mux::new();
     mount_agent_consent(deps, &mut api);
@@ -416,7 +449,6 @@ fn authenticated_api(deps: &RouteDeps) -> Mux {
     mount_identity(deps, &mut api);
     mount_trust(deps, &mut api);
     mount_property_import(deps, &mut api);
-    mount_own_pms(deps, &mut api);
     mount_hosting(deps, &mut api);
     mount_listing_management(deps, &mut api);
     mount_reviews_and_stays(deps, &mut api);
@@ -646,9 +678,34 @@ fn mount_property_import(deps: &RouteDeps, api: &mut Mux) {
         "POST /api/v1/hosting/pms/import",
         per_account(PMS_IMPORT, deps.adult(call(pms::import_properties, pms))),
     );
+    let connect = &deps.repull_connect;
+    if connect.is_some() {
+        api.handle(
+            "GET /api/v1/hosting/pms/repull/providers",
+            call(repull::connect_providers, connect),
+        );
+        api.handle(
+            "POST /api/v1/hosting/pms/repull/start",
+            per_account(
+                PMS_SIGN_IN,
+                deps.adult(call(repull::start_connect, connect)),
+            ),
+        );
+        api.handle(
+            "POST /api/v1/hosting/pms/repull/finish",
+            per_account(
+                PMS_IMPORT,
+                deps.adult(call(repull::finish_connect, connect)),
+            ),
+        );
+    }
     api.handle(
         "DELETE /api/v1/hosting/pms/tokens/{provider}",
         per_account(PMS_SIGN_IN, call(pms::forget_token, pms)),
+    );
+    api.handle(
+        "GET /api/v1/hosting/pms/photos",
+        call(pms::photo_progress, pms),
     );
     api.handle(
         "GET /api/v1/hosting/pms/connections",
@@ -658,63 +715,6 @@ fn mount_property_import(deps: &RouteDeps, api: &mut Mux) {
         "DELETE /api/v1/hosting/pms/connections/{provider}",
         per_account(PMS_SIGN_IN, call(pms::disconnect, pms)),
     );
-}
-
-fn mount_own_pms(deps: &RouteDeps, api: &mut Mux) {
-    let payments = &deps.payments;
-    if payments.is_some() {
-        api.handle(
-            "GET /api/v1/hosting/payments",
-            call(talus::payments_status, payments),
-        );
-        api.handle(
-            "GET /api/v1/hosting/payments/application",
-            call(talus::application, payments),
-        );
-        api.handle(
-            "PUT /api/v1/hosting/payments/application",
-            per_account(
-                ACCOUNT_WRITES,
-                deps.adult(call(talus::save_application, payments)),
-            ),
-        );
-        api.handle(
-            "POST /api/v1/hosting/payments/onboarding",
-            per_account(
-                ACCOUNT_WRITES,
-                deps.adult(call(talus::start_onboarding, payments)),
-            ),
-        );
-    }
-    let channels = &deps.channels;
-    if channels.is_some() {
-        api.handle(
-            "GET /api/v1/hosting/listings/{listing_id}/channels",
-            call(channex::channel_status, channels),
-        );
-        api.handle(
-            "POST /api/v1/hosting/listings/{listing_id}/channels",
-            per_account(
-                ACCOUNT_WRITES,
-                deps.adult(call(channex::connect_listing, channels)),
-            ),
-        );
-    }
-}
-
-fn mount_webhooks(deps: &RouteDeps, mux: &mut Mux) {
-    if deps.payments.is_some() {
-        mux.handle(
-            "POST /api/v1/webhooks/talus",
-            call(talus::webhook, &deps.payments),
-        );
-    }
-    if deps.channels.is_some() {
-        mux.handle(
-            "POST /api/v1/webhooks/channex",
-            call(channex::webhook, &deps.channels),
-        );
-    }
 }
 
 fn mount_hosting(deps: &RouteDeps, api: &mut Mux) {
@@ -735,6 +735,34 @@ fn mount_hosting(deps: &RouteDeps, api: &mut Mux) {
         per_account(
             ACCOUNT_WRITES,
             deps.adult(call(host_billing::finish_setup, billing)),
+        ),
+    );
+    let payouts = &deps.host_payouts;
+    api.handle(
+        "GET /api/v1/hosting/payments",
+        call(host_payouts::status, payouts),
+    );
+    api.handle(
+        "POST /api/v1/hosting/payments/sign-up",
+        per_account(
+            PAYMENTS_SIGN_UP,
+            deps.adult(call(host_payouts::sign_up, payouts)),
+        ),
+    );
+    let sent = &deps.stay_payouts;
+    api.handle(
+        "GET /api/v1/hosting/payments/payouts",
+        call(stay_payouts::overview, sent),
+    );
+    api.handle(
+        "GET /api/v1/hosting/payments/payouts/{booking_id}",
+        call(stay_payouts::one, sent),
+    );
+    api.handle(
+        "POST /api/v1/hosting/payments/bank-details",
+        per_account(
+            PAYMENTS_SIGN_UP,
+            deps.adult(call(stay_payouts::bank_details, sent)),
         ),
     );
     let boosts = &deps.boosts;
@@ -821,6 +849,10 @@ fn mount_listing_management(deps: &RouteDeps, api: &mut Mux) {
     api.handle(
         "PUT /api/v1/listings/{listing_id}/minimum-nights",
         deps.adult(call(listings::set_minimum_nights, listings)),
+    );
+    api.handle(
+        "PUT /api/v1/listings/{listing_id}/booking-link",
+        deps.adult(call(listings::set_booking_link, listings)),
     );
     if deps.pricing.is_some() {
         api.handle(
@@ -1147,6 +1179,10 @@ fn mount_bookings(deps: &RouteDeps, api: &mut Mux) {
         call(bookings::cancel_booking, bookings),
     );
     api.handle(
+        "POST /api/v1/bookings/{booking_id}/checkout",
+        per_account(CHECKOUT_PAGE, call(bookings::continue_checkout, bookings)),
+    );
+    api.handle(
         "GET /api/v1/hosting/booking-requests",
         call(bookings::list_host_requests, bookings),
     );
@@ -1165,6 +1201,13 @@ fn mount_bookings(deps: &RouteDeps, api: &mut Mux) {
     api.handle(
         "POST /api/v1/hosting/bookings/{booking_id}/decline",
         call(bookings::decline_booking, bookings),
+    );
+    api.handle(
+        "POST /api/v1/listings/{listing_id}/booking-link",
+        limit_checkout_quotes(deps.adult(call(
+            direct_checkout::open_booking_link,
+            &deps.booking_links,
+        ))),
     );
     if deps.direct_checkout.is_some() {
         api.handle(

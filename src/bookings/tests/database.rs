@@ -84,6 +84,7 @@ fn input(listing_id: Uuid, from: u64, nights: u64) -> CreateBookingInput {
         starts_on,
         ends_on: later(starts_on, nights),
         expected_total_cents: None,
+        can_take_payment: false,
     }
 }
 

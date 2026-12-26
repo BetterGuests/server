@@ -130,6 +130,10 @@ impl BookingResponder for ResponderStub {
     async fn cancel(&self, _: Uuid, _: Uuid) -> Result<Detail, Error> {
         self.answer()
     }
+
+    async fn continue_checkout(&self, _: Uuid, _: Uuid) -> Result<String, Error> {
+        self.answer().map(|_| String::new())
+    }
 }
 
 fn responding(fails: Option<fn() -> Error>) -> State<Arc<BookingApi>> {
@@ -147,7 +151,7 @@ async fn approve_route_status_codes() {
     let id = Uuid::new_v4().to_string();
     let user = Some(Uuid::new_v4());
     type Case<'a> = (&'a str, Option<Uuid>, Option<fn() -> Error>, StatusCode);
-    let cases: [Case; 6] = [
+    let cases: [Case; 7] = [
         (&id, user, None, StatusCode::OK),
         (&id, None, None, StatusCode::UNAUTHORIZED),
         ("nope", user, None, StatusCode::BAD_REQUEST),
@@ -161,6 +165,12 @@ async fn approve_route_status_codes() {
             &id,
             user,
             Some(|| Error::NotAwaitingApproval),
+            StatusCode::CONFLICT,
+        ),
+        (
+            &id,
+            user,
+            Some(|| Error::PaymentsPaused),
             StatusCode::CONFLICT,
         ),
         (

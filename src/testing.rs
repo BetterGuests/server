@@ -81,8 +81,14 @@ impl JourneyStore for OwnJourneys {
     }
 }
 
+fn database_url(variable: &str, value: Option<String>) -> String {
+    value.filter(|url| !url.is_empty()).unwrap_or_else(|| {
+        panic!("{variable} is not set, so this database test did not run; use cargo run --bin dev -- test")
+    })
+}
+
 async fn connect(variable: &str) -> Option<PgPool> {
-    let url = std::env::var(variable).ok().filter(|url| !url.is_empty())?;
+    let url = database_url(variable, std::env::var(variable).ok());
     let pool = PgPoolOptions::new()
         .max_connections(4)
         .connect(&url)
@@ -131,4 +137,21 @@ pub fn unique_street_code() -> String {
             None => character,
         })
         .collect()
+}
+
+#[test]
+fn a_database_test_without_a_database_fails_instead_of_passing() {
+    for missing in [None, Some(String::new())] {
+        let outcome = std::panic::catch_unwind(|| database_url("TEST_DATABASE_URL", missing));
+        let message = *outcome.unwrap_err().downcast::<String>().unwrap();
+        assert!(
+            message.contains("TEST_DATABASE_URL is not set"),
+            "{message}"
+        );
+    }
+    let given = Some("postgres://127.0.0.1/test".to_owned());
+    assert_eq!(
+        database_url("TEST_DATABASE_URL", given),
+        "postgres://127.0.0.1/test"
+    );
 }

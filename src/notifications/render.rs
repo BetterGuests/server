@@ -471,6 +471,7 @@ fn button_label(item: &PendingEmail) -> &'static str {
         "arrival_guide_needed" => "Add check-in details",
         "check_out_reminder" => "See checkout steps",
         "review_published" => "Read the review",
+        "payout_sent" | "payout_setup_needed" | "payout_on_hold" => "Open your payments",
         _ => "View booking",
     }
 }

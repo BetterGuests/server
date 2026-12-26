@@ -7,11 +7,13 @@ use tracing::Instrument;
 use uuid::Uuid;
 
 use super::{
-    Admission, BOOKING_EVENT_KIND, BanChecker, Booking, BookingEvent, BookingStore, CalendarSyncer,
-    CreateBookingInput, Detail, DetailStore, Error, GuestDiscounts, GuestGate, GuestTierResolver,
-    HostFees, LinkChecker, MAX_DAYS_AHEAD, MAX_DECLINE_REASON_LENGTH, MAX_OPEN_REQUESTS, Publisher,
-    Role, Status, VerificationChecker,
+    Admission, BOOKING_EVENT_KIND, BanChecker, Booking, BookingEvent, BookingStore, BookingSystem,
+    CalendarSyncer, CreateBookingInput, Detail, DetailStore, Error, GuestDiscounts, GuestGate,
+    GuestPayments, GuestTierResolver, HostFees, LinkChecker, MAX_DAYS_AHEAD,
+    MAX_DECLINE_REASON_LENGTH, MAX_OPEN_REQUESTS, PaymentState, Publisher, Reserved, Role, Status,
+    VerificationChecker,
 };
+use crate::listings::HostPms;
 use crate::{contact_info, stays};
 
 const MINIMUM_ANSWER_WINDOW: TimeDelta = TimeDelta::hours(1);
@@ -30,6 +32,9 @@ pub struct BookingService {
     discounts: Option<Arc<dyn GuestDiscounts>>,
     tiers: Option<Arc<dyn GuestTierResolver>>,
     host_fees: Option<Arc<dyn HostFees>>,
+    guest_payments: Option<Arc<dyn GuestPayments>>,
+    booking_system: Option<Arc<dyn BookingSystem>>,
+    property_systems: Option<Arc<dyn HostPms>>,
     pub(super) now: Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>,
     pub(super) new_id: Arc<dyn Fn() -> Uuid + Send + Sync>,
 }
@@ -48,6 +53,9 @@ impl BookingService {
             discounts: None,
             tiers: None,
             host_fees: None,
+            guest_payments: None,
+            booking_system: None,
+            property_systems: None,
             now: Arc::new(Utc::now),
             new_id: Arc::new(Uuid::new_v4),
         }
@@ -98,6 +106,21 @@ impl BookingService {
         self
     }
 
+    pub fn with_guest_payments(mut self, payments: Arc<dyn GuestPayments>) -> Self {
+        self.guest_payments = Some(payments);
+        self
+    }
+
+    pub fn with_booking_system(mut self, booking_system: Arc<dyn BookingSystem>) -> Self {
+        self.booking_system = Some(booking_system);
+        self
+    }
+
+    pub fn with_property_systems(mut self, systems: Arc<dyn HostPms>) -> Self {
+        self.property_systems = Some(systems);
+        self
+    }
+
     pub fn with_publisher(mut self, publisher: Arc<dyn Publisher>) -> Self {
         self.publisher = Some(publisher);
         self
@@ -109,7 +132,14 @@ impl BookingService {
         input: CreateBookingInput,
     ) -> Result<Booking, Error> {
         validate_create_input(&input)?;
-        self.refuse_against_listing_rules(guest_id, &input).await?;
+        self.refuse_when_host_takes_checkout(input.listing_id)
+            .await?;
+        let payments = self.payments_for(input.listing_id).await?;
+        self.refuse_against_listing_rules(guest_id, &input, payments.is_some())
+            .await?;
+        if payments.is_some() && !input.can_take_payment {
+            return Err(Error::AppUpdateNeeded);
+        }
 
         let admission = self
             .screen_guest(guest_id, input.listing_id, input.starts_on, input.ends_on)
@@ -121,7 +151,11 @@ impl BookingService {
             id: (self.new_id)(),
             listing_id: input.listing_id,
             guest_id,
-            status: Status::Requested,
+            status: match &payments {
+                Some(_) => Status::AwaitingPayment,
+                None => Status::Requested,
+            },
+            pays_here: payments.is_some(),
             starts_on: input.starts_on,
             ends_on: input.ends_on,
             created_at: (self.now)(),
@@ -136,10 +170,99 @@ impl BookingService {
                 .map_err(|error| Error::Check("work out guest discount", error))?;
         }
 
-        self.refuse_overlapping_trips(guest_id, &input).await?;
+        match (
+            &payments,
+            self.refuse_overlapping_trips(guest_id, &input).await,
+        ) {
+            (Some(payments), Err(Error::TripOverlap(trip))) if is_same_checkout(&trip, &input) => {
+                if let Some(checkout_url) = self
+                    .open_page_of(payments.as_ref(), guest_id, trip.booking.id)
+                    .await?
+                {
+                    return Ok(Booking {
+                        checkout_url,
+                        ..trip.booking
+                    });
+                }
+                self.refuse_overlapping_trips(guest_id, &input).await?;
+            }
+            (_, outcome) => outcome?,
+        }
 
         self.store.create(guest_id, &booking).await?;
+        if let Some(payments) = &payments {
+            booking.checkout_url = payments
+                .open_checkout(guest_id, booking.id)
+                .await
+                .map_err(|_| Error::CheckoutUnavailable)?;
+        }
         Ok(booking)
+    }
+
+    async fn refuse_when_host_takes_checkout(&self, listing_id: Uuid) -> Result<(), Error> {
+        let Some(systems) = &self.property_systems else {
+            return Ok(());
+        };
+        let on_host_page = systems
+            .has_checkout_page(listing_id)
+            .await
+            .map_err(|error| Error::Check("check host checkout page", anyhow::anyhow!(error)))?;
+        if on_host_page {
+            return Err(Error::HostCheckoutOnly);
+        }
+        Ok(())
+    }
+
+    async fn payments_for(
+        &self,
+        listing_id: Uuid,
+    ) -> Result<Option<Arc<dyn GuestPayments>>, Error> {
+        let Some(payments) = &self.guest_payments else {
+            return Ok(None);
+        };
+        let takes_payment = payments
+            .takes_payment(listing_id)
+            .await
+            .map_err(|error| Error::Check("check whether the place takes payment", error))?;
+        Ok(takes_payment.then(|| payments.clone()))
+    }
+
+    async fn open_page_of(
+        &self,
+        payments: &dyn GuestPayments,
+        guest_id: Uuid,
+        booking_id: Uuid,
+    ) -> Result<Option<String>, Error> {
+        payments
+            .continue_checkout(guest_id, booking_id)
+            .await
+            .map_err(|error| {
+                tracing::error!(%booking_id, %error, "Continue checkout");
+                Error::CheckoutUnavailable
+            })
+    }
+
+    pub async fn continue_checkout(
+        &self,
+        guest_id: Uuid,
+        booking_id: Uuid,
+    ) -> Result<String, Error> {
+        let detail = self.details().get(guest_id, booking_id).await?;
+        if detail.booking.guest_id != guest_id {
+            return Err(Error::BookingNotFound);
+        }
+        let Some(payments) = self.payments_behind(&detail) else {
+            return Err(Error::CheckoutEnded);
+        };
+        self.open_page_of(payments, guest_id, booking_id)
+            .await?
+            .ok_or(Error::CheckoutEnded)
+    }
+
+    fn payments_behind(&self, detail: &Detail) -> Option<&dyn GuestPayments> {
+        self.guest_payments
+            .as_deref()
+            .filter(|_| detail.booking.pays_here)
     }
 
     pub async fn screen_guest(
@@ -202,7 +325,14 @@ impl BookingService {
     }
 
     pub async fn get(&self, actor_id: Uuid, booking_id: Uuid) -> Result<Detail, Error> {
-        let detail = self.details().get(actor_id, booking_id).await?;
+        let mut detail = self.details().get(actor_id, booking_id).await?;
+        if detail.booking.status == Status::AwaitingPayment
+            && detail.booking.guest_id == actor_id
+            && let Some(payments) = self.payments_behind(&detail)
+        {
+            payments.look_again(actor_id, booking_id).await;
+            detail = self.details().get(actor_id, booking_id).await?;
+        }
         Ok(self.with_guest_tier(detail).await)
     }
 
@@ -277,7 +407,9 @@ impl BookingService {
             return Err(Error::StayAlreadyStarted);
         }
         self.require_host_id(host_id).await?;
-        self.require_host_billing(host_id).await?;
+        if !detail.booking.pays_here {
+            self.require_host_billing(host_id).await?;
+        }
         self.refuse_banned_guest(detail.booking.guest_id).await?;
         if let Some(links) = &self.links {
             let linked = links
@@ -325,12 +457,75 @@ impl BookingService {
         if detail.booking.status != Status::Requested {
             return Err(Error::NotAwaitingApproval);
         }
-        self.details()
+        self.refuse_while_payments_are_paused(&detail).await?;
+        self.reserve_at_the_booking_system(&detail).await?;
+        if let Err(error) = self
+            .details()
             .decide(host_id, booking_id, Status::Confirmed, "", (self.now)())
-            .await?;
-        self.charge_host_fee(&detail).await;
-        self.finish(host_id, booking_id, detail.booking.guest_id)
             .await
+        {
+            self.take_back_reservation(booking_id);
+            return Err(error);
+        }
+        if detail.booking.pays_here {
+            if let Some(payments) = self.payments_behind(&detail) {
+                payments.charge_or_release(booking_id).await;
+            }
+        } else {
+            self.charge_host_fee(&detail).await;
+        }
+        let approved = self
+            .finish(host_id, booking_id, detail.booking.guest_id)
+            .await?;
+        if approved.payment == Some(PaymentState::Failed) {
+            self.take_back_reservation(booking_id);
+            return Err(Error::PaymentFailed);
+        }
+        Ok(approved)
+    }
+
+    async fn reserve_at_the_booking_system(&self, detail: &Detail) -> Result<(), Error> {
+        let Some(system) = &self.booking_system else {
+            return Ok(());
+        };
+        if system.reserve(detail).await? != Reserved::DatesTaken {
+            return Ok(());
+        }
+        self.release_hold(detail);
+        let ended = self
+            .details()
+            .get(detail.host_id, detail.booking.id)
+            .await?;
+        self.publish(detail.booking.guest_id, &ended);
+        self.publish(detail.host_id, &ended);
+        Err(Error::DatesTaken)
+    }
+
+    fn take_back_reservation(&self, booking_id: Uuid) {
+        if let Some(system) = &self.booking_system {
+            system.take_back_soon(vec![booking_id]);
+        }
+    }
+
+    async fn refuse_while_payments_are_paused(&self, detail: &Detail) -> Result<(), Error> {
+        if !detail.booking.pays_here {
+            return Ok(());
+        }
+        let Some(payments) = self.payments_behind(detail) else {
+            return Err(Error::PaymentsPaused);
+        };
+        let can_charge = payments
+            .can_charge(detail.booking.listing_id)
+            .await
+            .map_err(|error| Error::Check("check whether the guest can be charged", error))?;
+        if !can_charge {
+            tracing::error!(
+                booking_id = %detail.booking.id,
+                "A host tried to accept a request while guest payments are off"
+            );
+            return Err(Error::PaymentsPaused);
+        }
+        Ok(())
     }
 
     async fn require_host_billing(&self, host_id: Uuid) -> Result<(), Error> {
@@ -395,20 +590,44 @@ impl BookingService {
             .decide(host_id, booking_id, Status::Declined, reason, (self.now)())
             .await?;
         let detail = self.details().get(host_id, booking_id).await?;
+        self.release_hold(&detail);
+        self.take_back_reservation(booking_id);
         self.publish(detail.booking.guest_id, &detail);
         Ok(detail)
     }
 
+    fn release_hold(&self, detail: &Detail) {
+        if let Some(payments) = self.payments_behind(detail) {
+            payments.release_soon(detail.booking.id);
+        }
+    }
+
     pub async fn cancel(&self, guest_id: Uuid, booking_id: Uuid) -> Result<Detail, Error> {
-        let current = self.details().get(guest_id, booking_id).await?;
+        let mut current = self.details().get(guest_id, booking_id).await?;
         if current.booking.guest_id != guest_id {
             return Err(Error::BookingNotFound);
+        }
+        if current.booking.status == Status::AwaitingPayment
+            && let Some(payments) = self.payments_behind(&current)
+        {
+            payments
+                .end_checkout(booking_id)
+                .await
+                .map_err(|error| Error::Check("end checkout", error))?;
+            current = self.details().get(guest_id, booking_id).await?;
+            match current.booking.status {
+                Status::Cancelled => return Ok(current),
+                Status::AwaitingPayment => return Err(Error::PaymentsPaused),
+                _ => {}
+            }
         }
         if current.booking.status != Status::Requested {
             return Err(Error::NotCancellable);
         }
         self.details().cancel_by_guest(guest_id, booking_id).await?;
         let detail = self.details().get(guest_id, booking_id).await?;
+        self.release_hold(&detail);
+        self.take_back_reservation(booking_id);
         self.publish(detail.host_id, &detail);
         Ok(detail)
     }
@@ -441,6 +660,7 @@ impl BookingService {
         &self,
         guest_id: Uuid,
         input: &CreateBookingInput,
+        pays_here: bool,
     ) -> Result<(), Error> {
         let rules = self
             .store
@@ -456,7 +676,7 @@ impl BookingService {
                 "starts_on cannot be more than {MAX_DAYS_AHEAD} days ahead"
             )));
         }
-        if rules.host_billing_hold {
+        if rules.host_billing_hold && !pays_here {
             return Err(Error::ListingPaused);
         }
         if rules.open_requests >= MAX_OPEN_REQUESTS {
@@ -467,6 +687,16 @@ impl BookingService {
         }
         Ok(())
     }
+}
+
+fn is_same_checkout(trip: &Detail, input: &CreateBookingInput) -> bool {
+    trip.booking.status == Status::AwaitingPayment
+        && trip.booking.listing_id == input.listing_id
+        && trip.booking.starts_on == input.starts_on
+        && trip.booking.ends_on == input.ends_on
+        && input
+            .expected_total_cents
+            .is_none_or(|expected| expected == trip.total_cents)
 }
 
 fn invalid(detail: impl Into<String>) -> Error {

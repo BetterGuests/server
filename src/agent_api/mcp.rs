@@ -22,6 +22,7 @@ use tower::ServiceExt;
 use super::tools::{TOOLS, needs_sign_in};
 use crate::agent_oauth::go_json;
 use crate::agent_oauth::go_url::QueryValues;
+use crate::bookings::APP_UPDATE_NEEDED_CODE;
 use crate::web;
 use crate::web::FromAgentTool;
 
@@ -37,6 +38,7 @@ pub struct McpServer {
     upstream: RwLock<Option<Router>>,
     metadata_url: String,
     secret: Vec<u8>,
+    stays_url: String,
     now: Clock,
 }
 
@@ -269,13 +271,14 @@ pub async fn mcp(State(server): State<Arc<McpServer>>, request: Request) -> Resp
 }
 
 impl McpServer {
-    pub fn new(metadata_url: impl Into<String>, secret: Vec<u8>) -> Self {
-        Self::with_clock(metadata_url, secret, Utc::now)
+    pub fn new(metadata_url: impl Into<String>, secret: Vec<u8>, web_url: &str) -> Self {
+        Self::with_clock(metadata_url, secret, web_url, Utc::now)
     }
 
     pub fn with_clock(
         metadata_url: impl Into<String>,
         mut secret: Vec<u8>,
+        web_url: &str,
         now: impl Fn() -> DateTime<Utc> + Send + Sync + 'static,
     ) -> Self {
         if secret.is_empty() {
@@ -291,6 +294,7 @@ impl McpServer {
             upstream: RwLock::new(None),
             metadata_url: metadata_url.into(),
             secret,
+            stays_url: format!("{}/stays", web_url.trim_end_matches('/')),
             now: Box::new(now),
         }
     }
@@ -355,6 +359,12 @@ impl McpServer {
         if status == StatusCode::UNAUTHORIZED {
             return sign_in_required();
         }
+        if call.name == "book_stay"
+            && status == StatusCode::CONFLICT
+            && refused_with(&text, APP_UPDATE_NEEDED_CODE)
+        {
+            return answered(&self.book_on_the_website(&arguments.listing_id), true);
+        }
         if status.as_u16() >= 400 {
             return answered(&text, true);
         }
@@ -364,6 +374,13 @@ impl McpServer {
             text = self.with_confirmation(text, bearer.as_bytes(), &arguments);
         }
         answered(&text, false)
+    }
+
+    fn book_on_the_website(&self, listing_id: &str) -> String {
+        format!(
+            "Not booked. This place takes payment on the website. Ask the guest to book it there: {}/{listing_id}",
+            self.stays_url
+        )
     }
 
     fn confirmation_mac(
@@ -469,6 +486,10 @@ fn write_whole_numbers_without_fractions(value: &mut Value) {
             .for_each(write_whole_numbers_without_fractions),
         _ => {}
     }
+}
+
+fn refused_with(body: &str, code: &str) -> bool {
+    serde_json::from_str::<Value>(body).is_ok_and(|body| body["code"] == code)
 }
 
 fn valid_id(id: &str) -> bool {

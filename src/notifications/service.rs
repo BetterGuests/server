@@ -32,6 +32,8 @@ const CANCELLED_BY_GUEST: &str = "guest";
 const CANCELLED_BY_HOST: &str = "host";
 const CANCELLED_BY_TEAM: &str = "team";
 const CANCELLED_EXPIRED: &str = "expired";
+const CANCELLED_PAYMENT_FAILED: &str = "payment_failed";
+const CANCELLED_DATES_TAKEN: &str = "dates_taken";
 const REPORT_OPEN: &str = "open";
 const REPORT_RESOLVED: &str = "resolved";
 
@@ -493,6 +495,7 @@ pub(super) fn email_path(item: &PendingEmail) -> String {
         "identity_review" => "/admin/identity-reviews",
         "native_id_review" => "/admin/identity",
         "booking_requested" => "/hosting/requests",
+        "payout_sent" | "payout_setup_needed" | "payout_on_hold" => "/hosting/payments",
         "review_invite" => return format!("/reviews/{}", item.booking_id),
         "new_message" if item.as_host => {
             return format!("/hosting/messages/{}", item.conversation_id);
@@ -625,6 +628,8 @@ impl Planner<'_> {
         );
         match self.journey.cancelled_by.as_str() {
             CANCELLED_EXPIRED => self.expired(),
+            CANCELLED_PAYMENT_FAILED => self.payment_failed(),
+            CANCELLED_DATES_TAKEN => self.dates_taken(),
             CANCELLED_BY_HOST => {
                 self.alert(
                     Kind::BOOKING_CANCELLED,
@@ -669,6 +674,60 @@ impl Planner<'_> {
             }
             _ => {}
         }
+    }
+
+    fn payment_failed(&mut self) {
+        let (guest, host) = (self.journey.guest_id, self.journey.host_id);
+        let title = &self.journey.listing_title;
+        let dates = self.dates();
+        self.alert(
+            Kind::BOOKING_CANCELLED,
+            guest,
+            "Your payment did not go through",
+            format!(
+                "We could not take payment for {title}, {dates}, so the booking is cancelled. You were not charged."
+            ),
+        );
+        self.alert(
+            Kind::BOOKING_CANCELLED,
+            host,
+            "The guest's payment did not go through",
+            format!(
+                "We could not take {}'s payment for {title}, {dates}, so the booking is cancelled.",
+                self.guest_name()
+            ),
+        );
+        self.note(
+            Kind::BOOKING_CANCELLED,
+            "The payment did not go through, so this booking is cancelled.".to_owned(),
+        );
+    }
+
+    fn dates_taken(&mut self) {
+        let (guest, host) = (self.journey.guest_id, self.journey.host_id);
+        let title = &self.journey.listing_title;
+        let dates = self.dates();
+        self.alert(
+            Kind::BOOKING_CANCELLED,
+            guest,
+            "Those dates were just taken",
+            format!(
+                "{title} was booked somewhere else for {dates} before the host could accept, so your request is closed. You were not charged."
+            ),
+        );
+        self.alert(
+            Kind::BOOKING_CANCELLED,
+            host,
+            "Those dates were already taken",
+            format!(
+                "{title} is already taken for {dates} in your booking system, so the request from {} is closed. This does not count as a cancellation by you.",
+                self.guest_name()
+            ),
+        );
+        self.note(
+            Kind::BOOKING_CANCELLED,
+            "The dates were taken somewhere else, so this request is closed.".to_owned(),
+        );
     }
 
     fn expired(&mut self) {

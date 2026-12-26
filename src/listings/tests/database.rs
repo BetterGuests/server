@@ -63,7 +63,19 @@ impl Fixture {
         photo
     }
 
+    pub async fn link(&self, listing: &Listing) {
+        self.store
+            .set_booking_url(
+                listing.host_id,
+                listing.id,
+                "https://book.example.com/place",
+            )
+            .await
+            .expect("booking link");
+    }
+
     pub async fn price_and_picture(&self, listing: &Listing) {
+        self.link(listing).await;
         self.store
             .set_price(listing.host_id, listing.id, 12_000)
             .await
@@ -319,4 +331,21 @@ async fn a_published_listing_shows_its_hosts_account_name_and_photo() {
             (name, avatar)
         );
     }
+}
+
+#[tokio::test]
+async fn a_hosts_places_say_whether_they_have_photos() {
+    let Some(fixture) = Fixture::new().await else {
+        return;
+    };
+    let street = format!("{} Photo Way", &testing::unique_street_code()[..8]);
+    let listing = fixture.create(input_at(street, "", "85016")).await;
+    let has_photos = async || {
+        let places = fixture.store.list_for_host(listing.host_id).await.unwrap();
+        assert_eq!(places.len(), 1);
+        places[0].has_photos
+    };
+    assert!(!has_photos().await);
+    fixture.add_photo(&listing, PhotoScreening::PENDING).await;
+    assert!(has_photos().await);
 }

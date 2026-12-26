@@ -256,7 +256,11 @@ impl HostCards for CardStub {
 async fn publishing_needs_a_saved_card() {
     for (name, card, expected) in [
         ("saved card", Ok(true), None),
-        ("no card", Ok(false), Some("add a card before publishing")),
+        (
+            "no card",
+            Ok(false),
+            Some("add a card before listing a place"),
+        ),
         (
             "card check failure",
             Err("billing down"),
@@ -283,6 +287,42 @@ async fn publishing_needs_a_saved_card() {
             lock(&store.calls).len(),
             usize::from(expected.is_none()),
             "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_place_added_by_hand_needs_only_a_card() {
+    let body = serde_json::json!({
+        "title": "Desert House",
+        "description": "A quiet and comfortable desert house.",
+        "address": {
+            "line1": "1 Main", "city": "Phoenix", "country_code": "US",
+            "latitude": 33.4, "longitude": -112.1
+        },
+        "type": "entire_place", "property_type": "house", "max_guests": 4,
+        "minimum_age_to_book": 21, "bedrooms": 2, "beds": 2, "bathrooms": 1.5
+    })
+    .to_string();
+    for (card, expected) in [
+        (Ok(true), StatusCode::CREATED),
+        (Ok(false), StatusCode::FORBIDDEN),
+        (Err("billing down"), StatusCode::INTERNAL_SERVER_ERROR),
+    ] {
+        let store = Arc::new(ListingStoreStub::default());
+        let service = ListingService::new(store.clone())
+            .with_card_requirement(Arc::new(CardStub(card)));
+        let api = Arc::new(ListingApi::new().with_creator(Arc::new(service)));
+        let response = create_listing(
+            State(api),
+            MaybeUser(Some(Uuid::new_v4())),
+            Body::from(body.clone()),
+        )
+        .await;
+        assert_eq!(response.status(), expected);
+        assert_eq!(
+            lock(&store.saved).is_some(),
+            expected == StatusCode::CREATED
         );
     }
 }
@@ -315,6 +355,7 @@ async fn publishing_over_http_maps_each_outcome_to_a_status() {
         (Some(Error::NotListingOwner), StatusCode::FORBIDDEN),
         (Some(Error::VerificationRequired), StatusCode::FORBIDDEN),
         (Some(Error::CardRequired), StatusCode::FORBIDDEN),
+        (Some(Error::BookingLinkRequired), StatusCode::FORBIDDEN),
         (Some(Error::DuplicateListing), StatusCode::CONFLICT),
         (
             Some(Error::Other("boom".into())),

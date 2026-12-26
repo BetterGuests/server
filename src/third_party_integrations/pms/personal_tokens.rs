@@ -141,7 +141,17 @@ impl PersonalTokens {
     }
 
     pub async fn holds(&self, host_id: Uuid, provider: &ProviderName) -> Result<bool, Error> {
-        Ok(self.accepts(provider) && self.vault.kept_token(host_id, provider).await?.is_some())
+        if !self.accepts(provider) {
+            return Ok(false);
+        }
+        let Some(sealed) = self.vault.kept_token(host_id, provider).await? else {
+            return Ok(false);
+        };
+        let opens = self.open(host_id, provider, &sealed).is_some();
+        if !opens {
+            tracing::error!(host = %host_id, %provider, "saved personal access token does not open with this key");
+        }
+        Ok(opens)
     }
 }
 

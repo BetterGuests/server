@@ -11,6 +11,7 @@ use crate::middleware::{Budget, Key, RateLimiter, by_client_ip, client_ip, every
 use crate::web::CurrentUser;
 
 pub const ACCOUNT_WRITES: Budget = Budget::per_minute(120);
+pub const PAYMENTS_SIGN_UP: Budget = Budget::per_hour(20);
 pub const LISTING_CREATE: Budget = Budget::per_day(10);
 pub const CALENDAR_SYNC: Budget = Budget::per_hour(30);
 pub const INTEREST: Budget = Budget::per_hour(60);
@@ -23,6 +24,7 @@ pub const PROOF_UPLOAD: Budget = Budget::per_hour(10);
 pub const DESTINATION: Budget = Budget::per_minute(120);
 pub const DESTINATION_CEILING: Budget = Budget::per_minute(3000);
 pub const BOOKING_REQUEST: Budget = Budget::per_hour(10);
+pub const CHECKOUT_PAGE: Budget = Budget::per_hour(60);
 pub const CHECKOUT_QUOTE: Budget = Budget::per_hour(120);
 pub const CHECKOUT_QUOTE_PER_LISTING: Budget = Budget::per_hour(600);
 pub const CONVERSATION: Budget = Budget::per_hour(20);
