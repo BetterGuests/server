@@ -2,6 +2,7 @@ mod booking_link;
 mod database;
 mod http;
 mod service;
+mod stay_link;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

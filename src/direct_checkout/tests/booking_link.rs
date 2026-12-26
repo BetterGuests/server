@@ -28,8 +28,31 @@ fn linked(change: impl FnOnce(&mut World)) -> (Uuid, Stay, Arc<ScreeningStub>, B
 #[tokio::test]
 async fn a_cleared_guest_is_given_the_hosts_own_page() {
     let (guest, stay, screening, service) = linked(|_| {});
-    assert_eq!(service.open(guest, stay).await.unwrap(), HOST_PAGE);
+    assert_eq!(
+        service.open(guest, stay).await.unwrap().booking_url,
+        HOST_PAGE
+    );
     assert_eq!(screening.screened(), 1);
+}
+
+#[tokio::test]
+async fn the_hosts_page_opens_on_the_dates_the_guest_chose() {
+    let (guest, mut stay, _, service) = linked(|world| {
+        if let Some(row) = &mut world.listing_row {
+            row.booking_url = Some(
+                "https://book.example.com/12?in=2026-06-01&out=2026-06-04&adults=1".to_owned(),
+            );
+        }
+    });
+    stay.starts_on = NaiveDate::from_ymd_opt(2027, 1, 10).unwrap();
+    stay.ends_on = NaiveDate::from_ymd_opt(2027, 1, 13).unwrap();
+    stay.guests.adults = 3;
+    let page = service.open(guest, stay).await.unwrap();
+    assert_eq!(
+        page.booking_url,
+        "https://book.example.com/12?in=2027-01-10&out=2027-01-13&adults=3"
+    );
+    assert!(page.fills_dates);
 }
 
 #[tokio::test]
@@ -115,7 +138,10 @@ async fn over_http_the_link_needs_a_signed_in_guest() {
     };
     assert_eq!(
         ask(Some(guest)).await,
-        (StatusCode::OK, json!({ "booking_url": HOST_PAGE }))
+        (
+            StatusCode::OK,
+            json!({ "booking_url": HOST_PAGE, "fills_dates": false })
+        )
     );
     let (status, body) = ask(None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);

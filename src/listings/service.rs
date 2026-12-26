@@ -8,8 +8,8 @@ use futures_util::future::{BoxFuture, join_all, try_join_all};
 use regex::Regex;
 use uuid::Uuid;
 
-use super::fingerprint::fingerprint_of;
 use super::booking_link::booking_link;
+use super::fingerprint::fingerprint_of;
 use super::house_rules::{HOUSE_RULE_OPTIONS, validate_rules};
 use super::photo::bounded_card_version_of;
 use super::public::PHOTO_URL_LIFETIME;
@@ -582,7 +582,11 @@ impl ListingService {
         listing_id: Uuid,
         booking_url: &str,
     ) -> Result<Setup, Error> {
-        let link = booking_link(booking_url).ok_or(Error::InvalidBookingLink)?;
+        let link = if booking_url.trim().is_empty() {
+            String::new()
+        } else {
+            booking_link(booking_url).ok_or(Error::InvalidBookingLink)?
+        };
         self.media()?
             .set_booking_url(host_id, listing_id, &link)
             .await?;

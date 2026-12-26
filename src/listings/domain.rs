@@ -321,6 +321,7 @@ pub struct Setup {
     pub nightly_price_cents: i64,
     pub minimum_nights: i64,
     pub booking_url: String,
+    pub booking_url_fills_dates: bool,
     pub photos: Vec<ListingPhoto>,
 }
 
