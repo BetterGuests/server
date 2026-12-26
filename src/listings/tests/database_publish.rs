@@ -179,8 +179,17 @@ async fn publishing_requires_a_price_then_five_photos() {
     let setup = MediaStore::setup(store, host, id).await.expect("setup");
     assert_eq!(setup.nightly_price_cents, 9900);
     assert_eq!(setup.booking_url, "https://book.example.com/place");
+    assert!(!setup.booking_url_fills_dates);
     assert_eq!(setup.photos.len(), 5);
     assert_eq!(setup.photos[0].position, 1);
+
+    store.set_booking_url(host, id, "").await.expect("clear");
+    let cleared = MediaStore::setup(store, host, id).await.expect("setup");
+    assert_eq!(cleared.booking_url, "");
+    let dated = "https://book.example.com/place?in=2027-01-03&out=2027-01-05";
+    store.set_booking_url(host, id, dated).await.expect("dated");
+    let setup = MediaStore::setup(store, host, id).await.expect("setup");
+    assert!(setup.booking_url_fills_dates);
 
     let stranger = Uuid::new_v4();
     assert!(matches!(

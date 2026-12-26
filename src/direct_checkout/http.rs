@@ -159,10 +159,7 @@ pub async fn open_booking_link(
         Err(response) => return response,
     };
     match links.open(asked.guest_id, asked.stay).await {
-        Ok(booking_url) => web::json(
-            StatusCode::OK,
-            &serde_json::json!({ "booking_url": booking_url }),
-        ),
+        Ok(page) => web::json(StatusCode::OK, &page),
         Err(error) => failed(error),
     }
 }

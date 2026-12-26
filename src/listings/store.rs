@@ -17,6 +17,7 @@ use super::{
 };
 use crate::airbnb_prices::AirbnbPrice;
 use crate::db;
+use crate::direct_checkout;
 
 const FOREIGN_KEY_VIOLATION: &str = "23503";
 const RESTRICT_VIOLATION: &str = "23001";
@@ -485,6 +486,7 @@ pub async fn require_owned_listing(
         status: status.into(),
         nightly_price_cents: nightly_price_cents.into(),
         minimum_nights: minimum_nights.into(),
+        booking_url_fills_dates: direct_checkout::fills_dates(&booking_url),
         booking_url,
         ..Setup::default()
     })
@@ -1035,7 +1037,7 @@ impl MediaStore for PostgresListingStore {
     ) -> Result<(), Error> {
         let mut tx = db::user_tx(&self.pool, user_id).await?;
         lock_owned_listing(&mut tx, user_id, listing_id).await?;
-        sqlx::query("UPDATE app.listings SET booking_url = $2, updated_at = now() WHERE id = $1")
+        sqlx::query("UPDATE app.listings SET booking_url = NULLIF($2, ''), updated_at = now() WHERE id = $1")
             .bind(listing_id)
             .bind(booking_url)
             .execute(&mut *tx)

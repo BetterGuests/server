@@ -1,6 +1,7 @@
 mod booking_link;
 mod http;
 mod service;
+mod stay_link;
 mod store;
 
 use async_trait::async_trait;
@@ -15,6 +16,7 @@ use crate::third_party_integrations::pms::{self, GuestDetails, Guests};
 pub use booking_link::BookingLinkService;
 pub use http::{checkout_quote, open_booking_link};
 pub use service::CheckoutService;
+pub use stay_link::fills_dates;
 pub use store::PostgresCheckoutStore;
 
 pub const MAX_GUESTS_OF_ONE_KIND: i64 = 50;
@@ -56,6 +58,12 @@ pub struct CheckoutQuote {
     pub currency: String,
     pub lines: Vec<Line>,
     pub total_cents: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BookingPage {
+    pub booking_url: String,
+    pub fills_dates: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,7 +162,7 @@ pub trait Quotes: Send + Sync {
 
 #[async_trait]
 pub trait BookingLinks: Send + Sync {
-    async fn open(&self, guest_id: Uuid, stay: Stay) -> Result<String, Error>;
+    async fn open(&self, guest_id: Uuid, stay: Stay) -> Result<BookingPage, Error>;
 }
 
 #[cfg(test)]
