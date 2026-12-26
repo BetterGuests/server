@@ -31,7 +31,7 @@ const SCHEMA: &str = "
     ORDER BY 1";
 
 fn halves() -> (String, String) {
-    let (up, down) = include_str!("../../../../db/migrations/00131_repull_places_and_sends.sql")
+    let (up, down) = include_str!("../../../../db/migrations/00132_repull_places_and_sends.sql")
         .split_once("-- +goose Down")
         .expect("a way back");
     let up = up

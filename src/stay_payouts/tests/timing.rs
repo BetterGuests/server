@@ -34,10 +34,10 @@ async fn a_paid_stay_is_paid_out_once_for_exactly_the_hosts_share() {
 }
 
 #[test]
-fn a_thousand_dollar_stay_owes_the_host_899_70() {
+fn a_thousand_dollar_stay_owes_the_host_900() {
     assert_eq!(
         100_000 - crate::guest_payments::fee_on(100_000),
-        89_970,
+        90_000,
         "the rule in money-rules.md"
     );
 }

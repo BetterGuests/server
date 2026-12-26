@@ -43,7 +43,7 @@ async fn the_host_is_told_when_the_payout_is_sent_and_sees_it_arrive() {
     assert_eq!(setup.shown(booking_id).await, HostSees::Sent);
     let told = setup.told("payout_sent").await;
     assert_eq!(told.len(), 1);
-    assert!(told[0].starts_with("$359.70 is on its way"), "{told:?}");
+    assert!(told[0].starts_with("$360.00 is on its way"), "{told:?}");
     setup.base.world().host.move_payout(booking_id, "paid");
     setup.service().settle(booking_id).await.unwrap();
     assert_eq!(setup.shown(booking_id).await, HostSees::Paid);

@@ -39,8 +39,8 @@ const APP_DATABASE_VARIABLE: &str = "TEST_DATABASE_URL";
 const ADMIN_DATABASE_VARIABLE: &str = "TEST_SUPERUSER_DATABASE_URL";
 
 pub const TOTAL: i64 = 100_000;
-pub const FEE: i64 = 10_030;
-const HOST_SHARE: i64 = 89_970;
+pub const FEE: i64 = 10_000;
+const HOST_SHARE: i64 = 90_000;
 
 const LOOK_EVERY: Duration = Duration::from_secs(5);
 const SETTLES_WITHIN: Duration = Duration::from_secs(60);

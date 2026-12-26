@@ -150,7 +150,7 @@ async fn undoing_the_payout_migration_refuses_to_destroy_payout_records() {
     };
     let booking_id = setup.due().await;
     let migrator = testing::migration_pool().await.expect("migration database");
-    let migration = include_str!("../../../db/migrations/00130_stay_payouts.sql");
+    let migration = include_str!("../../../db/migrations/00131_stay_payouts.sql");
     let (_, down) = migration.split_once("-- +goose Down").expect("a way back");
     let (before, statement) = down
         .split_once("-- +goose StatementBegin")

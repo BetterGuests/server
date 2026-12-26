@@ -224,7 +224,7 @@ fn only_a_card_error_or_an_expired_hold_counts_as_the_card_failing() {
 
 #[test]
 fn the_fee_never_passes_the_price() {
-    for (price, fee) in [(100_000, 10_030), (40_000, 4_030), (30, 30), (0, 0)] {
+    for (price, fee) in [(100_000, 10_000), (40_000, 4_000), (30, 3), (0, 0)] {
         assert_eq!(fee_on(price), fee, "{price}");
     }
 }

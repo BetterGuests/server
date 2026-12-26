@@ -32,7 +32,7 @@ const PLATFORM_SECRET: &str = "whsec_platform";
 const WEB_URL: &str = "https://app.example.com";
 const TWO_NIGHTS: u64 = 2;
 pub const STAY_CENTS: i64 = 40_000;
-pub const FEE_CENTS: i64 = 4_030;
+pub const FEE_CENTS: i64 = 4_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureAnswer {

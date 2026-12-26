@@ -184,11 +184,11 @@ async fn undoing_the_migrations_refuses_to_destroy_live_payment_records() {
     let migrator = testing::migration_pool().await.expect("migration database");
     for (migration, refusal) in [
         (
-            include_str!("../../../db/migrations/00129_guest_payments.sql"),
+            include_str!("../../../db/migrations/00130_guest_payments.sql"),
             "guest payments are still live",
         ),
         (
-            include_str!("../../../db/migrations/00128_host_stripe_accounts.sql"),
+            include_str!("../../../db/migrations/00129_host_stripe_accounts.sql"),
             "hosts have Stripe accounts",
         ),
     ] {
