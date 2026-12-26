@@ -11,8 +11,11 @@ use super::{
     MAX_LISTED_LISTINGS, MAX_LISTED_REPORTS, MAX_NOTE_CHARS, MAX_PAUSE_REASON_CHARS,
     MAX_POPULAR_CITIES, MAX_POPULAR_CITY_CHARS, MAX_POPULAR_LISTINGS, MAX_REPORT_CHARS, Options,
     POPULARITY_PERIOD, PopularListing, Publisher, REPORT_WINDOW, Report, ReportStatus, Role,
-    STATUS_CANCELLED, STATUS_COMPLETED, STATUS_CONFIRMED, Store, TeamReport,
+    STATUS_AWAITING_PAYMENT, STATUS_CANCELLED, STATUS_COMPLETED, STATUS_CONFIRMED, Store,
+    TeamReport,
 };
+use crate::bookings::BookingSystem;
+use crate::guest_payments::PaymentSettler;
 use crate::host_billing::HostFeeReverser;
 use crate::listings::PhotoSigner;
 use crate::stays::{self, Clock};
@@ -26,6 +29,8 @@ pub struct CancellationService {
     publisher: Arc<dyn Publisher>,
     photos: Option<Arc<dyn PhotoSigner>>,
     host_fees: Option<Arc<dyn HostFeeReverser>>,
+    guest_payments: Option<Arc<dyn PaymentSettler>>,
+    booking_system: Option<Arc<dyn BookingSystem>>,
     now: Clock,
 }
 
@@ -36,6 +41,8 @@ impl CancellationService {
             publisher,
             photos: None,
             host_fees: None,
+            guest_payments: None,
+            booking_system: None,
             now: Arc::new(Utc::now),
         }
     }
@@ -48,6 +55,25 @@ impl CancellationService {
     pub fn with_host_fees(mut self, fees: Arc<dyn HostFeeReverser>) -> Self {
         self.host_fees = Some(fees);
         self
+    }
+
+    pub fn with_guest_payments(mut self, payments: Arc<dyn PaymentSettler>) -> Self {
+        self.guest_payments = Some(payments);
+        self
+    }
+
+    pub fn with_booking_system(mut self, booking_system: Arc<dyn BookingSystem>) -> Self {
+        self.booking_system = Some(booking_system);
+        self
+    }
+
+    fn settle_and_take_back(&self, booking_ids: Vec<Uuid>) {
+        if let Some(system) = &self.booking_system {
+            system.take_back_soon(booking_ids.clone());
+        }
+        if let Some(payments) = &self.guest_payments {
+            payments.settle_soon(booking_ids);
+        }
     }
 
     pub fn with_listing_photos(mut self, photos: Arc<dyn PhotoSigner>) -> Self {
@@ -123,6 +149,7 @@ impl CancellationService {
         )
         .await
         .map_err(|_| Error::TimedOut)??;
+        self.settle_and_take_back(vec![booking_id]);
         self.reverse_host_fee(
             cancellation.host_id,
             cancellation.booking_id,
@@ -219,10 +246,12 @@ impl CancellationService {
             .team_cancel(admin_id, cancellation, &booking.status)
             .await?;
         tracing::info!(%booking_id, %admin_id, "Booking cancelled by the team");
+        self.settle_and_take_back(vec![booking_id]);
         self.reverse_host_fee(booking.host_id, booking.booking_id, None)
             .await;
-        for account in [booking.guest_id, booking.host_id] {
-            self.publish_booking(account, booking_id, STATUS_CANCELLED);
+        self.publish_booking(booking.guest_id, booking_id, STATUS_CANCELLED);
+        if booking.status != STATUS_AWAITING_PAYMENT {
+            self.publish_booking(booking.host_id, booking_id, STATUS_CANCELLED);
         }
         Ok(())
     }
@@ -341,19 +370,21 @@ impl CancellationService {
             .expired_requests(JOB_BATCH_SIZE)
             .await
             .map_err(|error| Error::Expiry(format!("list expired requests: {error}")))?;
-        let mut expired = 0;
+        let mut expired = Vec::new();
         let mut failures = Vec::new();
         for request in requests {
             match self.store.expire(request).await {
-                Ok(()) => expired += 1,
+                Ok(()) => expired.push(request.booking_id),
                 Err(Error::NotCancellable) => {}
                 Err(error) => {
                     failures.push(format!("expire booking {}: {error}", request.booking_id));
                 }
             }
         }
+        let count = expired.len();
+        self.settle_and_take_back(expired);
         if failures.is_empty() {
-            Ok(expired)
+            Ok(count)
         } else {
             Err(Error::Expiry(failures.join("\n")))
         }

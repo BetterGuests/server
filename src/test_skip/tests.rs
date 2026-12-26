@@ -398,6 +398,7 @@ async fn only_the_guest_or_host_can_skip_a_booking_ahead() {
                 starts_on,
                 ends_on: starts_on + Days::new(2),
                 expected_total_cents: None,
+                can_take_payment: false,
             },
         )
         .await

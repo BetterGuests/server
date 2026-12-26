@@ -5,9 +5,9 @@ use sqlx::postgres::PgPoolOptions;
 
 use super::*;
 use crate::server::routes::tables;
-use crate::server::{route_deps, routes};
+use crate::server::{RouteJobs, route_deps, routes};
 
-const PUBLIC: [&str; 33] = [
+const PUBLIC: [&str; 32] = [
     "/mcp",
     "GET /.well-known/oauth-authorization-server",
     "GET /.well-known/oauth-protected-resource",
@@ -37,10 +37,9 @@ const PUBLIC: [&str; 33] = [
     "POST /api/v1/email/unsubscribe",
     "POST /api/v1/search/interpret",
     "POST /api/v1/waitlist",
-    "POST /api/v1/webhooks/channex",
-    "POST /api/v1/webhooks/talus",
     "POST /oauth/register",
     "POST /oauth/token",
+    "POST /webhooks/stripe",
 ];
 
 const OUTER_BUT_SIGNED_IN: [&str; 2] = ["/api/v1/", "DELETE /api/v1/verification/data"];
@@ -67,23 +66,21 @@ fn setting(name: &str) -> String {
         "HOSPITABLE_CLIENT_ID" => "route-table-hospitable",
         "HOSPITABLE_CLIENT_SECRET" => "route-table-hospitable-secret",
         "PMS_TOKEN_KEY" => "route-table-personal-token-key-0123456789",
-        "TALUS_ACCOUNT_ID" => "account_route_table",
-        "TALUS_SECRET_KEY" => "sk_route_table",
-        "TALUS_WEBHOOK_SECRET" => "whs_route_table",
-        "CHANNEX_API_KEY" => "route-table-channex",
-        "CHANNEX_WEBHOOK_SECRET" => "route-table-channex-secret",
         _ => "",
     }
     .to_owned()
 }
 
-fn wired(lookup: &dyn Fn(&str) -> String) -> RouteDeps {
+fn wired_with_jobs(lookup: &dyn Fn(&str) -> String) -> (RouteDeps, RouteJobs) {
     let pool = PgPoolOptions::new()
         .acquire_timeout(Duration::from_millis(100))
         .connect_lazy("postgres://nobody@127.0.0.1:1/none")
         .expect("lazy pool");
-    let (deps, _) = route_deps(&pool, lookup).expect("every feature wires");
-    deps
+    route_deps(&pool, lookup).expect("every feature wires")
+}
+
+fn wired(lookup: &dyn Fn(&str) -> String) -> RouteDeps {
+    wired_with_jobs(lookup).0
 }
 
 fn everything_on() -> RouteDeps {
@@ -105,6 +102,65 @@ async fn checkout_quotes_are_mounted_only_when_hospitable_sign_in_is_set_up() {
     let mounted = owned(&api.patterns());
     assert!(!mounted.contains("POST /api/v1/listings/{listing_id}/checkout-quote"));
     assert!(mounted.contains("POST /api/v1/bookings"));
+}
+
+#[tokio::test]
+async fn repull_is_wired_only_when_switched_on_and_its_route_needs_the_secret_too() {
+    let with_repull = |enabled: &'static str, secret: &'static str| {
+        wired_with_jobs(&move |name: &str| match name {
+            "REPULL_ENABLED" => enabled.to_owned(),
+            "REPULL_API_KEY" => "sk_test_route_table".to_owned(),
+            "REPULL_WEBHOOK_SECRET" => secret.to_owned(),
+            _ => setting(name),
+        })
+    };
+    let (off, jobs_when_off) = with_repull("", "route-table-repull-secret");
+    let (on, jobs_when_on) = with_repull("true", "");
+    let (listening, _) = with_repull("true", "route-table-repull-secret");
+    assert!(off.repull.is_none());
+    assert!(jobs_when_off.repull_sync.is_none());
+    assert!(jobs_when_off.repull_sends.is_none());
+    assert!(on.repull.is_some());
+    assert!(jobs_when_on.repull_sync.is_some());
+    assert!(jobs_when_on.repull_sends.is_some());
+    let mounted = |deps: &RouteDeps| {
+        let tables = tables(deps);
+        let signed_in = tables
+            .signed_in
+            .expect("the signed-in routes are mounted")
+            .patterns()
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>();
+        (owned(&tables.public.patterns()), signed_in)
+    };
+    let (public_when_off, signed_in_when_off) = mounted(&off);
+    let (public_when_on, signed_in_when_on) = mounted(&on);
+    assert_eq!(public_when_on, public_when_off);
+    assert_eq!(
+        signed_in_when_on
+            .difference(&signed_in_when_off)
+            .collect::<Vec<_>>(),
+        [
+            "GET /api/v1/hosting/pms/repull/providers",
+            "POST /api/v1/hosting/pms/repull/finish",
+            "POST /api/v1/hosting/pms/repull/start",
+        ]
+    );
+    assert!(signed_in_when_off.is_subset(&signed_in_when_on));
+    let (public_when_listening, signed_in_when_listening) = mounted(&listening);
+    assert_eq!(signed_in_when_listening, signed_in_when_on);
+    assert_eq!(
+        public_when_listening
+            .difference(&public_when_off)
+            .collect::<Vec<_>>(),
+        ["POST /webhooks/repull"]
+    );
+    let refused = unauthenticated(&routes(&on), "POST /api/v1/hosting/pms/repull/start", 0).await;
+    assert_eq!(
+        (refused.status, refused.body.as_str()),
+        (StatusCode::UNAUTHORIZED, SIGN_IN_FIRST)
+    );
 }
 
 fn signed_in_patterns() -> BTreeSet<String> {

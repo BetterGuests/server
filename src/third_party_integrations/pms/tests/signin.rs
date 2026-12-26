@@ -173,14 +173,14 @@ fn sign_ins_stay_off_until_both_keys_and_a_safe_web_address_are_set() {
             .unwrap()
             .is_empty()
     );
-    let mut keys = HashMap::from([("OWNERREZ_CLIENT_ID", "c_1")]);
+    let mut keys = HashMap::from([("HOSPITABLE_CLIENT_ID", "c_1")]);
     assert_eq!(
         apps_from_lookup(lookup(&keys))
             .err()
             .map(|error| error.to_string()),
-        Some("OWNERREZ_CLIENT_ID and OWNERREZ_CLIENT_SECRET must be set together".to_owned())
+        Some("HOSPITABLE_CLIENT_ID and HOSPITABLE_CLIENT_SECRET must be set together".to_owned())
     );
-    keys.insert("OWNERREZ_CLIENT_SECRET", "s");
+    keys.insert("HOSPITABLE_CLIENT_SECRET", "s");
     keys.insert("APP_WEB_URL", "http://better-guests.example");
     assert_eq!(
         apps_from_lookup(lookup(&keys)).err(),
@@ -189,11 +189,12 @@ fn sign_ins_stay_off_until_both_keys_and_a_safe_web_address_are_set() {
     keys.insert("APP_WEB_URL", "https://better-guests.example/");
     let apps = apps_from_lookup(lookup(&keys)).unwrap();
     assert_eq!(apps.len(), 1);
+    assert_eq!(apps[0].provider, ProviderName::HOSPITABLE);
     assert!(
         apps[0]
             .authorizer
             .authorize_url("x")
-            .contains("https%3A%2F%2Fbetter-guests.example%2Fhosting%2Fconnect%2Fownerrez")
+            .contains("client_id=c_1")
     );
 }
 
@@ -284,59 +285,6 @@ fn a_unit_number_stays_on_its_own_line() {
     assert_eq!(
         street_lines("4B", "221 Baker Street"),
         ("221 Baker Street".to_owned(), "4B".to_owned())
-    );
-}
-
-#[tokio::test]
-async fn ownerrez_without_listing_access_still_lists_places() {
-    let (address, _) = api_answering(&[(
-        "/v2/properties",
-        r#"{"items":[{"id":5,"name":"Ridge house","active":true,"address":{"street1":"9 Ridge","city":"Taos","country":"US"},
-        "latitude":36.4,"longitude":-105.5,"property_type":"house","max_guests":6,"bedrooms":3,"bathrooms":2},{"id":6,"name":"Closed","active":false}]}"#,
-    )])
-    .await;
-    let source = OwnerRezSource::new("c_1", "s", "https://web/hosting/connect/ownerrez")
-        .with_base_url(address);
-
-    let properties = source.properties(&secret("t"), soon()).await.unwrap();
-
-    assert_eq!(properties.len(), 1);
-    assert_eq!(properties[0].max_guests, 6);
-    assert_eq!(properties[0].description, "");
-}
-
-#[tokio::test]
-async fn ownerrez_sends_its_app_keys_only_when_swapping_the_code() {
-    let (address, log) = serve(|seen| match seen.path.as_str() {
-        "/oauth/token" => r#"{"access_token":"at_1"}"#.into_response(),
-        _ => r#"{"items":[]}"#.into_response(),
-    })
-    .await;
-    let source = OwnerRezSource::new("c_1", "s", "https://web/back").with_base_url(address);
-
-    let token = source
-        .exchange("tc_code", soon())
-        .await
-        .unwrap()
-        .access_token;
-    source.properties(&secret(&token), soon()).await.unwrap();
-
-    assert_eq!(token, "at_1");
-    let log = log.lock().unwrap();
-    assert_eq!(log[0].header("authorization"), "Basic Y18xOnM=");
-    assert_eq!(log[0].header("user-agent"), "BetterGuests/1.0 (c_1)");
-    assert_eq!(
-        log[0].body,
-        "code=tc_code&grant_type=authorization_code&redirect_uri=https%3A%2F%2Fweb%2Fback"
-    );
-    for request in &log[1..] {
-        assert_eq!(request.header("authorization"), "Bearer at_1");
-        assert_eq!(request.header("user-agent"), "BetterGuests/1.0 (c_1)");
-    }
-    assert_eq!(log[1].query, "limit=100");
-    assert_eq!(
-        log[2].query,
-        "includeRooms=true&includeImages=true&includeDescriptions=text&limit=100"
     );
 }
 

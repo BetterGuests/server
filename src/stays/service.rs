@@ -7,8 +7,8 @@ use uuid::Uuid;
 use super::{
     ArrivalGuide, CHECK_OUT_LEAD_TIME, Clock, EARLIEST_CHECK_IN_TIME, EARLIEST_CHECK_OUT_TIME,
     Error, GuideInput, GuideStore, LATEST_CHECK_IN_TIME, LATEST_CHECK_OUT_TIME, Nudger, Phase,
-    Record, Role, STATUS_COMPLETED, STATUS_CONFIRMED, STATUS_PENDING, STATUS_REQUESTED, StayStore,
-    View, arrival_opens_at,
+    Record, Role, STATUS_AWAITING_PAYMENT, STATUS_COMPLETED, STATUS_CONFIRMED, STATUS_PENDING,
+    STATUS_REQUESTED, StayStore, View, arrival_opens_at,
 };
 use crate::contact_info;
 
@@ -200,7 +200,7 @@ fn view_of(record: Record, actor_id: Uuid, now: DateTime<Utc>) -> Result<View, E
     let arrival_opens_at = arrival_opens_at(check_in_at, record.approved_at);
     let check_out_opens_at = check_out_at - CHECK_OUT_LEAD_TIME;
     let phase = match record.status.as_str() {
-        STATUS_REQUESTED | STATUS_PENDING => Phase::AwaitingConfirmation,
+        STATUS_AWAITING_PAYMENT | STATUS_REQUESTED | STATUS_PENDING => Phase::AwaitingConfirmation,
         STATUS_COMPLETED => Phase::Completed,
         STATUS_CONFIRMED => {
             if record.checked_out_at.is_some() || now >= check_out_at {
@@ -219,10 +219,12 @@ fn view_of(record: Record, actor_id: Uuid, now: DateTime<Utc>) -> Result<View, E
     };
     let is_guest = role == Role::Guest;
     let arrival_visible = record.status == STATUS_CONFIRMED
+        && !record.payment_due
         && record.checked_out_at.is_none()
         && now >= arrival_opens_at
         && now < check_out_at;
-    let address_visible = record.status == STATUS_CONFIRMED || record.status == STATUS_COMPLETED;
+    let address_visible = !record.payment_due
+        && (record.status == STATUS_CONFIRMED || record.status == STATUS_COMPLETED);
     Ok(View {
         booking_id: record.booking_id,
         listing_id: record.listing_id,
@@ -238,7 +240,7 @@ fn view_of(record: Record, actor_id: Uuid, now: DateTime<Utc>) -> Result<View, E
         schedule: record.schedule,
         checked_in_at: record.checked_in_at,
         checked_out_at: record.checked_out_at,
-        can_check_in: is_guest && phase == Phase::CheckInOpen,
+        can_check_in: is_guest && phase == Phase::CheckInOpen && !record.payment_due,
         can_check_out: is_guest && phase == Phase::CheckedIn && now >= check_out_opens_at,
         arrival: record.arrival.filter(|_| !is_guest || arrival_visible),
         address: Some(record.address).filter(|_| !is_guest || address_visible),

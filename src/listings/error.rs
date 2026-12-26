@@ -28,9 +28,13 @@ pub enum Error {
     NotListingOwner,
     #[error("a current ID verification is required to publish a listing")]
     VerificationRequired,
+    #[error("connect your property system before listing a place")]
+    PropertySystemRequired,
+    #[error("paste the full link to this place's booking page, starting with https://")]
+    InvalidBookingLink,
     #[error("set a nightly price before publishing")]
     PriceRequired,
-    #[error("add a card before publishing")]
+    #[error("add a card before listing a place")]
     CardRequired,
     #[error("add at least 5 photos before publishing")]
     PhotoRequired,
@@ -87,6 +91,13 @@ impl Error {
                 | Self::RemoveUpcoming
                 | Self::DeleteHasMessages
                 | Self::DeleteProofHeld
+        )
+    }
+
+    pub fn is_temporary(&self) -> bool {
+        matches!(
+            self,
+            Self::PhotoCheckFailed(_) | Self::Context(..) | Self::Database(_) | Self::Other(_)
         )
     }
 

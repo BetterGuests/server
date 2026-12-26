@@ -6,8 +6,8 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::stripe_client::{Client, Form, StripeFailure, query_escape};
 use super::{Account, Card, CardSetup, Charge, Error, FeeResult, Gateway, OneOffCharge};
+use crate::stripe_api::{Client, Form, StripeFailure, query_escape};
 use crate::web;
 
 const METADATA_HOST_ID: &str = "metadata[host_id]";

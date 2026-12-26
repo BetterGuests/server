@@ -75,12 +75,16 @@ async fn run() -> anyhow::Result<()> {
     if deployment::background_jobs(setting)? {
         let RouteJobs {
             host_billing,
+            host_payouts,
+            guest_payments,
+            stay_payouts,
             boosts,
             trip_updates,
             calendar_sync,
+            repull_sync,
+            repull_sends,
             account_deletion,
             listing_purge,
-            channel_feed,
         } = route_jobs;
         supervised!(jobs, "id redaction", redaction);
         supervised!(jobs, "document retention", documents);
@@ -90,14 +94,20 @@ async fn run() -> anyhow::Result<()> {
         }
         supervised!(jobs, "verification pauses", pauses);
         supervised!(jobs, "host fee retries", host_billing);
+        supervised!(jobs, "host payment sign-up rechecks", host_payouts);
+        supervised!(jobs, "open guest payments", guest_payments);
+        supervised!(jobs, "host payouts", stay_payouts);
         supervised!(jobs, "boost renewals", boosts);
         supervised!(jobs, "trip updates", trip_updates);
         supervised!(jobs, "calendar sync", calendar_sync);
+        if let Some(repull_sync) = repull_sync {
+            supervised!(jobs, "Repull sync", repull_sync);
+        }
+        if let Some(repull_sends) = repull_sends {
+            supervised!(jobs, "Repull sends", repull_sends);
+        }
         supervised!(jobs, "account deletion", account_deletion);
         supervised!(jobs, "removed listing cleanup", listing_purge);
-        if let Some(channel_feed) = channel_feed {
-            supervised!(jobs, "channel manager bookings", channel_feed);
-        }
     } else {
         tracing::warn!(
             "Background jobs are off outside a deployment; set BACKGROUND_JOBS_ENABLED=true to run them against this database"

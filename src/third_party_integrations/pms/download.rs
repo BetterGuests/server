@@ -28,6 +28,13 @@ impl PhotoError {
     pub fn is_refused(&self) -> bool {
         matches!(self, Self::Refused | Self::Status(_) | Self::Size)
     }
+
+    pub fn is_temporary(&self) -> bool {
+        matches!(
+            self,
+            Self::Download(_) | Self::Read(_) | Self::Status(408 | 429 | 500..=599)
+        )
+    }
 }
 
 pub struct WebPhotoFetcher {

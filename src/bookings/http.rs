@@ -17,6 +17,12 @@ pub const STEPS_REQUIRED_CODE: &str = "steps_required";
 pub const BOOKING_REFUSED_CODE: &str = "booking_refused";
 pub const TRIP_OVERLAP_CODE: &str = "trip_overlap";
 pub const PRICE_CHANGED_CODE: &str = "price_changed";
+pub const APP_UPDATE_NEEDED_CODE: &str = "app_update_needed";
+const HOST_CHECKOUT_ONLY_CODE: &str = "host_checkout_only";
+const CHECKOUT_ENDED_CODE: &str = "checkout_ended";
+const PAYMENT_FAILED_CODE: &str = "payment_failed";
+const DATES_TAKEN_CODE: &str = "dates_taken";
+const BOOKING_SYSTEM_UNAVAILABLE_CODE: &str = "booking_system_unavailable";
 
 const MAX_CREATE_BODY_BYTES: usize = 1 << 20;
 const MAX_DECLINE_BODY_BYTES: usize = 4096;
@@ -44,6 +50,7 @@ pub trait BookingResponder: Send + Sync {
     async fn decline(&self, host_id: Uuid, booking_id: Uuid, reason: &str)
     -> Result<Detail, Error>;
     async fn cancel(&self, guest_id: Uuid, booking_id: Uuid) -> Result<Detail, Error>;
+    async fn continue_checkout(&self, guest_id: Uuid, booking_id: Uuid) -> Result<String, Error>;
 }
 
 #[async_trait]
@@ -93,6 +100,10 @@ impl BookingResponder for BookingService {
 
     async fn cancel(&self, guest_id: Uuid, booking_id: Uuid) -> Result<Detail, Error> {
         BookingService::cancel(self, guest_id, booking_id).await
+    }
+
+    async fn continue_checkout(&self, guest_id: Uuid, booking_id: Uuid) -> Result<String, Error> {
+        BookingService::continue_checkout(self, guest_id, booking_id).await
     }
 }
 
@@ -144,6 +155,8 @@ struct CreateBookingRequest {
     #[serde(deserialize_with = "web::null_as_default")]
     ends_on: String,
     expected_total_cents: Option<i64>,
+    #[serde(deserialize_with = "web::null_as_default")]
+    can_take_payment: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -211,6 +224,7 @@ pub async fn create_booking(
         starts_on,
         ends_on,
         expected_total_cents: request.expected_total_cents,
+        can_take_payment: request.can_take_payment,
     };
     match api.creator.create_booking(guest_id, input).await {
         Ok(booking) => web::json(StatusCode::CREATED, &booking),
@@ -251,6 +265,13 @@ pub fn create_failure(error: Error) -> Response {
         Error::TripOverlaps | Error::TripOverlap(_) => {
             web::error_with_code(StatusCode::CONFLICT, &message, TRIP_OVERLAP_CODE)
         }
+        Error::AppUpdateNeeded => {
+            web::error_with_code(StatusCode::CONFLICT, &message, APP_UPDATE_NEEDED_CODE)
+        }
+        Error::HostCheckoutOnly => {
+            web::error_with_code(StatusCode::CONFLICT, &message, HOST_CHECKOUT_ONLY_CODE)
+        }
+        Error::CheckoutUnavailable => failure(StatusCode::BAD_GATEWAY, &message),
         Error::BookingOverlaps
         | Error::ListingPaused
         | Error::OwnListing
@@ -279,8 +300,22 @@ fn service_failure(operation: &str, error: Error) -> Response {
         Error::BookingRefused => {
             web::error_with_code(StatusCode::CONFLICT, &message, BOOKING_REFUSED_CODE)
         }
+        Error::CheckoutEnded => {
+            web::error_with_code(StatusCode::CONFLICT, &message, CHECKOUT_ENDED_CODE)
+        }
+        Error::PaymentFailed => {
+            web::error_with_code(StatusCode::CONFLICT, &message, PAYMENT_FAILED_CODE)
+        }
+        Error::DatesTaken => web::error_with_code(StatusCode::CONFLICT, &message, DATES_TAKEN_CODE),
+        Error::BookingSystemUnavailable => web::error_with_code(
+            StatusCode::CONFLICT,
+            &message,
+            BOOKING_SYSTEM_UNAVAILABLE_CODE,
+        ),
+        Error::CheckoutUnavailable => failure(StatusCode::BAD_GATEWAY, &message),
         Error::NotAwaitingApproval
         | Error::NotCancellable
+        | Error::PaymentsPaused
         | Error::StayAlreadyStarted
         | Error::GuestBanned
         | Error::HostBillingRequired
@@ -403,5 +438,24 @@ pub async fn cancel_booking(
             api.responder().cancel(guest_id, booking_id).await,
         ),
         Err(response) => response,
+    }
+}
+
+pub async fn continue_checkout(
+    State(api): State<Arc<BookingApi>>,
+    user: MaybeUser,
+    Path(booking_id): Path<String>,
+) -> Response {
+    let (guest_id, booking_id) = match actor_and_booking(user, &booking_id) {
+        Ok(found) => found,
+        Err(response) => return response,
+    };
+    match api
+        .responder()
+        .continue_checkout(guest_id, booking_id)
+        .await
+    {
+        Ok(url) => web::json(StatusCode::OK, &serde_json::json!({ "checkout_url": url })),
+        Err(error) => service_failure("Continue checkout", error),
     }
 }

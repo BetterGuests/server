@@ -115,6 +115,7 @@ impl World {
                     starts_on,
                     ends_on: starts_on.checked_add_days(Days::new(2)).unwrap(),
                     expected_total_cents: None,
+                    can_take_payment: false,
                 },
             )
             .await

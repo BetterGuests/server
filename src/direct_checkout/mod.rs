@@ -1,3 +1,4 @@
+mod booking_link;
 mod http;
 mod service;
 mod store;
@@ -11,8 +12,8 @@ use crate::bookings::{self, BookingService};
 use crate::stays;
 use crate::third_party_integrations::pms::{self, GuestDetails, Guests};
 
-pub use http::checkout_quote;
-pub(crate) use http::failed;
+pub use booking_link::BookingLinkService;
+pub use http::{checkout_quote, open_booking_link};
 pub use service::CheckoutService;
 pub use store::PostgresCheckoutStore;
 
@@ -62,6 +63,7 @@ pub struct CheckoutListing {
     pub host_id: Uuid,
     pub time_zone: String,
     pub open_for_booking: bool,
+    pub booking_url: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -80,6 +82,8 @@ pub enum Error {
     DatesUnavailable,
     #[error("this place cannot take direct bookings right now")]
     DirectBookingUnavailable(#[source] pms::Error),
+    #[error("this place has no booking link yet")]
+    BookingLinkMissing,
     #[error("the booking system is busy, try again in a few minutes")]
     ProviderBusy,
     #[error("we could not get the price, try again: {0}")]
@@ -146,6 +150,11 @@ pub trait Quotes: Send + Sync {
         stay: Stay,
         purpose: Purpose,
     ) -> Result<CheckoutQuote, Error>;
+}
+
+#[async_trait]
+pub trait BookingLinks: Send + Sync {
+    async fn open(&self, guest_id: Uuid, stay: Stay) -> Result<String, Error>;
 }
 
 #[cfg(test)]

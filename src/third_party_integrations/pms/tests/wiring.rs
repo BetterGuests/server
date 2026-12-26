@@ -31,6 +31,15 @@ impl Importer for ImporterStub {
     ) -> Result<Vec<Outcome>, Error> {
         Ok(vec![])
     }
+
+    fn photo_progress(&self, _: Uuid) -> Vec<PhotoProgress> {
+        vec![PhotoProgress {
+            listing_id: Uuid::nil(),
+            total: 3,
+            saved: 1,
+            done: false,
+        }]
+    }
 }
 
 async fn answered(response: Response) -> (u16, String) {
@@ -139,16 +148,18 @@ async fn failures_keep_their_status_and_hide_the_detail() {
 }
 
 #[tokio::test]
-async fn a_connection_is_remembered_once() {
+async fn only_a_system_with_a_checkout_page_counts_as_connected() {
     let Some(pool) = testing::pool().await else {
         return;
     };
     let host = testing::signed_up_account(&pool).await;
     let store = PostgresConnectionStore::new(pool);
 
+    store.record(host, &ProviderName::LODGIFY).await.unwrap();
     assert!(!store.connected(host).await.unwrap());
-    store.record(host, &ProviderName::LODGIFY).await.unwrap();
-    store.record(host, &ProviderName::LODGIFY).await.unwrap();
+    assert!(!store.has_checkout_page(Uuid::new_v4()).await.unwrap());
+    store.record(host, &ProviderName::HOSPITABLE).await.unwrap();
+    store.record(host, &ProviderName::HOSPITABLE).await.unwrap();
 
     assert!(store.connected(host).await.unwrap());
     assert!(!store.connected(Uuid::new_v4()).await.unwrap());
@@ -164,6 +175,7 @@ async fn the_handlers_mount_as_routes() {
         .route("/connect", post(connect))
         .route("/preview", post(preview))
         .route("/import", post(import_properties))
+        .route("/photos", get(photo_progress))
         .route("/connections", get(connections))
         .route("/connections/{provider}", delete(disconnect))
         .with_state(state);
@@ -226,6 +238,22 @@ async fn hosts_see_and_disconnect_their_property_systems() {
 }
 
 #[tokio::test]
+async fn only_a_signed_in_host_can_follow_photo_copying() {
+    let unsigned = photo_progress(api(|| Error::ProviderBusy), MaybeUser(None)).await;
+    assert_eq!(answered(unsigned).await.0, 401);
+    let followed =
+        photo_progress(api(|| Error::ProviderBusy), MaybeUser(Some(Uuid::new_v4()))).await;
+    assert_eq!(
+        answered(followed).await,
+        (
+            200,
+            "{\"photos\":[{\"done\":false,\"listing_id\":\"00000000-0000-0000-0000-000000000000\",\"saved\":1,\"total\":3}]}\n"
+                .to_owned()
+        )
+    );
+}
+
+#[tokio::test]
 async fn without_a_store_hosts_have_no_property_systems() {
     let listed = connections(api(|| Error::ProviderBusy), MaybeUser(Some(Uuid::new_v4()))).await;
     assert_eq!(
@@ -277,7 +305,7 @@ async fn disconnecting_a_system_keeps_other_hosts_and_systems() {
         .collect();
     assert_eq!(left, vec!["hostaway".to_owned()]);
     assert_eq!(store.list(other).await.unwrap().len(), 1);
-    assert!(store.connected(host).await.unwrap());
+    assert!(!store.connected(host).await.unwrap());
 }
 
 #[tokio::test]
@@ -388,7 +416,7 @@ async fn a_kept_sign_in_is_replaced_only_by_the_generation_it_was_read_at_and_on
         None
     );
     assert_eq!(
-        store.kept(host, &ProviderName::OWNERREZ).await.unwrap(),
+        store.kept(host, &ProviderName::LODGIFY).await.unwrap(),
         None
     );
 }
@@ -462,7 +490,7 @@ async fn imported_and_earlier_listings_are_linked_and_readable_without_a_session
         )]),
         listings,
         writer,
-        Arc::new(FetcherStub),
+        Arc::new(FetcherStub::default()),
     )
     .with_links(links.clone())
     .with_background(|_| {});
@@ -608,7 +636,7 @@ async fn only_hospitable_sign_ins_and_links_can_be_stored() {
 
     assert!(
         store
-            .keep(host, &ProviderName::OWNERREZ, &tokens)
+            .keep(host, &ProviderName::LODGIFY, &tokens)
             .await
             .is_err()
     );
@@ -643,7 +671,7 @@ async fn only_hospitable_sign_ins_and_links_can_be_stored() {
         store
             .link(
                 host,
-                &ProviderName::OWNERREZ,
+                &ProviderName::LODGIFY,
                 &[Link {
                     listing_id: listing,
                     property_id: "o-1".to_owned(),

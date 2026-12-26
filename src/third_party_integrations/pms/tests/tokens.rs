@@ -413,7 +413,7 @@ async fn a_renewed_sign_in_that_cannot_be_saved_is_logged_as_an_error_without_it
 async fn only_hospitable_sign_ins_are_kept() {
     let vault = Arc::new(VaultStub::default());
     let service = SignInService::new(&[App {
-        provider: ProviderName::OWNERREZ,
+        provider: ProviderName::LODGIFY,
         client_secret: "app-secret".to_owned(),
         authorizer: Arc::new(RotatingAuthorizer::default()),
         source: None,
@@ -421,7 +421,7 @@ async fn only_hospitable_sign_ins_are_kept() {
     }])
     .with_vault(vault.clone());
     let host = Uuid::new_v4();
-    let address = service.start(host, &ProviderName::OWNERREZ).unwrap();
+    let address = service.start(host, &ProviderName::LODGIFY).unwrap();
     let state = Url::parse(&address)
         .unwrap()
         .query_pairs()
@@ -431,18 +431,18 @@ async fn only_hospitable_sign_ins_are_kept() {
         .into_owned();
 
     let pass = service
-        .finish(host, &ProviderName::OWNERREZ, "abc", &state)
+        .finish(host, &ProviderName::LODGIFY, "abc", &state)
         .await
         .unwrap();
 
     assert_eq!(
-        PassOpener::token(&service, host, &ProviderName::OWNERREZ, &pass).unwrap(),
+        PassOpener::token(&service, host, &ProviderName::LODGIFY, &pass).unwrap(),
         "access-abc"
     );
     assert!(vault.rows.lock().unwrap().is_empty());
     assert!(matches!(
         service
-            .access_token(host, &ProviderName::OWNERREZ, soon())
+            .access_token(host, &ProviderName::LODGIFY, soon())
             .await,
         Err(Error::SignInExpired)
     ));

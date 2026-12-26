@@ -188,6 +188,7 @@ async fn the_team_feed_shows_bookings_and_payments_only_to_admins() {
                 starts_on,
                 ends_on: starts_on + Days::new(2),
                 expected_total_cents: None,
+                can_take_payment: false,
             },
         )
         .await

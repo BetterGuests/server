@@ -34,7 +34,10 @@ impl PostgresStayStore {
                     COALESCE(a.entry_instructions, ''), COALESCE(a.entry_code, ''), COALESCE(a.wifi_name, ''),
                     COALESCE(a.wifi_password, ''), COALESCE(a.checkout_instructions, ''),
                     l.address_line1, COALESCE(l.address_line2, ''), COALESCE(l.city, ''), COALESCE(l.region, ''),
-                    COALESCE(l.postal_code, ''), COALESCE(l.country_code, '')
+                    COALESCE(l.postal_code, ''), COALESCE(l.country_code, ''),
+                    b.pays_here AND NOT EXISTS (
+                        SELECT 1 FROM app.guest_payments p WHERE p.booking_id = b.id AND p.status = 'paid'
+                    )
              FROM app.bookings b
              JOIN app.listings l ON l.id = b.listing_id
              LEFT JOIN app.booking_stays s ON s.booking_id = b.id
@@ -120,6 +123,7 @@ fn record_from(row: &PgRow) -> Result<Record, sqlx::Error> {
         schedule: schedule_from(row, 9)?,
         checked_in_at: row.try_get(12)?,
         checked_out_at: row.try_get(13)?,
+        payment_due: row.try_get(26)?,
         arrival: has_arrival.then_some(arrival),
         address: Address {
             line1: row.try_get(20)?,
@@ -158,6 +162,9 @@ impl StayStore for PostgresStayStore {
             "INSERT INTO app.booking_stays (booking_id, guest_id, checked_in_at)
              SELECT b.id, b.guest_id, $3 FROM app.bookings b
              WHERE b.id = $1 AND b.guest_id = $2 AND b.status = 'confirmed'
+               AND (NOT b.pays_here OR EXISTS (
+                   SELECT 1 FROM app.guest_payments p WHERE p.booking_id = b.id AND p.status = 'paid'
+               ))
              ON CONFLICT (booking_id) DO NOTHING",
         )
         .bind(booking_id)

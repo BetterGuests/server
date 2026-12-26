@@ -37,7 +37,7 @@ impl BackfillStore for PostgresTimeZoneStore {
             "SELECT l.id, l.city, COALESCE(l.region, '') AS region, l.latitude, l.longitude,
 		        EXISTS (SELECT 1 FROM app.listing_arrival_guides g WHERE g.listing_id = l.id) AS has_arrival_guide,
 		        (SELECT count(*) FROM app.bookings b
-		          WHERE b.listing_id = l.id AND b.status IN ('requested', 'pending', 'confirmed')
+		          WHERE b.listing_id = l.id AND b.status IN ('awaiting_payment', 'requested', 'pending', 'confirmed')
 		            AND b.ends_on >= current_date) AS open_bookings
 		 FROM app.listings l
 		 WHERE l.time_zone = $1

@@ -6,6 +6,7 @@ use uuid::Uuid;
 use super::super::service::validate_create_input;
 use super::super::*;
 use super::stubs::*;
+use crate::listings::{BoxError, HostPms};
 
 #[tokio::test]
 async fn create_booking_validation() {
@@ -46,6 +47,7 @@ async fn create_booking_validation() {
                     starts_on,
                     ends_on,
                     expected_total_cents: None,
+                    can_take_payment: false,
                 },
             )
             .await;
@@ -100,6 +102,35 @@ async fn create_booking_stops_when_the_listing_cannot_be_read() {
         .await;
     assert!(matches!(outcome, Err(Error::ListingPaused)));
     assert_eq!(store.created(), None);
+}
+
+struct CheckoutPages(bool);
+
+#[async_trait]
+impl HostPms for CheckoutPages {
+    async fn connected(&self, _: Uuid) -> Result<bool, BoxError> {
+        Ok(true)
+    }
+
+    async fn has_checkout_page(&self, _: Uuid) -> Result<bool, BoxError> {
+        Ok(self.0)
+    }
+}
+
+#[tokio::test]
+async fn a_place_with_the_hosts_checkout_page_takes_no_request_here() {
+    for on_host_page in [true, false] {
+        let store = Arc::new(StoreStub::default());
+        let outcome = service_with(store.clone())
+            .with_property_systems(Arc::new(CheckoutPages(on_host_page)))
+            .create_booking(Uuid::new_v4(), stay(date(2026, 6, 10), 2))
+            .await;
+        assert_eq!(
+            matches!(outcome, Err(Error::HostCheckoutOnly)),
+            on_host_page
+        );
+        assert_eq!(store.created().is_none(), on_host_page);
+    }
 }
 
 #[tokio::test]
@@ -209,7 +240,7 @@ async fn a_booking_cannot_hold_dates_far_ahead_or_stack_open_requests() {
             open_requests,
             ..StoreStub::default()
         }))
-        .refuse_against_listing_rules(Uuid::new_v4(), &input)
+        .refuse_against_listing_rules(Uuid::new_v4(), &input, false)
         .await
     };
     assert!(request(MAX_DAYS_AHEAD, MAX_OPEN_REQUESTS - 1).await.is_ok());

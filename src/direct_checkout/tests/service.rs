@@ -385,7 +385,7 @@ async fn a_place_not_linked_to_hospitable_is_not_found() {
         .0
         .get_mut(&stay.listing_id)
         .unwrap()
-        .provider = ProviderName::OWNERREZ;
+        .provider = ProviderName::LODGIFY;
     assert!(matches!(
         elsewhere
             .service(kept_token(), &address)
@@ -620,7 +620,7 @@ async fn only_places_linked_to_hospitable_offer_direct_checkout() {
         elsewhere,
         LinkedProperty {
             host_id: world.host,
-            provider: ProviderName::OWNERREZ,
+            provider: ProviderName::LODGIFY,
             property_id: "o-1".to_owned(),
         },
     );

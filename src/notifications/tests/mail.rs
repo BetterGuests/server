@@ -224,6 +224,30 @@ async fn a_safety_report_email_links_the_team_to_the_safety_queue() {
 }
 
 #[tokio::test]
+async fn payout_emails_open_the_payments_page() {
+    for kind in ["payout_sent", "payout_setup_needed", "payout_on_hold"] {
+        let queue = MailQueue::holding(vec![PendingEmail {
+            notification_id: Uuid::new_v4(),
+            kind: Kind::from(kind.to_owned()),
+            title: "Your payout".to_owned(),
+            ..PendingEmail::default()
+        }]);
+        let sender = Arc::new(Sender::default());
+        mail(&queue, &sender, "https://app.example.com")
+            .send_due()
+            .await
+            .1
+            .unwrap();
+        let sent = sender.sent().remove(0);
+        assert!(
+            sent.text
+                .ends_with("https://app.example.com/hosting/payments")
+        );
+        assert!(sent.html.contains("Open your payments"), "{kind}");
+    }
+}
+
+#[tokio::test]
 async fn optional_emails_carry_a_way_out_and_wait_until_there_is_one() {
     let (conversation, token) = (Uuid::new_v4(), Uuid::new_v4());
     let pending = vec![

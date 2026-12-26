@@ -5,14 +5,16 @@ use sqlx::{AssertSqlSafe, PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::{
-    Booking, BookingStore, Detail, DetailStore, Error, ListingRules, MAX_OPEN_REQUESTS, Role,
-    Status,
+    Booking, BookingStore, Detail, DetailStore, Error, ListingRules, MAX_OPEN_REQUESTS,
+    PaymentState, Role, Status,
 };
 use crate::db;
+use crate::guest_payments::{self, PaymentStatus};
 
 const EXCLUSION_VIOLATION_CODE: &str = "23P01";
 const RESTRICT_VIOLATION_CODE: &str = "23001";
 const TRIP_OVERLAP_SQLSTATE: &str = "BG001";
+const NOT_RESERVED_SQLSTATE: &str = "BG002";
 
 const MAX_LISTED_BOOKINGS: i64 = 100;
 
@@ -24,11 +26,14 @@ const DETAIL_COLUMNS: &str = "b.id, b.listing_id, b.guest_id, l.host_id, b.statu
 	EXISTS (SELECT 1 FROM app.listing_suspensions s WHERE s.listing_id = b.listing_id AND s.lifted_at IS NULL),
 	l.time_zone, COALESCE(b.decline_reason, ''),
 	COALESCE(b.stay_cents, (b.ends_on - b.starts_on) * COALESCE(b.nightly_price_cents, l.nightly_price_cents, 0)),
-	COALESCE(b.verification_level, ''), b.discount_percent, b.discount_cents";
+	COALESCE(b.verification_level, ''), b.discount_percent, b.discount_cents, b.pays_here, b.requested_at,
+	p.status, p.full_refund_due_at IS NOT NULL, COALESCE(c.cancelled_by = 'payment_failed', false)";
 
 const DETAIL_FROM: &str = "FROM app.bookings b
 	JOIN app.listings l ON l.id = b.listing_id
-	LEFT JOIN app.account_names gn ON gn.account_id = b.guest_id";
+	LEFT JOIN app.account_names gn ON gn.account_id = b.guest_id
+	LEFT JOIN app.guest_payments p ON p.booking_id = b.id
+	LEFT JOIN app.booking_cancellations c ON c.booking_id = b.id";
 
 #[derive(Clone)]
 pub struct PostgresBookingStore {
@@ -111,7 +116,7 @@ impl BookingStore for PostgresBookingStore {
 			SELECT l.time_zone,
 			       COALESCE((SELECT r.minimum_nights FROM app.listing_night_rates r WHERE r.listing_id = l.id AND r.night = $2), l.minimum_nights),
 			       (SELECT count(*) FROM app.bookings b
-			        WHERE b.guest_id = app.current_user_id() AND b.status = 'requested'
+			        WHERE b.guest_id = app.current_user_id() AND b.status IN ('awaiting_payment', 'requested')
 			       ),
 			       app.host_billing_on_hold(l.host_id)
 			FROM app.listings l WHERE l.id = $1",
@@ -160,7 +165,7 @@ impl BookingStore for PostgresBookingStore {
             .await
             .map_err(|error| Error::Database("lock guest requests", error))?;
         let open_requests: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM app.bookings WHERE guest_id = $1 AND status = 'requested'",
+            "SELECT count(*) FROM app.bookings WHERE guest_id = $1 AND status IN ('awaiting_payment', 'requested')",
         )
         .bind(booking.guest_id)
         .fetch_one(&mut *tx)
@@ -171,8 +176,8 @@ impl BookingStore for PostgresBookingStore {
         }
 
         let total_cents: i32 = sqlx::query_scalar(
-            "INSERT INTO app.bookings (id, listing_id, guest_id, status, starts_on, ends_on, created_at, verification_id, verification_level, discount_percent)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), $10)
+            "INSERT INTO app.bookings (id, listing_id, guest_id, status, starts_on, ends_on, created_at, verification_id, verification_level, discount_percent, pays_here)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), $10, $11)
 			 RETURNING COALESCE(stay_cents, 0)",
         )
         .bind(booking.id)
@@ -185,6 +190,7 @@ impl BookingStore for PostgresBookingStore {
         .bind(booking.verification_id)
         .bind(&booking.verification_level)
         .bind(booking.discount_percent)
+        .bind(booking.pays_here)
         .fetch_one(&mut *tx)
         .await
         .map_err(|error| match db::error_code(&error).as_deref() {
@@ -199,6 +205,9 @@ impl BookingStore for PostgresBookingStore {
             .is_some_and(|expected| expected != total_cents)
         {
             return Err(Error::PriceChanged { total_cents });
+        }
+        if booking.pays_here {
+            start_payment(&mut tx, booking.id, total_cents).await?;
         }
         tx.commit()
             .await
@@ -234,7 +243,7 @@ impl DetailStore for PostgresBookingStore {
     ) -> Result<Vec<Detail>, Error> {
         self.list(
             guest_id,
-            "WHERE b.guest_id = $1 AND b.status IN ('requested', 'confirmed') AND daterange(b.starts_on, b.ends_on, '[)') && daterange($3, $4, '[)') ORDER BY b.starts_on, b.created_at LIMIT $2",
+            "WHERE b.guest_id = $1 AND b.status IN ('awaiting_payment', 'requested', 'confirmed') AND daterange(b.starts_on, b.ends_on, '[)') && daterange($3, $4, '[)') ORDER BY b.starts_on, b.created_at LIMIT $2",
             Some((starts_on, ends_on)),
         )
         .await
@@ -252,7 +261,7 @@ impl DetailStore for PostgresBookingStore {
     async fn list_requests_for_host(&self, host_id: Uuid) -> Result<Vec<Detail>, Error> {
         self.list(
             host_id,
-            "WHERE l.host_id = $1 AND b.status = 'requested' ORDER BY b.created_at ASC LIMIT $2",
+            "WHERE l.host_id = $1 AND b.status = 'requested' ORDER BY COALESCE(b.requested_at, b.created_at) ASC LIMIT $2",
             None,
         )
         .await
@@ -273,7 +282,8 @@ impl DetailStore for PostgresBookingStore {
             "UPDATE app.bookings b
 			 SET status = $3, decided_at = $4, decline_reason = NULLIF($5, '')
 			 FROM app.listings l
-			 WHERE b.id = $1 AND l.id = b.listing_id AND l.host_id = $2 AND b.status = 'requested'",
+			 WHERE b.id = $1 AND l.id = b.listing_id AND l.host_id = $2 AND b.status = 'requested'
+			   AND ($3 <> 'confirmed' OR NOT b.pays_here OR app.paid_place_host(l.id) IS NOT NULL)",
         )
         .bind(booking_id)
         .bind(host_id)
@@ -285,19 +295,25 @@ impl DetailStore for PostgresBookingStore {
         .map_err(|error| match db::error_code(&error).as_deref() {
             Some(RESTRICT_VIOLATION_CODE) => Error::ListingPaused,
             Some(EXCLUSION_VIOLATION_CODE) => Error::BookingOverlaps,
+            Some(NOT_RESERVED_SQLSTATE) => Error::BookingSystemUnavailable,
             _ => Error::Database("decide booking", error),
         })?;
         if updated.rows_affected() != 1 {
-            return Err(missing_or_conflict(
-                &mut tx,
-                Error::NotAwaitingApproval,
-                "SELECT EXISTS (
-				SELECT 1 FROM app.bookings b JOIN app.listings l ON l.id = b.listing_id
-				WHERE b.id = $1 AND l.host_id = $2)",
-                booking_id,
-                host_id,
+            let still_requested: Option<bool> = sqlx::query_scalar(
+                "SELECT b.status = 'requested'
+				 FROM app.bookings b JOIN app.listings l ON l.id = b.listing_id
+				 WHERE b.id = $1 AND l.host_id = $2",
             )
-            .await);
+            .bind(booking_id)
+            .bind(host_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|error| Error::Database("look up booking", error))?;
+            return Err(match still_requested {
+                None => Error::BookingNotFound,
+                Some(true) => Error::PaymentsPaused,
+                Some(false) => Error::NotAwaitingApproval,
+            });
         }
         tx.commit()
             .await
@@ -333,6 +349,50 @@ impl DetailStore for PostgresBookingStore {
     }
 }
 
+async fn start_payment(
+    connection: &mut PgConnection,
+    booking_id: Uuid,
+    total_cents: i64,
+) -> Result<(), Error> {
+    let starting = |error| Error::Database("start the guest payment", error);
+    let fee_cents = i32::try_from(guest_payments::fee_on(total_cents))
+        .map_err(|error| starting(sqlx::Error::Encode(error.into())))?;
+    sqlx::query("SELECT app.start_guest_payment($1, $2, $1)")
+        .bind(booking_id)
+        .bind(fee_cents)
+        .execute(connection)
+        .await
+        .map_err(starting)?;
+    Ok(())
+}
+
+fn payment_state(
+    status: Status,
+    payment: PaymentStatus,
+    refund_due: bool,
+    charge_failed: bool,
+    was_requested: bool,
+) -> PaymentState {
+    if refund_due {
+        return PaymentState::RefundDue;
+    }
+    if charge_failed {
+        return PaymentState::Failed;
+    }
+    let over = matches!(status, Status::Cancelled | Status::Declined);
+    match payment {
+        PaymentStatus::Paid => PaymentState::Paid,
+        PaymentStatus::Failed => PaymentState::Failed,
+        PaymentStatus::Released if was_requested => PaymentState::HoldReleased,
+        PaymentStatus::Released => PaymentState::NotFinished,
+        _ if over => PaymentState::ReleasingHold,
+        PaymentStatus::AwaitingCard => PaymentState::FinishPaying,
+        PaymentStatus::Held if status == Status::Requested => PaymentState::CardHeld,
+        PaymentStatus::Held | PaymentStatus::Capturing => PaymentState::Charging,
+        PaymentStatus::Releasing => PaymentState::ReleasingHold,
+    }
+}
+
 async fn missing_or_conflict(
     connection: &mut PgConnection,
     conflict: Error,
@@ -359,6 +419,22 @@ fn scan_detail(row: &PgRow) -> Result<Detail, sqlx::Error> {
     let verification_id: Option<Uuid> = row.try_get(9)?;
     let stay_cents = i64::from(row.try_get::<i32, _>(24)?);
     let discount_cents = i64::from(row.try_get::<i32, _>(27)?);
+    let requested_at: Option<DateTime<Utc>> = row.try_get(29)?;
+    let payment = row
+        .try_get::<Option<String>, _>(30)?
+        .map(|payment| {
+            let payment = PaymentStatus::parse(&payment).ok_or_else(|| {
+                sqlx::Error::Decode(format!("unknown payment status {payment:?}").into())
+            })?;
+            Ok::<_, sqlx::Error>(payment_state(
+                status,
+                payment,
+                row.try_get(31)?,
+                row.try_get(32)?,
+                requested_at.is_some(),
+            ))
+        })
+        .transpose()?;
     Ok(Detail {
         booking: Booking {
             id: row.try_get(0)?,
@@ -374,6 +450,9 @@ fn scan_detail(row: &PgRow) -> Result<Detail, sqlx::Error> {
             verification_level: row.try_get(25)?,
             discount_percent: row.try_get::<i32, _>(26)?.into(),
             expected_total_cents: None,
+            pays_here: row.try_get(28)?,
+            requested_at,
+            checkout_url: String::new(),
         },
         host_id: row.try_get(3)?,
         role: Role::Guest,
@@ -396,6 +475,7 @@ fn scan_detail(row: &PgRow) -> Result<Detail, sqlx::Error> {
         listing_paused: row.try_get(21)?,
         listing_time_zone: row.try_get(22)?,
         decline_reason: row.try_get(23)?,
+        payment,
     })
 }
 

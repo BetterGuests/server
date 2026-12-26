@@ -83,6 +83,30 @@ fn who_hears_what_during_a_stay() {
             vec![],
         ),
         (
+            "a charge that failed reaches both sides",
+            Journey {
+                cancelled_by: "payment_failed".to_owned(),
+                ..stay("cancelled")
+            },
+            check_in_utc() - hours(72),
+            vec!["guest:booking_cancelled", "host:booking_cancelled"],
+        ),
+        (
+            "dates taken somewhere else reach both sides",
+            Journey {
+                cancelled_by: "dates_taken".to_owned(),
+                ..stay("cancelled")
+            },
+            check_in_utc() - hours(72),
+            vec!["guest:booking_cancelled", "host:booking_cancelled"],
+        ),
+        (
+            "a stay still being paid for tells nobody",
+            stay("awaiting_payment"),
+            check_in_utc() - hours(72),
+            vec![],
+        ),
+        (
             "confirmed well ahead",
             stay("confirmed"),
             check_in_utc() - hours(96),
@@ -261,4 +285,73 @@ fn events_keep_the_wire_shape() {
         serde_json::to_string(&alert).unwrap(),
         r#"{"booking_id":"00000000-0000-0000-0000-000000000000","kind":"check_in_open","title":"t","body":"b"}"#
     );
+}
+
+#[test]
+fn a_failed_payment_is_told_without_blaming_the_card() {
+    let journey = Journey {
+        cancelled_by: "payment_failed".to_owned(),
+        ..stay("cancelled")
+    };
+    let plan = plan_for(&journey, end_utc() + TimeDelta::days(5)).unwrap();
+    assert_eq!(plan.alerts.len(), 2);
+    for alert in &plan.alerts {
+        let said = format!("{} {}", alert.title, alert.body);
+        assert!(!said.to_lowercase().contains("card"), "{said}");
+        assert!(said.contains("cancelled"), "{said}");
+    }
+}
+
+#[test]
+fn dates_taken_somewhere_else_blame_neither_the_guest_nor_the_host() {
+    let journey = Journey {
+        cancelled_by: "dates_taken".to_owned(),
+        ..stay("cancelled")
+    };
+    let plan = plan_for(&journey, check_in_utc() - TimeDelta::hours(72)).unwrap();
+    let told = |recipient: Uuid| {
+        plan.alerts
+            .iter()
+            .find(|alert| alert.recipient == recipient)
+            .map(|alert| alert.body.clone())
+            .unwrap()
+    };
+    assert!(told(*GUEST).contains("You were not charged"));
+    assert!(told(*HOST).contains("does not count as a cancellation by you"));
+    assert_eq!(plan.notes.len(), 1);
+}
+
+#[test]
+fn a_failed_payment_relabelled_by_the_undo_sends_nothing_more() {
+    let told = |cancelled_by: &str| {
+        let journey = Journey {
+            cancelled_by: cancelled_by.to_owned(),
+            ..stay("cancelled")
+        };
+        let sent = plan_for(
+            &Journey {
+                cancelled_by: "payment_failed".to_owned(),
+                ..journey.clone()
+            },
+            check_in_utc(),
+        )
+        .unwrap();
+        let journey = Journey {
+            sent_notifications: sent
+                .alerts
+                .iter()
+                .map(|alert| sent_key(&alert.kind, alert.recipient))
+                .collect(),
+            posted_events: sent
+                .notes
+                .iter()
+                .map(|note| note.kind.as_str().to_owned())
+                .collect(),
+            ..journey
+        };
+        let plan = plan_for(&journey, check_in_utc()).unwrap();
+        plan.alerts.len() + plan.notes.len()
+    };
+    assert_eq!(told("team"), 0);
+    assert!(told("expired") > 0);
 }

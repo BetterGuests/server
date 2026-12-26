@@ -10,6 +10,7 @@ use crate::bookings;
 use crate::direct_checkout;
 use crate::guest_tier;
 use crate::host_billing;
+use crate::host_payouts;
 use crate::identity_proxy;
 use crate::listings;
 use crate::manual_id;
@@ -18,7 +19,6 @@ use crate::notifications::{AccountEmails, EmailAddresses as _};
 use crate::object_store;
 use crate::profiles;
 use crate::third_party_integrations::pms::GuestDetails;
-use crate::third_party_integrations::talus;
 use crate::trust;
 use crate::verification::{CurrentChecker, CurrentVerifier};
 
@@ -143,6 +143,14 @@ impl direct_checkout::GuestContacts for AccountContacts {
     }
 }
 
+#[async_trait]
+impl host_payouts::HostEmails for AccountContacts {
+    async fn verified_email(&self, host_id: Uuid) -> anyhow::Result<Option<String>> {
+        let found = direct_checkout::GuestContacts::contact(self, host_id).await?;
+        Ok(Some(found.email).filter(|email| !email.is_empty()))
+    }
+}
+
 pub struct ManualCheckEmails(pub AccountEmails);
 
 #[async_trait]
@@ -199,18 +207,5 @@ impl profiles::ObjectStore for BannerObjects {
 
     async fn remove(&self, key: &str) -> anyhow::Result<()> {
         Ok(self.0.remove(key).await?)
-    }
-}
-
-#[async_trait]
-impl talus::Contacts for AccountContacts {
-    async fn contact(&self, host_id: Uuid) -> Result<talus::HostContact, talus::Error> {
-        let found = direct_checkout::GuestContacts::contact(self, host_id)
-            .await
-            .map_err(|error| talus::Error::Other(error.into()))?;
-        Ok(talus::HostContact {
-            email: found.email,
-            first_name: found.first_name,
-        })
     }
 }

@@ -104,6 +104,7 @@ impl World {
                     starts_on: start,
                     ends_on: start + Days::new(2),
                     expected_total_cents: None,
+                    can_take_payment: false,
                 },
             )
             .await

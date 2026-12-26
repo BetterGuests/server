@@ -9,15 +9,16 @@ use regex::Regex;
 use uuid::Uuid;
 
 use super::fingerprint::fingerprint_of;
+use super::booking_link::booking_link;
 use super::house_rules::{HOUSE_RULE_OPTIONS, validate_rules};
 use super::photo::bounded_card_version_of;
 use super::public::PHOTO_URL_LIFETIME;
 use super::{
-    Address, Amenity, BackgroundRunner, CreateListingInput, Error, HostCards, HostVerifier,
-    HouseRule, Listing, ListingCreator, ListingDeleter, ListingPhoto, ListingPublishStore,
-    ListingPublisher, ListingStatus, ListingStore, ListingType, MediaManager, MediaStore,
-    PhotoFileWriter, PhotoFingerprint, PhotoObjects, PhotoRefusal, PhotoScreener, PhotoScreening,
-    PhotoTicket, PropertyType, ScreeningVerdict, Setup, TimeZoneFinder,
+    Address, Amenity, BackgroundRunner, CreateListingInput, Error, HostCards, HostPms,
+    HostVerifier, HouseRule, Listing, ListingCreator, ListingDeleter, ListingPhoto,
+    ListingPublishStore, ListingPublisher, ListingStatus, ListingStore, ListingType, MediaManager,
+    MediaStore, PhotoFileWriter, PhotoFingerprint, PhotoObjects, PhotoRefusal, PhotoScreener,
+    PhotoScreening, PhotoTicket, PropertyType, ScreeningVerdict, Setup, TimeZoneFinder,
 };
 use crate::{contact_info, photo_clean, stays};
 
@@ -135,6 +136,7 @@ pub struct ListingService {
     publish_store: Option<Arc<dyn ListingPublishStore>>,
     verifier: Option<Arc<dyn HostVerifier>>,
     host_verification_required: bool,
+    property_systems: Option<Arc<dyn HostPms>>,
     cards: Option<Arc<dyn HostCards>>,
     media: Option<Arc<dyn MediaStore>>,
     objects: Option<Arc<dyn PhotoObjects>>,
@@ -152,6 +154,7 @@ impl ListingService {
             publish_store: None,
             verifier: None,
             host_verification_required: true,
+            property_systems: None,
             cards: None,
             media: None,
             objects: None,
@@ -165,6 +168,11 @@ impl ListingService {
 
     pub fn with_time_zones(mut self, finder: Arc<dyn TimeZoneFinder>) -> Self {
         self.time_zones = Some(finder);
+        self
+    }
+
+    pub fn with_property_system_requirement(mut self, systems: Arc<dyn HostPms>) -> Self {
+        self.property_systems = Some(systems);
         self
     }
 
@@ -218,6 +226,44 @@ impl ListingService {
             .unwrap_or_else(|| stays::DEFAULT_TIME_ZONE.to_owned())
     }
 
+    async fn require_property_system(&self, host_id: Uuid) -> Result<(), Error> {
+        let Some(systems) = &self.property_systems else {
+            return Ok(());
+        };
+        let connected = systems
+            .connected(host_id)
+            .await
+            .map_err(|error| Error::context("check property system", error))?;
+        if !connected {
+            return Err(Error::PropertySystemRequired);
+        }
+        Ok(())
+    }
+
+    async fn require_card(&self, host_id: Uuid) -> Result<(), Error> {
+        let Some(cards) = &self.cards else {
+            return Ok(());
+        };
+        let saved = cards
+            .has_card(host_id)
+            .await
+            .map_err(|error| Error::context("check host card", error))?;
+        if !saved {
+            return Err(Error::CardRequired);
+        }
+        Ok(())
+    }
+
+    async fn create_by_hand(
+        &self,
+        host_id: Uuid,
+        input: CreateListingInput,
+    ) -> Result<Listing, Error> {
+        self.require_property_system(host_id).await?;
+        self.require_card(host_id).await?;
+        self.create_listing(host_id, input).await
+    }
+
     pub async fn create_listing(
         &self,
         host_id: Uuid,
@@ -268,15 +314,8 @@ impl ListingService {
                 return Err(Error::VerificationRequired);
             }
         }
-        if let Some(cards) = &self.cards {
-            let saved = cards
-                .has_card(host_id)
-                .await
-                .map_err(|error| Error::context("check host card", error))?;
-            if !saved {
-                return Err(Error::CardRequired);
-            }
-        }
+        self.require_property_system(host_id).await?;
+        self.require_card(host_id).await?;
         self.screen_pending_photos(host_id, listing_id).await?;
         publish_store.publish(host_id, listing_id).await
     }
@@ -533,6 +572,19 @@ impl ListingService {
         }
         self.media()?
             .set_minimum_nights(host_id, listing_id, nights)
+            .await?;
+        self.setup(host_id, listing_id).await
+    }
+
+    pub async fn set_booking_url(
+        &self,
+        host_id: Uuid,
+        listing_id: Uuid,
+        booking_url: &str,
+    ) -> Result<Setup, Error> {
+        let link = booking_link(booking_url).ok_or(Error::InvalidBookingLink)?;
+        self.media()?
+            .set_booking_url(host_id, listing_id, &link)
             .await?;
         self.setup(host_id, listing_id).await
     }
@@ -916,7 +968,7 @@ impl ListingCreator for ListingService {
         host_id: Uuid,
         input: CreateListingInput,
     ) -> Result<Listing, Error> {
-        ListingService::create_listing(self, host_id, input).await
+        self.create_by_hand(host_id, input).await
     }
 
     fn deleter(&self) -> Option<&dyn ListingDeleter> {
@@ -1008,5 +1060,14 @@ impl MediaManager for ListingService {
         nights: i64,
     ) -> Result<Setup, Error> {
         ListingService::set_minimum_nights(self, host_id, listing_id, nights).await
+    }
+
+    async fn set_booking_url(
+        &self,
+        host_id: Uuid,
+        listing_id: Uuid,
+        booking_url: &str,
+    ) -> Result<Setup, Error> {
+        ListingService::set_booking_url(self, host_id, listing_id, booking_url).await
     }
 }

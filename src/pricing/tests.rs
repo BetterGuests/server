@@ -191,6 +191,71 @@ async fn only_a_place_with_direct_checkout_says_so_and_others_leave_the_field_ou
     assert_eq!(hidden.get("direct_checkout"), None);
 }
 
+struct PaymentsOn;
+
+#[async_trait]
+impl GuestPayments for PaymentsOn {
+    async fn takes_payment(&self, _: Uuid) -> anyhow::Result<bool> {
+        Ok(true)
+    }
+}
+
+#[tokio::test]
+async fn a_place_with_the_hosts_checkout_never_takes_payment_here() {
+    let linked = Uuid::new_v4();
+    let service = service(DiscountsStub(Some(("new", 0))))
+        .with_direct_checkout(Arc::new(CheckoutStub(Some(linked))))
+        .with_guest_payments(Arc::new(PaymentsOn));
+
+    let on_host_page = service.quote(linked, stay_dates()).await.unwrap();
+    let other = service.quote(Uuid::new_v4(), stay_dates()).await.unwrap();
+
+    assert!(on_host_page.direct_checkout && !on_host_page.pays_here);
+    assert!(!other.direct_checkout && other.pays_here);
+}
+
+struct LinkedStore;
+
+#[async_trait]
+impl Store for LinkedStore {
+    async fn quote(&self, listing_id: Uuid, stay: Dates) -> Result<Quote, Error> {
+        let quote = StoreStub::default().quote(listing_id, stay).await?;
+        Ok(Quote {
+            booking_link: true,
+            ..quote
+        })
+    }
+
+    async fn time_zone(&self, _: Uuid, _: Uuid) -> Result<String, Error> {
+        Err(Error::ListingNotFound)
+    }
+
+    async fn rates(&self, _: Uuid, _: Uuid, _: Dates) -> Result<Rates, Error> {
+        Err(Error::ListingNotFound)
+    }
+
+    async fn set_rates(&self, _: Uuid, _: Uuid, _: Change) -> Result<(), Error> {
+        Err(Error::ListingNotFound)
+    }
+}
+
+#[tokio::test]
+async fn a_place_with_a_booking_link_promises_no_discount_and_takes_no_payment_here() {
+    let listing = Uuid::new_v4();
+    let service = PricingService::new(Arc::new(LinkedStore))
+        .with_discounts(Arc::new(DiscountsStub(Some(("great", 10)))))
+        .with_direct_checkout(Arc::new(CheckoutStub(Some(listing))))
+        .with_guest_payments(Arc::new(PaymentsOn));
+
+    let quote = service
+        .quote_for_guest(Uuid::new_v4(), listing, stay_dates())
+        .await
+        .unwrap();
+
+    assert!(quote.booking_link && !quote.direct_checkout && !quote.pays_here);
+    assert_eq!((quote.discount_cents, quote.total_cents), (0, 30000));
+}
+
 #[tokio::test]
 async fn a_failed_direct_checkout_check_still_prices_the_stay_without_the_field() {
     let service =

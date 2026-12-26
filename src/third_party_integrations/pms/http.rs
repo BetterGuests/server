@@ -344,6 +344,19 @@ pub async fn import_properties(
     }
 }
 
+pub async fn photo_progress(
+    State(api): State<Arc<PmsApi>>,
+    MaybeUser(user): MaybeUser,
+) -> Response {
+    let Some(host_id) = user else {
+        return web::error(StatusCode::UNAUTHORIZED, web::AUTHENTICATION_REQUIRED);
+    };
+    web::json(
+        StatusCode::OK,
+        &serde_json::json!({ "photos": api.importer.photo_progress(host_id) }),
+    )
+}
+
 pub async fn connections(State(api): State<Arc<PmsApi>>, MaybeUser(user): MaybeUser) -> Response {
     let Some(host_id) = user else {
         return web::error(StatusCode::UNAUTHORIZED, web::AUTHENTICATION_REQUIRED);

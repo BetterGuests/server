@@ -115,6 +115,10 @@ impl Fixture {
             .set_price(host_id, listing.id, 12_000)
             .await
             .unwrap();
+        self.listing_store
+            .set_booking_url(host_id, listing.id, "https://book.example.com/place")
+            .await
+            .unwrap();
         for _ in 0..5 {
             let photo = ListingPhoto {
                 id: Uuid::new_v4(),

@@ -1,0 +1,123 @@
+use axum::body::Body;
+use axum::extract::{Path, State};
+
+use super::*;
+use crate::web::MaybeUser;
+
+const HOST_PAGE: &str = "https://acme.guestybookings.com/en/properties/12";
+
+fn linked(change: impl FnOnce(&mut World)) -> (Uuid, Stay, Arc<ScreeningStub>, BookingLinkService) {
+    let mut world = World::new();
+    if let Some(row) = &mut world.listing_row {
+        row.booking_url = Some(HOST_PAGE.to_owned());
+    }
+    change(&mut world);
+    let stay = world.stay();
+    let (guest, now, screening) = (world.guest, world.now, world.screening.clone());
+    let service = BookingLinkService::new(
+        Arc::new(ListingsStub {
+            row: world.listing_row,
+            dates_taken: world.dates_taken,
+        }),
+        world.screening,
+    )
+    .with_clock(Arc::new(move || now));
+    (guest, stay, screening, service)
+}
+
+#[tokio::test]
+async fn a_cleared_guest_is_given_the_hosts_own_page() {
+    let (guest, stay, screening, service) = linked(|_| {});
+    assert_eq!(service.open(guest, stay).await.unwrap(), HOST_PAGE);
+    assert_eq!(screening.screened(), 1);
+}
+
+#[tokio::test]
+async fn the_link_is_withheld_from_anyone_who_may_not_book() {
+    let (guest, stay, _, service) = linked(|world| {
+        world.screening = Arc::new(ScreeningStub::refusing(|| {
+            bookings::Error::VerificationRequired
+        }));
+    });
+    assert!(matches!(
+        service.open(guest, stay).await,
+        Err(Error::Screening(bookings::Error::VerificationRequired))
+    ));
+
+    let (guest, stay, _, service) = linked(|world| world.dates_taken = true);
+    assert!(matches!(
+        service.open(guest, stay).await,
+        Err(Error::DatesUnavailable)
+    ));
+
+    let (guest, stay, _, service) = linked(|world| world.guest = world.host);
+    assert!(matches!(
+        service.open(guest, stay).await,
+        Err(Error::OwnListing)
+    ));
+
+    let (guest, stay, _, service) = linked(|world| world.listing_row = None);
+    assert!(matches!(
+        service.open(guest, stay).await,
+        Err(Error::ListingNotFound)
+    ));
+}
+
+#[tokio::test]
+async fn paused_unlinked_and_past_stays_are_refused_before_the_guest_is_screened() {
+    let (guest, stay, screening, service) = linked(|world| {
+        if let Some(row) = &mut world.listing_row {
+            row.open_for_booking = false;
+        }
+    });
+    assert!(matches!(
+        service.open(guest, stay).await,
+        Err(Error::ListingPaused)
+    ));
+    assert_eq!(screening.screened(), 0);
+
+    let (guest, stay, screening, service) = linked(|world| {
+        if let Some(row) = &mut world.listing_row {
+            row.booking_url = None;
+        }
+    });
+    assert!(matches!(
+        service.open(guest, stay).await,
+        Err(Error::BookingLinkMissing)
+    ));
+    assert_eq!(screening.screened(), 0);
+
+    let (guest, mut stay, screening, service) = linked(|_| {});
+    stay.starts_on = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+    stay.ends_on = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+    assert!(matches!(
+        service.open(guest, stay).await,
+        Err(Error::InvalidStay(_))
+    ));
+    assert_eq!(screening.screened(), 0);
+}
+
+#[tokio::test]
+async fn over_http_the_link_needs_a_signed_in_guest() {
+    let (guest, stay, _, service) = linked(|_| {});
+    let links: Arc<dyn BookingLinks> = Arc::new(service);
+    let ask = async |user: Option<Uuid>| {
+        let response = open_booking_link(
+            State(links.clone()),
+            MaybeUser(user),
+            Path(stay.listing_id.to_string()),
+            Body::from(r#"{"starts_on":"2027-01-10","ends_on":"2027-01-13","adults":2}"#),
+        )
+        .await;
+        let status = response.status();
+        let body = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&body).unwrap())
+    };
+    assert_eq!(
+        ask(Some(guest)).await,
+        (StatusCode::OK, json!({ "booking_url": HOST_PAGE }))
+    );
+    let (status, body) = ask(None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body.get("booking_url"), None);
+}

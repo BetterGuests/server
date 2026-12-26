@@ -20,8 +20,8 @@ use uuid::Uuid;
 use super::client::within;
 use super::{
     Authorizer, Error, Grant, HospitableSource, HostTokens, KeptTokens, MAX_CREDENTIAL_LENGTH,
-    OwnerRezSource, PROVIDER_DEADLINE, PassOpener, ProviderName, Quoter, SealedTokens, SignInVault,
-    SignIns, Source,
+    PROVIDER_DEADLINE, PassOpener, ProviderName, Quoter, SealedTokens, SignInVault, SignIns,
+    Source,
 };
 use crate::web;
 
@@ -29,13 +29,11 @@ const STATE_LIFETIME: TimeDelta = TimeDelta::minutes(15);
 const PASS_LIFETIME: TimeDelta = TimeDelta::hours(1);
 const REFRESH_BEFORE_EXPIRY: TimeDelta = TimeDelta::minutes(5);
 const LONGEST_TOKEN_LIFETIME: TimeDelta = TimeDelta::days(366);
-const WEB_RETURN_PATH: &str = "/hosting/connect/";
 const KEY_LABEL: &[u8] = b"better-guests property system sign in";
 const VAULT_KEY_LABEL: &[u8] = b"better-guests property system sign in kept at rest";
 const NONCE_BYTES: usize = 12;
 const SAVE_DEADLINE: Duration = Duration::from_secs(5);
 const SAVE_ATTEMPTS: usize = 3;
-const SIGN_IN_PROVIDERS: [ProviderName; 2] = [ProviderName::HOSPITABLE, ProviderName::OWNERREZ];
 
 const URL_BASE64: GeneralPurpose = GeneralPurpose::new(
     &alphabet::URL_SAFE,
@@ -118,6 +116,61 @@ impl Sealer {
         let (nonce, sealed) = data.split_at_checked(NONCE_BYTES)?;
         let plain = self.cipher.decrypt(Nonce::from_slice(nonce), sealed).ok()?;
         serde_json::from_slice(&plain).ok()
+    }
+}
+
+pub(in crate::third_party_integrations) struct HostState {
+    seal: Sealer,
+    purpose: &'static str,
+    lifetime: TimeDelta,
+}
+
+impl HostState {
+    pub(in crate::third_party_integrations) fn new(
+        secret: &str,
+        label: &[u8],
+        purpose: &'static str,
+        lifetime: TimeDelta,
+    ) -> Self {
+        Self {
+            seal: Sealer::for_secret(secret, label),
+            purpose,
+            lifetime,
+        }
+    }
+
+    pub(in crate::third_party_integrations) fn issue(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+        now: DateTime<Utc>,
+    ) -> Result<String, Error> {
+        self.seal.close(&Sealed {
+            purpose: self.purpose.to_owned(),
+            provider: provider.clone(),
+            host: host_id,
+            expires: now + self.lifetime,
+            token: String::new(),
+        })
+    }
+
+    pub(in crate::third_party_integrations) fn issued_at(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+        value: &str,
+        now: DateTime<Utc>,
+    ) -> Option<DateTime<Utc>> {
+        self.seal
+            .open::<Sealed>(value)
+            .filter(|opened| {
+                opened.purpose == self.purpose
+                    && opened.provider == *provider
+                    && opened.host == host_id
+                    && opened.token.is_empty()
+                    && now < opened.expires
+            })
+            .map(|opened| opened.expires - self.lifetime)
     }
 }
 
@@ -286,10 +339,7 @@ impl SignInService {
 #[async_trait]
 impl SignIns for SignInService {
     fn providers(&self) -> Vec<ProviderName> {
-        SIGN_IN_PROVIDERS
-            .into_iter()
-            .filter(|known| self.apps.contains_key(known))
-            .collect()
+        self.apps.keys().cloned().collect()
     }
 
     fn start(&self, host_id: Uuid, provider: &ProviderName) -> Result<String, Error> {
@@ -516,7 +566,7 @@ impl HostTokens for SignInService {
 
 impl PassOpener for SignInService {
     fn handles(&self, provider: &ProviderName) -> bool {
-        SIGN_IN_PROVIDERS.contains(provider)
+        *provider == ProviderName::HOSPITABLE
     }
 
     fn token(&self, host_id: Uuid, provider: &ProviderName, pass: &str) -> Result<String, Error> {
@@ -528,46 +578,28 @@ impl PassOpener for SignInService {
 pub fn apps_from_lookup(lookup: impl Fn(&str) -> String) -> Result<Vec<App>, ConfigError> {
     let web = lookup("APP_WEB_URL");
     let web = web.trim().trim_end_matches('/');
-    let mut apps = Vec::new();
-    for known in SIGN_IN_PROVIDERS {
-        let prefix = known.as_str().to_ascii_uppercase();
-        let id = lookup(&format!("{prefix}_CLIENT_ID")).trim().to_owned();
-        let secret = lookup(&format!("{prefix}_CLIENT_SECRET")).trim().to_owned();
-        if id.is_empty() && secret.is_empty() {
-            continue;
-        }
-        if id.is_empty() || secret.is_empty() {
-            return Err(ConfigError::HalfConfigured(prefix));
-        }
-        if !safe_web_address(web) {
-            return Err(ConfigError::UnsafeWebAddress);
-        }
-        let app = if known == ProviderName::HOSPITABLE {
-            let source = Arc::new(HospitableSource::new(id, secret.clone()));
-            App {
-                provider: known,
-                client_secret: secret,
-                authorizer: source.clone(),
-                source: Some(source.clone()),
-                quoter: Some(source),
-            }
-        } else {
-            let redirect = format!("{web}{WEB_RETURN_PATH}{known}");
-            let source = Arc::new(OwnerRezSource::new(id, secret.clone(), redirect));
-            App {
-                provider: known,
-                client_secret: secret,
-                authorizer: source.clone(),
-                source: Some(source),
-                quoter: None,
-            }
-        };
-        apps.push(app);
+    let id = lookup("HOSPITABLE_CLIENT_ID").trim().to_owned();
+    let secret = lookup("HOSPITABLE_CLIENT_SECRET").trim().to_owned();
+    if id.is_empty() && secret.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(apps)
+    if id.is_empty() || secret.is_empty() {
+        return Err(ConfigError::HalfConfigured("HOSPITABLE".to_owned()));
+    }
+    if !safe_web_address(web) {
+        return Err(ConfigError::UnsafeWebAddress);
+    }
+    let source = Arc::new(HospitableSource::new(id, secret.clone()));
+    Ok(vec![App {
+        provider: ProviderName::HOSPITABLE,
+        client_secret: secret,
+        authorizer: source.clone(),
+        source: Some(source.clone()),
+        quoter: Some(source),
+    }])
 }
 
-pub(super) fn safe_web_address(address: &str) -> bool {
+pub(in crate::third_party_integrations) fn safe_web_address(address: &str) -> bool {
     let Some((scheme, rest)) = address.split_once("://") else {
         return false;
     };

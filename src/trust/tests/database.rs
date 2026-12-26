@@ -221,6 +221,7 @@ impl World {
                     starts_on,
                     ends_on: starts_on + Days::new(nights),
                     expected_total_cents: None,
+                    can_take_payment: false,
                 },
             )
             .await

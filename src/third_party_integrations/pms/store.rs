@@ -306,9 +306,18 @@ impl HostPms for PostgresConnectionStore {
         let checked = async {
             let mut tx = db::user_tx(&self.pool, host_id).await?;
             let connected: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM app.host_pms_connections WHERE host_id = $1)",
+                "
+				SELECT EXISTS (
+					SELECT 1 FROM app.host_pms_connections
+					WHERE host_id = $1 AND provider = ANY($2::text[])
+				)",
             )
             .bind(host_id)
+            .bind(
+                ProviderName::WITH_CHECKOUT_PAGE
+                    .map(|provider| provider.as_str().to_owned())
+                    .to_vec(),
+            )
             .fetch_one(&mut *tx)
             .await?;
             tx.commit().await?;
@@ -317,6 +326,24 @@ impl HostPms for PostgresConnectionStore {
         checked
             .await
             .map_err(|error| failed("check property system connection")(error).into())
+    }
+
+    async fn has_checkout_page(&self, listing_id: Uuid) -> Result<bool, BoxError> {
+        let has_link = async {
+            let mut tx = db::public_tx(&self.pool).await?;
+            let found: Option<bool> =
+                sqlx::query_scalar("SELECT booking_url IS NOT NULL FROM app.listings WHERE id = $1")
+                    .bind(listing_id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            tx.commit().await?;
+            Ok::<_, sqlx::Error>(found.unwrap_or_default())
+        };
+        if has_link.await.map_err(failed("check booking link"))? {
+            return Ok(true);
+        }
+        let linked = self.property_for(listing_id).await?;
+        Ok(linked.is_some_and(|place| place.provider.gives_checkout_page()))
     }
 }
 

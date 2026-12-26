@@ -216,7 +216,7 @@ impl Store for PostgresStore {
 		INSERT INTO app.host_fee_charges AS c
 		    (booking_id, host_id, base_cents, amount_cents, currency, status, attempts, claimed_at)
 		SELECT $1, $2, $3, $4, $5, 'failed', $6, now()
-		WHERE NOT EXISTS (SELECT 1 FROM app.bookings b WHERE b.id = $1 AND b.status = 'cancelled')
+		WHERE NOT EXISTS (SELECT 1 FROM app.bookings b WHERE b.id = $1 AND (b.status = 'cancelled' OR b.pays_here))
 		ON CONFLICT (booking_id) DO UPDATE
 		SET attempts = EXCLUDED.attempts, claimed_at = now(), updated_at = now()
 		WHERE c.status = 'failed' AND c.attempts = EXCLUDED.attempts - 1

@@ -1,4 +1,4 @@
-mod client;
+pub(super) mod client;
 mod countries;
 mod download;
 mod guesty;
@@ -7,7 +7,6 @@ mod hostaway;
 mod http;
 mod lodgify;
 mod markup;
-mod ownerrez;
 mod personal_tokens;
 mod property_types;
 mod service;
@@ -30,16 +29,19 @@ use crate::listings::{
 };
 use crate::web;
 
+pub(super) use hospitable::room_type;
+pub(super) use property_types::property_type_named;
+pub(super) use signin::{HostState, safe_web_address};
+
 pub use download::{PhotoError, WebPhotoFetcher};
 pub use guesty::GuestySource;
 pub use hospitable::HospitableSource;
 pub use hostaway::HostawaySource;
 pub use http::{
-    PmsApi, authorize, connect, connections, disconnect, forget_token, import_properties, preview,
-    providers,
+    PmsApi, authorize, connect, connections, disconnect, forget_token, import_properties,
+    photo_progress, preview, providers,
 };
 pub use lodgify::LodgifySource;
-pub use ownerrez::OwnerRezSource;
 pub use personal_tokens::{EitherTokens, PersonalTokens, TokenVault, WeakKey};
 pub use service::ImportService;
 pub use signin::{App, ConfigError, SignInService, apps_from_lookup};
@@ -57,6 +59,8 @@ const MINIMUM_BOOKING_AGE: i64 = 18;
 const PLATFORM_CURRENCY: &str = "USD";
 const PARALLEL_PHOTO_JOBS: usize = 2;
 const PHOTO_JOB_DEADLINE: Duration = Duration::from_secs(15 * 60);
+const PHOTO_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(5)];
+const PHOTO_PROGRESS_KEPT: Duration = Duration::from_secs(60 * 60);
 const PROVIDER_DEADLINE: Duration = Duration::from_secs(25);
 
 const MISSING_PROPERTY_TYPE: &str = "the property type";
@@ -72,7 +76,11 @@ impl ProviderName {
     pub const GUESTY: Self = Self(Cow::Borrowed("guesty"));
     pub const HOSTAWAY: Self = Self(Cow::Borrowed("hostaway"));
     pub const HOSPITABLE: Self = Self(Cow::Borrowed("hospitable"));
-    pub const OWNERREZ: Self = Self(Cow::Borrowed("ownerrez"));
+    pub const WITH_CHECKOUT_PAGE: [Self; 1] = [Self::HOSPITABLE];
+
+    pub fn gives_checkout_page(&self) -> bool {
+        Self::WITH_CHECKOUT_PAGE.contains(self)
+    }
 
     pub fn as_str(&self) -> &str {
         &self.0
@@ -336,6 +344,14 @@ pub struct Outcome {
     pub message: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PhotoProgress {
+    pub listing_id: Uuid,
+    pub total: usize,
+    pub saved: usize,
+    pub done: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Answer {
@@ -497,6 +513,7 @@ pub trait DraftWriter: Send + Sync {
         content_type: &str,
         data: Vec<u8>,
     ) -> Result<(), listings::Error>;
+    async fn publish(&self, host_id: Uuid, listing_id: Uuid) -> Result<(), listings::Error>;
 }
 
 #[async_trait]
@@ -519,6 +536,7 @@ pub trait Importer: Send + Sync {
         credentials: &Credentials,
         selection: &Selection,
     ) -> Result<Vec<Outcome>, Error>;
+    fn photo_progress(&self, host_id: Uuid) -> Vec<PhotoProgress>;
 }
 
 #[cfg(test)]

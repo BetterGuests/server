@@ -11,7 +11,6 @@ DELETE /api/v1/listings/{listing_id}/airbnb
 DELETE /api/v1/listings/{listing_id}/auto-messages/{auto_message_id}
 DELETE /api/v1/listings/{listing_id}/calendar-sync/blocks/{block_id}
 DELETE /api/v1/listings/{listing_id}/calendar-sync/feeds/{feed_id}
-DELETE /api/v1/listings/{listing_id}/payment-link
 DELETE /api/v1/listings/{listing_id}/photos/{photo_id}
 DELETE /api/v1/oauth/connections/{client_id}
 DELETE /api/v1/profile/banner
@@ -55,10 +54,11 @@ GET /api/v1/hosting/boosts
 GET /api/v1/hosting/conversations/{conversation_id}/guest-reviews
 GET /api/v1/hosting/discount-tiers
 GET /api/v1/hosting/listings
-GET /api/v1/hosting/listings/{listing_id}/channels
 GET /api/v1/hosting/payments
-GET /api/v1/hosting/payments/application
+GET /api/v1/hosting/payments/payouts
+GET /api/v1/hosting/payments/payouts/{booking_id}
 GET /api/v1/hosting/pms/connections
+GET /api/v1/hosting/pms/photos
 GET /api/v1/hosting/pms/providers
 GET /api/v1/identity/requirements
 GET /api/v1/identity/sessions/{session_id}/status
@@ -69,7 +69,6 @@ GET /api/v1/listings/{listing_id}/auto-messages
 GET /api/v1/listings/{listing_id}/calendar-sync
 GET /api/v1/listings/{listing_id}/guest-id-requirement
 GET /api/v1/listings/{listing_id}/night-rates
-GET /api/v1/listings/{listing_id}/payment-link
 GET /api/v1/listings/{listing_id}/proof
 GET /api/v1/listings/{listing_id}/setup
 GET /api/v1/notifications
@@ -102,10 +101,10 @@ POST /api/v1/admin/user-reports/{report_id}/decision
 POST /api/v1/auto-messages
 POST /api/v1/bookings
 POST /api/v1/bookings/{booking_id}/cancel
+POST /api/v1/bookings/{booking_id}/checkout
 POST /api/v1/bookings/{booking_id}/cancellation
 POST /api/v1/bookings/{booking_id}/check-in
 POST /api/v1/bookings/{booking_id}/check-out
-POST /api/v1/bookings/{booking_id}/payment-link
 POST /api/v1/bookings/{booking_id}/report
 POST /api/v1/compliance/age
 POST /api/v1/compliance/consents
@@ -122,8 +121,8 @@ POST /api/v1/hosting/billing/setup
 POST /api/v1/hosting/bookings/{booking_id}/approve
 POST /api/v1/hosting/bookings/{booking_id}/decline
 POST /api/v1/hosting/listings/{listing_id}/boost
-POST /api/v1/hosting/listings/{listing_id}/channels
-POST /api/v1/hosting/payments/onboarding
+POST /api/v1/hosting/payments/bank-details
+POST /api/v1/hosting/payments/sign-up
 POST /api/v1/hosting/pms/authorize
 POST /api/v1/hosting/pms/connect
 POST /api/v1/hosting/pms/import
@@ -136,6 +135,7 @@ POST /api/v1/identity/sessions/{session_id}/submit
 POST /api/v1/identity/sessions/{session_id}/upload
 POST /api/v1/listings
 POST /api/v1/listings/{listing_id}/auto-messages
+POST /api/v1/listings/{listing_id}/booking-link
 POST /api/v1/listings/{listing_id}/calendar-sync/blocks
 POST /api/v1/listings/{listing_id}/calendar-sync/feeds
 POST /api/v1/listings/{listing_id}/calendar-sync/feeds/{feed_id}/refresh
@@ -164,13 +164,12 @@ PUT /api/v1/conversations/{conversation_id}/pin
 PUT /api/v1/email/preferences
 PUT /api/v1/hosting/discount-tiers
 PUT /api/v1/hosting/listings/{listing_id}/boost
-PUT /api/v1/hosting/payments/application
 PUT /api/v1/listings/{listing_id}/airbnb
 PUT /api/v1/listings/{listing_id}/arrival-guide
 PUT /api/v1/listings/{listing_id}/auto-messages/{auto_message_id}
+PUT /api/v1/listings/{listing_id}/booking-link
 PUT /api/v1/listings/{listing_id}/guest-id-requirement
 PUT /api/v1/listings/{listing_id}/minimum-nights
-PUT /api/v1/listings/{listing_id}/payment-link
 PUT /api/v1/listings/{listing_id}/photos/order
 PUT /api/v1/listings/{listing_id}/price
 PUT /api/v1/listings/{listing_id}/rules

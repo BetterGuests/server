@@ -51,7 +51,7 @@ macro_rules! summary_from {
 	LEFT JOIN LATERAL (
 		SELECT b.id, b.starts_on, b.ends_on, b.status::text AS status
 		FROM app.bookings b
-		WHERE b.listing_id = c.listing_id AND b.guest_id = c.guest_id
+		WHERE b.listing_id = c.listing_id AND b.guest_id = c.guest_id AND b.shown_to_host
 		ORDER BY ",
             booking_still_open!(),
             " DESC,
@@ -105,7 +105,8 @@ static SUMMARY_COLUMNS: LazyLock<String> = LazyLock::new(|| {
 	",
         pinned_at_for!(),
         " IS NOT NULL,
-	EXISTS (SELECT 1 FROM app.bookings b WHERE b.listing_id = c.listing_id AND b.guest_id = c.guest_id)
+	EXISTS (SELECT 1 FROM app.bookings b
+	        WHERE b.listing_id = c.listing_id AND b.guest_id = c.guest_id AND b.shown_to_host)
 	  AND NOT EXISTS (SELECT 1 FROM app.bookings b WHERE ",
         stay_still_open!(),
         "),

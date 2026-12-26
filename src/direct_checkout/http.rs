@@ -7,7 +7,7 @@ use axum::response::Response;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Error, Purpose, Quotes, Stay};
+use super::{BookingLinks, Error, Purpose, Quotes, Stay};
 use crate::bookings;
 use crate::listings::parse_date;
 use crate::third_party_integrations::pms::Guests;
@@ -50,7 +50,7 @@ fn refuses_the_guest(refusal: &bookings::Error) -> bool {
     )
 }
 
-pub(crate) fn failed(error: Error) -> Response {
+pub(super) fn failed(error: Error) -> Response {
     let error = match error {
         Error::Screening(refusal) if refuses_the_guest(&refusal) => {
             return bookings::create_failure(refusal);
@@ -61,9 +61,10 @@ pub(crate) fn failed(error: Error) -> Response {
         Error::InvalidStay(_) => StatusCode::BAD_REQUEST,
         Error::ListingNotFound => StatusCode::NOT_FOUND,
         Error::DatesUnavailable => StatusCode::CONFLICT,
-        Error::OwnListing | Error::ListingPaused | Error::DirectBookingUnavailable(_) => {
-            StatusCode::UNPROCESSABLE_ENTITY
-        }
+        Error::OwnListing
+        | Error::ListingPaused
+        | Error::BookingLinkMissing
+        | Error::DirectBookingUnavailable(_) => StatusCode::UNPROCESSABLE_ENTITY,
         Error::ProviderBusy => StatusCode::SERVICE_UNAVAILABLE,
         Error::ProviderFailed(_) => {
             tracing::warn!(%error, "Checkout quote");
@@ -77,29 +78,33 @@ pub(crate) fn failed(error: Error) -> Response {
     web::error(status, &error.to_string())
 }
 
-pub async fn checkout_quote(
-    State(quotes): State<Arc<dyn Quotes>>,
-    MaybeUser(user): MaybeUser,
-    Path(listing_id): Path<String>,
-    body: Body,
-) -> Response {
+struct Asked {
+    guest_id: Uuid,
+    stay: Stay,
+    purpose: Purpose,
+}
+
+async fn asked(user: Option<Uuid>, listing_id: &str, body: Body) -> Result<Asked, Response> {
     let Some(guest_id) = user else {
-        return web::error(StatusCode::UNAUTHORIZED, web::AUTHENTICATION_REQUIRED);
+        return Err(web::error(
+            StatusCode::UNAUTHORIZED,
+            web::AUTHENTICATION_REQUIRED,
+        ));
     };
-    let Ok(listing_id) = Uuid::parse_str(&listing_id) else {
-        return failed(Error::ListingNotFound);
+    let Ok(listing_id) = Uuid::parse_str(listing_id) else {
+        return Err(failed(Error::ListingNotFound));
     };
     let request = web::read_body(body, MAX_REQUEST_BYTES)
         .await
         .and_then(|bytes| web::decode::<QuoteRequest>(&bytes));
     let Some(request) = request else {
-        return bad_request("invalid JSON request");
+        return Err(bad_request("invalid JSON request"));
     };
     let Some(starts_on) = parse_date(&request.starts_on) else {
-        return bad_request("starts_on must be a YYYY-MM-DD date");
+        return Err(bad_request("starts_on must be a YYYY-MM-DD date"));
     };
     let Some(ends_on) = parse_date(&request.ends_on) else {
-        return bad_request("ends_on must be a YYYY-MM-DD date");
+        return Err(bad_request("ends_on must be a YYYY-MM-DD date"));
     };
     let stay = Stay {
         listing_id,
@@ -117,8 +122,47 @@ pub async fn checkout_quote(
     } else {
         Purpose::PriceView
     };
-    match quotes.quote(guest_id, stay, purpose).await {
+    Ok(Asked {
+        guest_id,
+        stay,
+        purpose,
+    })
+}
+
+pub async fn checkout_quote(
+    State(quotes): State<Arc<dyn Quotes>>,
+    MaybeUser(user): MaybeUser,
+    Path(listing_id): Path<String>,
+    body: Body,
+) -> Response {
+    let asked = match asked(user, &listing_id, body).await {
+        Ok(asked) => asked,
+        Err(response) => return response,
+    };
+    match quotes
+        .quote(asked.guest_id, asked.stay, asked.purpose)
+        .await
+    {
         Ok(quote) => web::json(StatusCode::OK, &quote),
+        Err(error) => failed(error),
+    }
+}
+
+pub async fn open_booking_link(
+    State(links): State<Arc<dyn BookingLinks>>,
+    MaybeUser(user): MaybeUser,
+    Path(listing_id): Path<String>,
+    body: Body,
+) -> Response {
+    let asked = match asked(user, &listing_id, body).await {
+        Ok(asked) => asked,
+        Err(response) => return response,
+    };
+    match links.open(asked.guest_id, asked.stay).await {
+        Ok(booking_url) => web::json(
+            StatusCode::OK,
+            &serde_json::json!({ "booking_url": booking_url }),
+        ),
         Err(error) => failed(error),
     }
 }

@@ -14,7 +14,8 @@ use super::{
 };
 use crate::accounts::deterministic_id;
 
-const MAX_MEMBERS: usize = 500;
+const MAX_MEMBERS: usize = 10_000;
+pub(super) const MAX_ACTIVITY_LOOKUPS: usize = 500;
 const PLACE_LOOKUPS_AT_ONCE: usize = 4;
 const SUMMARY_FRESH_FOR: Duration = Duration::from_secs(10 * 60);
 const ACTIVE_WINDOW: TimeDelta = TimeDelta::days(7);
@@ -62,6 +63,7 @@ impl UserMapService {
     async fn activities_for(&self, members: &[Member]) -> Result<Vec<MemberActivity>, Error> {
         let ids: Vec<(usize, String)> = members
             .iter()
+            .take(MAX_ACTIVITY_LOOKUPS)
             .map(|member| member.clerk_user_id.clone())
             .enumerate()
             .collect();
@@ -166,7 +168,13 @@ fn summarize(
         read_at: now,
     };
     let mut days = DayCounter::new(now);
-    for (member, activity) in members.into_iter().zip(activities) {
+    let histories = activities
+        .into_iter()
+        .map(Some)
+        .chain(std::iter::repeat_with(|| None));
+    for (member, history) in members.into_iter().zip(histories) {
+        let has_history = history.is_some();
+        let activity = history.unwrap_or_default();
         if member
             .last_active_at
             .is_some_and(|at| within(at, ACTIVE_WINDOW))
@@ -227,6 +235,7 @@ fn summarize(
             joined_at: member.joined_at,
             last_active_at: member.last_active_at,
             sign_ins_30d: recent_sign_ins,
+            has_history,
         });
     }
     summary.events.sort_by(|left, right| right.at.cmp(&left.at));

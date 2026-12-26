@@ -4,11 +4,14 @@ use async_trait::async_trait;
 use chrono::{Days, Utc};
 use uuid::Uuid;
 
-use super::{Change, Dates, DirectCheckout, Error, GuestDiscounts, Manager, Quote, Rates, Store};
+use super::{
+    Change, Dates, DirectCheckout, Error, GuestDiscounts, GuestPayments, Manager, Quote, Rates,
+    Store,
+};
 use crate::stays::{self, Clock};
 
-const MIN_NIGHTLY_CENTS: i64 = 100;
-const MAX_NIGHTLY_CENTS: i64 = 10_000_000;
+pub const MIN_NIGHTLY_CENTS: i64 = 100;
+pub const MAX_NIGHTLY_CENTS: i64 = 10_000_000;
 const MAX_RANGE_NIGHTS: i64 = 366;
 const FURTHEST_NIGHTS_AHEAD: u64 = 730;
 const MAX_DISCOUNT_PERCENT: i64 = 100;
@@ -19,6 +22,7 @@ pub struct PricingService {
     store: Arc<dyn Store>,
     discounts: Option<Arc<dyn GuestDiscounts>>,
     checkout: Option<Arc<dyn DirectCheckout>>,
+    guest_payments: Option<Arc<dyn GuestPayments>>,
     now: Clock,
 }
 
@@ -32,6 +36,7 @@ impl PricingService {
             store,
             discounts: None,
             checkout: None,
+            guest_payments: None,
             now,
         }
     }
@@ -43,6 +48,11 @@ impl PricingService {
 
     pub fn with_direct_checkout(mut self, checkout: Arc<dyn DirectCheckout>) -> Self {
         self.checkout = Some(checkout);
+        self
+    }
+
+    pub fn with_guest_payments(mut self, payments: Arc<dyn GuestPayments>) -> Self {
+        self.guest_payments = Some(payments);
         self
     }
 
@@ -58,7 +68,7 @@ impl PricingService {
         stay: Dates,
     ) -> Result<Quote, Error> {
         let quote = self.undiscounted_quote(listing_id, stay).await?;
-        let Some(discounts) = &self.discounts else {
+        let Some(discounts) = self.discounts.as_ref().filter(|_| !quote.booking_link) else {
             return Ok(discounted(quote, String::new(), 0));
         };
         let (tier, percent) = discounts.guest_discount(guest_id, listing_id).await?;
@@ -70,7 +80,18 @@ impl PricingService {
             return Err(Error::InvalidDates);
         }
         let mut quote = self.store.quote(listing_id, stay).await?;
+        if quote.booking_link {
+            return Ok(quote);
+        }
         quote.direct_checkout = self.offers_direct_checkout(listing_id).await;
+        if let Some(payments) = &self.guest_payments
+            && !quote.direct_checkout
+        {
+            quote.pays_here = payments
+                .takes_payment(listing_id)
+                .await
+                .map_err(|error| Error::Check("check whether the place takes payment", error))?;
+        }
         Ok(quote)
     }
 

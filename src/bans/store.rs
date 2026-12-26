@@ -190,7 +190,7 @@ async fn attach_upcoming_bookings(
          FROM app.bookings b
          JOIN app.listings l ON l.id = b.listing_id
          WHERE (b.guest_id = ANY($1) OR l.host_id = ANY($1))
-           AND b.status IN ('requested', 'confirmed')
+           AND b.status IN ('awaiting_payment', 'requested', 'confirmed')
            AND b.ends_on >= current_date
          ORDER BY b.starts_on, b.id",
     )

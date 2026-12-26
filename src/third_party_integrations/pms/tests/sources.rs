@@ -9,7 +9,6 @@ use super::super::countries::country_code;
 use super::super::guesty::GuestyPage;
 use super::super::hostaway::{HostawayListing, street_from};
 use super::super::lodgify::{LodgifyRoom, add_rooms};
-use super::super::ownerrez::OwnerRezProperty;
 use super::*;
 
 #[tokio::test]
@@ -295,13 +294,6 @@ async fn a_short_rate_limit_is_waited_out_once() {
     }
 }
 
-#[test]
-fn ownerrez_counts_a_half_bath_as_half() {
-    let entry: OwnerRezProperty =
-        serde_json::from_str(r#"{"bathrooms":3,"bathrooms_full":2,"bathrooms_half":1}"#).unwrap();
-    assert_eq!(entry.property().bathrooms, 2.5);
-}
-
 #[tokio::test]
 async fn a_busy_system_is_reported_instead_of_importing_half_a_place() {
     let (address, _) = serve(|seen| match seen.path.as_str() {
@@ -309,14 +301,11 @@ async fn a_busy_system_is_reported_instead_of_importing_half_a_place() {
         _ => StatusCode::TOO_MANY_REQUESTS.into_response(),
     })
     .await;
-    let lodgify: Box<dyn Source> = Box::new(LodgifySource::new().with_base_url(&address));
-    let ownerrez: Box<dyn Source> =
-        Box::new(OwnerRezSource::new("c_1", "s", "https://web/back").with_base_url(&address));
+    let source = LodgifySource::new().with_base_url(&address);
 
-    for (name, source) in [("lodgify", lodgify), ("ownerrez", ownerrez)] {
-        let busy = source.properties(&secret("k"), soon()).await;
-        assert!(matches!(busy, Err(Error::ProviderBusy)), "{name}");
-    }
+    let busy = source.properties(&secret("k"), soon()).await;
+
+    assert!(matches!(busy, Err(Error::ProviderBusy)));
 }
 
 #[tokio::test]
@@ -384,22 +373,6 @@ async fn paging_stops_at_one_hundred_places() {
         .filter(|seen| seen.path == "/v2/properties")
         .count();
     assert_eq!(pages, 2);
-}
-
-#[tokio::test]
-async fn ownerrez_follows_only_relative_next_pages_up_to_ten() {
-    let (address, log) = serve(|seen| match seen.path.as_str() {
-        "/v2/properties" => {
-            r#"{"items":[],"next_page_url":"/v2/properties?limit=100&offset=1"}"#.into_response()
-        }
-        _ => r#"{"items":[],"next_page_url":"https://elsewhere.test/v2/listings"}"#.into_response(),
-    })
-    .await;
-    let source = OwnerRezSource::new("c_1", "s", "https://web/back").with_base_url(address);
-
-    source.properties(&secret("k"), soon()).await.unwrap();
-
-    assert_eq!(log.lock().unwrap().len(), 11);
 }
 
 #[tokio::test]

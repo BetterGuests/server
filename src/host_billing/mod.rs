@@ -3,7 +3,6 @@ mod http;
 mod service;
 mod store;
 mod stripe;
-mod stripe_client;
 
 use std::time::Duration;
 
@@ -12,11 +11,11 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use uuid::Uuid;
 
+pub use crate::stripe_api::StripeFailure;
 pub use http::{finish_setup, start_setup, summary};
 pub use service::Service;
 pub use store::PostgresStore;
 pub use stripe::StripeGateway;
-pub use stripe_client::StripeFailure;
 
 pub const STATUS_CHARGED: &str = "charged";
 pub const STATUS_FAILED: &str = "failed";

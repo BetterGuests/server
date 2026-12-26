@@ -5,21 +5,18 @@ use chrono_tz::Tz;
 use uuid::Uuid;
 
 use super::{Booking, Clock, ENABLED_VARIABLE, Error, Move, Stage, StayCompleter, Store};
+use crate::stripe_api::is_test_key;
 
 const STATUS_CONFIRMED: &str = "confirmed";
 const STATUS_COMPLETED: &str = "completed";
 const DEFAULT_CHECK_OUT_TIME: &str = "11:00";
 const CHECK_OUT_NOTICE: TimeDelta = TimeDelta::hours(2);
-const TEST_KEY_PREFIXES: [&str; 2] = ["sk_test_", "rk_test_"];
 
 pub fn enabled(lookup: impl Fn(&str) -> String, stripe_key: &str) -> Result<bool, Error> {
     if lookup(ENABLED_VARIABLE).trim() != "true" {
         return Ok(false);
     }
-    if TEST_KEY_PREFIXES
-        .iter()
-        .any(|prefix| stripe_key.starts_with(prefix))
-    {
+    if is_test_key(stripe_key) {
         return Ok(true);
     }
     Err(Error::LiveKey)

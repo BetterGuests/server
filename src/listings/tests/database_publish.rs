@@ -164,6 +164,7 @@ async fn publishing_requires_a_price_then_five_photos() {
     ));
     let second = fixture.add_photo(&listing, passed()).await;
     fixture.publish(&listing).await.expect("publish");
+    fixture.link(&listing).await;
     assert!(matches!(
         store.remove_photo(host, id, first.id).await,
         Err(Error::LastPhoto)
@@ -177,6 +178,7 @@ async fn publishing_requires_a_price_then_five_photos() {
     assert_eq!(key, first.object_key);
     let setup = MediaStore::setup(store, host, id).await.expect("setup");
     assert_eq!(setup.nightly_price_cents, 9900);
+    assert_eq!(setup.booking_url, "https://book.example.com/place");
     assert_eq!(setup.photos.len(), 5);
     assert_eq!(setup.photos[0].position, 1);
 
@@ -187,6 +189,12 @@ async fn publishing_requires_a_price_then_five_photos() {
     ));
     assert!(matches!(
         store.set_price(stranger, id, 100).await,
+        Err(Error::NotListingOwner)
+    ));
+    assert!(matches!(
+        store
+            .set_booking_url(stranger, id, "https://elsewhere.example.com/")
+            .await,
         Err(Error::NotListingOwner)
     ));
     assert!(matches!(

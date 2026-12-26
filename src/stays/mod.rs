@@ -29,6 +29,7 @@ pub const EARLIEST_CHECK_OUT_TIME: &str = "10:00";
 pub const LATEST_CHECK_OUT_TIME: &str = "12:00";
 pub const DEFAULT_TIME_ZONE: &str = "America/New_York";
 
+pub(crate) const STATUS_AWAITING_PAYMENT: &str = "awaiting_payment";
 pub(crate) const STATUS_REQUESTED: &str = "requested";
 pub(crate) const STATUS_PENDING: &str = "pending";
 pub(crate) const STATUS_CONFIRMED: &str = "confirmed";
@@ -116,6 +117,7 @@ pub struct Record {
     pub schedule: Schedule,
     pub checked_in_at: Option<DateTime<Utc>>,
     pub checked_out_at: Option<DateTime<Utc>>,
+    pub payment_due: bool,
     pub arrival: Option<ArrivalDetails>,
     pub address: Address,
 }

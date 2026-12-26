@@ -298,6 +298,8 @@ pub struct HostListing {
     pub title: String,
     pub city: String,
     pub status: ListingStatus,
+    #[serde(skip)]
+    pub has_photos: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -318,6 +320,7 @@ pub struct Setup {
     pub status: ListingStatus,
     pub nightly_price_cents: i64,
     pub minimum_nights: i64,
+    pub booking_url: String,
     pub photos: Vec<ListingPhoto>,
 }
 
@@ -478,6 +481,7 @@ pub trait ListingPublishStore: Send + Sync {
 #[async_trait]
 pub trait HostPms: Send + Sync {
     async fn connected(&self, host_id: Uuid) -> Result<bool, BoxError>;
+    async fn has_checkout_page(&self, listing_id: Uuid) -> Result<bool, BoxError>;
 }
 
 #[async_trait]
@@ -528,6 +532,12 @@ pub trait MediaStore: Send + Sync {
         user_id: Uuid,
         listing_id: Uuid,
         nights: i64,
+    ) -> Result<(), Error>;
+    async fn set_booking_url(
+        &self,
+        user_id: Uuid,
+        listing_id: Uuid,
+        booking_url: &str,
     ) -> Result<(), Error>;
     async fn set_rules(
         &self,
@@ -689,5 +699,11 @@ pub trait MediaManager: Send + Sync {
         host_id: Uuid,
         listing_id: Uuid,
         nights: i64,
+    ) -> Result<Setup, Error>;
+    async fn set_booking_url(
+        &self,
+        host_id: Uuid,
+        listing_id: Uuid,
+        booking_url: &str,
     ) -> Result<Setup, Error>;
 }

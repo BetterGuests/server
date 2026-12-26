@@ -238,7 +238,7 @@ impl PostgresCancellationStore {
 			        to_char(l.check_in_time, 'HH24:MI'), l.time_zone
 			 FROM app.bookings b
 			 JOIN app.listings l ON l.id = b.listing_id
-			 WHERE b.id = $1 AND b.status IN ('requested', 'pending', 'confirmed')
+			 WHERE b.id = $1 AND b.status IN ('awaiting_payment', 'requested', 'pending', 'confirmed')
 			   AND (app.is_banned(b.guest_id) OR app.is_banned(l.host_id))",
         )
         .bind(booking_id)

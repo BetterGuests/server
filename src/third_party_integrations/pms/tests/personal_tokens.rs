@@ -134,7 +134,7 @@ async fn a_sealed_token_opens_only_with_our_key_for_its_own_host() {
         personal.open(stranger, &ProviderName::HOSPITABLE, &sealed),
         None
     );
-    assert_eq!(personal.open(host, &ProviderName::OWNERREZ, &sealed), None);
+    assert_eq!(personal.open(host, &ProviderName::LODGIFY, &sealed), None);
     let other_key = PersonalTokens::new(
         "another-server-key-that-is-also-32-characters-long",
         vault.clone(),
@@ -229,6 +229,106 @@ async fn a_token_that_works_is_kept_and_one_that_is_refused_is_not() {
     assert_eq!(source.seen.lock().unwrap().last().unwrap(), TOKEN);
     assert_eq!(vault.stored().len(), 1);
     assert!(!reveals_token(&vault.stored()[0]));
+}
+
+fn wanted(id: &str) -> Selection {
+    Selection {
+        property_ids: vec![id.to_owned()],
+        answers: HashMap::new(),
+    }
+}
+
+#[tokio::test]
+async fn a_saved_token_finds_and_imports_places_without_being_pasted_again() {
+    let vault = Arc::new(MemoryVault::default());
+    let (source, service) = token_import(&vault);
+    let host = Uuid::new_v4();
+    tokens(&vault)
+        .keep(host, &ProviderName::HOSPITABLE, TOKEN)
+        .await
+        .unwrap();
+    let sealed = vault.stored();
+    let found = service
+        .preview(host, &ProviderName::HOSPITABLE, &secret("  "))
+        .await
+        .unwrap();
+    assert_eq!(found[0].id, "hosp-1");
+    let outcomes = service
+        .import(
+            host,
+            &ProviderName::HOSPITABLE,
+            &secret(""),
+            &wanted("hosp-1"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcomes[0].id, "hosp-1");
+    assert_eq!(*source.seen.lock().unwrap(), [TOKEN, TOKEN]);
+    assert_eq!(vault.stored(), sealed);
+}
+
+#[tokio::test]
+async fn a_missing_token_is_asked_for_and_another_hosts_token_is_never_used() {
+    let vault = Arc::new(MemoryVault::default());
+    let (source, service) = token_import(&vault);
+    tokens(&vault)
+        .keep(Uuid::new_v4(), &ProviderName::HOSPITABLE, TOKEN)
+        .await
+        .unwrap();
+    let refused = service
+        .preview(Uuid::new_v4(), &ProviderName::HOSPITABLE, &secret(""))
+        .await;
+    assert!(matches!(refused, Err(Error::CredentialsRequired)));
+    assert!(source.seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_saved_token_that_stopped_working_is_reported_as_refused() {
+    let vault = Arc::new(MemoryVault::default());
+    let (_, service) = token_import(&vault);
+    let host = Uuid::new_v4();
+    tokens(&vault)
+        .keep(host, &ProviderName::HOSPITABLE, "revoked-token")
+        .await
+        .unwrap();
+    let refused = service
+        .preview(host, &ProviderName::HOSPITABLE, &secret(""))
+        .await;
+    assert!(matches!(
+        refused.map_err(|error| error.kind().to_string()),
+        Err(message) if message == Error::CredentialsRefused.to_string()
+    ));
+}
+
+#[tokio::test]
+async fn a_token_this_server_cannot_open_is_not_called_saved() {
+    let vault = Arc::new(MemoryVault::default());
+    let host = Uuid::new_v4();
+    PersonalTokens::new(
+        "another-server-key-that-is-also-32-characters-long",
+        vault.clone(),
+    )
+    .unwrap()
+    .keep(host, &ProviderName::HOSPITABLE, TOKEN)
+    .await
+    .unwrap();
+    let personal = tokens(&vault);
+    assert!(
+        !personal
+            .holds(host, &ProviderName::HOSPITABLE)
+            .await
+            .unwrap()
+    );
+    personal
+        .keep(host, &ProviderName::HOSPITABLE, TOKEN)
+        .await
+        .unwrap();
+    assert!(
+        personal
+            .holds(host, &ProviderName::HOSPITABLE)
+            .await
+            .unwrap()
+    );
 }
 
 async fn body_of(response: Response) -> String {
