@@ -291,8 +291,54 @@ async fn publishing_needs_a_saved_card() {
     }
 }
 
+struct PropertySystemStub(Result<bool, &'static str>);
+
+#[async_trait]
+impl HostPms for PropertySystemStub {
+    async fn connected(&self, _: Uuid) -> Result<bool, BoxError> {
+        self.0.map_err(Into::into)
+    }
+
+    async fn has_checkout_page(&self, _: Uuid) -> Result<bool, BoxError> {
+        Ok(false)
+    }
+}
+
 #[tokio::test]
-async fn a_place_added_by_hand_needs_only_a_card() {
+async fn publishing_needs_a_connected_property_system() {
+    for (system, expected) in [
+        (Ok(true), None),
+        (
+            Ok(false),
+            Some("connect your property system before listing a place"),
+        ),
+        (
+            Err("systems down"),
+            Some("check property system: systems down"),
+        ),
+    ] {
+        let store = Arc::new(PublishStoreStub::default());
+        let verifier = VerifierStub {
+            verified: true,
+            down: false,
+        };
+        let service = service_without_media()
+            .with_publishing(store.clone(), Arc::new(verifier))
+            .with_property_system_requirement(Arc::new(PropertySystemStub(system)))
+            .with_card_requirement(Arc::new(CardStub(Ok(true))));
+        let outcome = service
+            .publish_listing(Uuid::new_v4(), Uuid::new_v4())
+            .await;
+        assert_eq!(
+            outcome.err().map(|error| error.to_string()).as_deref(),
+            expected
+        );
+        assert_eq!(lock(&store.calls).len(), usize::from(expected.is_none()));
+    }
+}
+
+#[tokio::test]
+async fn a_place_added_by_hand_needs_a_property_system_and_a_card() {
     let body = serde_json::json!({
         "title": "Desert House",
         "description": "A quiet and comfortable desert house.",
@@ -304,13 +350,19 @@ async fn a_place_added_by_hand_needs_only_a_card() {
         "minimum_age_to_book": 21, "bedrooms": 2, "beds": 2, "bathrooms": 1.5
     })
     .to_string();
-    for (card, expected) in [
-        (Ok(true), StatusCode::CREATED),
-        (Ok(false), StatusCode::FORBIDDEN),
-        (Err("billing down"), StatusCode::INTERNAL_SERVER_ERROR),
+    for (system, card, expected) in [
+        (Ok(true), Ok(true), StatusCode::CREATED),
+        (Ok(false), Ok(true), StatusCode::FORBIDDEN),
+        (Ok(true), Ok(false), StatusCode::FORBIDDEN),
+        (
+            Ok(true),
+            Err("billing down"),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
     ] {
         let store = Arc::new(ListingStoreStub::default());
         let service = ListingService::new(store.clone())
+            .with_property_system_requirement(Arc::new(PropertySystemStub(system)))
             .with_card_requirement(Arc::new(CardStub(card)));
         let api = Arc::new(ListingApi::new().with_creator(Arc::new(service)));
         let response = create_listing(
@@ -355,7 +407,7 @@ async fn publishing_over_http_maps_each_outcome_to_a_status() {
         (Some(Error::NotListingOwner), StatusCode::FORBIDDEN),
         (Some(Error::VerificationRequired), StatusCode::FORBIDDEN),
         (Some(Error::CardRequired), StatusCode::FORBIDDEN),
-        (Some(Error::BookingLinkRequired), StatusCode::FORBIDDEN),
+        (Some(Error::PropertySystemRequired), StatusCode::FORBIDDEN),
         (Some(Error::DuplicateListing), StatusCode::CONFLICT),
         (
             Some(Error::Other("boom".into())),

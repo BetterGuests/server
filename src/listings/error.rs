@@ -28,8 +28,8 @@ pub enum Error {
     NotListingOwner,
     #[error("a current ID verification is required to publish a listing")]
     VerificationRequired,
-    #[error("add your booking link before publishing")]
-    BookingLinkRequired,
+    #[error("connect your property system before listing a place")]
+    PropertySystemRequired,
     #[error("paste the full link to this place's booking page, starting with https://")]
     InvalidBookingLink,
     #[error("set a nightly price before publishing")]

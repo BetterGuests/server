@@ -17,7 +17,6 @@ use super::{
 };
 use crate::airbnb_prices::AirbnbPrice;
 use crate::db;
-use crate::third_party_integrations::pms::ProviderName;
 
 const FOREIGN_KEY_VIOLATION: &str = "23503";
 const RESTRICT_VIOLATION: &str = "23001";
@@ -510,23 +509,15 @@ async fn require_ready_to_publish(
     connection: &mut PgConnection,
     listing_id: Uuid,
 ) -> Result<(), Error> {
-    let (priced, pictured, unchecked, bookable): (bool, bool, bool, bool) = sqlx::query_as(
+    let (priced, pictured, unchecked): (bool, bool, bool) = sqlx::query_as(
         "
 		SELECT l.nightly_price_cents IS NOT NULL,
 		       (SELECT count(*) FROM app.listing_photos p WHERE p.listing_id = l.id) >= $2,
-		       EXISTS (SELECT 1 FROM app.listing_photos p WHERE p.listing_id = l.id AND p.screening <> 'passed'),
-		       to_jsonb(l) ->> 'booking_url' IS NOT NULL
-		         OR EXISTS (SELECT 1 FROM app.listing_pms_properties m
-		                    WHERE m.listing_id = l.id AND m.provider = ANY($3::text[]))
+		       EXISTS (SELECT 1 FROM app.listing_photos p WHERE p.listing_id = l.id AND p.screening <> 'passed')
 		FROM app.listings l WHERE l.id = $1 FOR UPDATE",
     )
     .bind(listing_id)
     .bind(MIN_PUBLISH_PHOTOS)
-    .bind(
-        ProviderName::WITH_CHECKOUT_PAGE
-            .map(|provider| provider.as_str().to_owned())
-            .to_vec(),
-    )
     .fetch_one(connection)
     .await
     .map_err(failed("check price and photos"))?;
@@ -538,9 +529,6 @@ async fn require_ready_to_publish(
     }
     if !pictured {
         return Err(Error::PhotoRequired);
-    }
-    if !bookable {
-        return Err(Error::BookingLinkRequired);
     }
     Ok(())
 }

@@ -6,9 +6,6 @@ use super::super::*;
 use super::database::{Fixture, input_at};
 use super::stubs::own_key;
 use crate::testing;
-use crate::third_party_integrations::pms::{
-    Link, PostgresConnectionStore, PropertyLinks, ProviderName,
-};
 
 fn street(prefix: &str, name: &str) -> String {
     format!("{prefix}{} {name}", &testing::unique_street_code()[..6])
@@ -128,7 +125,7 @@ async fn the_publish_date_survives_republishing() {
 }
 
 #[tokio::test]
-async fn publishing_requires_a_price_then_five_photos_then_a_booking_link() {
+async fn publishing_requires_a_price_then_five_photos() {
     let Some(fixture) = Fixture::new().await else {
         return;
     };
@@ -166,12 +163,8 @@ async fn publishing_requires_a_price_then_five_photos_then_a_booking_link() {
         Err(Error::PhotoRequired)
     ));
     let second = fixture.add_photo(&listing, passed()).await;
-    assert!(matches!(
-        fixture.publish(&listing).await,
-        Err(Error::BookingLinkRequired)
-    ));
-    fixture.link(&listing).await;
     fixture.publish(&listing).await.expect("publish");
+    fixture.link(&listing).await;
     assert!(matches!(
         store.remove_photo(host, id, first.id).await,
         Err(Error::LastPhoto)
@@ -353,35 +346,4 @@ async fn saved_house_rules_replace_the_old_ones_and_show_in_setup() {
         ),
         "{refused:?}"
     );
-}
-
-#[tokio::test]
-async fn a_place_linked_to_hospitable_publishes_without_a_booking_link() {
-    let Some(fixture) = Fixture::new().await else {
-        return;
-    };
-    let listing = fixture
-        .create(input_at(street("2", "Linked Rd"), "", ""))
-        .await;
-    let (host, id) = (listing.host_id, listing.id);
-    fixture.store.set_price(host, id, 9900).await.expect("price");
-    for _ in 0..5 {
-        fixture.add_photo(&listing, PhotoScreening::default()).await;
-    }
-    assert!(matches!(
-        fixture.publish(&listing).await,
-        Err(Error::BookingLinkRequired)
-    ));
-    PostgresConnectionStore::new(fixture.pool.clone())
-        .link(
-            host,
-            &ProviderName::HOSPITABLE,
-            &[Link {
-                listing_id: id,
-                property_id: Uuid::new_v4().to_string(),
-            }],
-        )
-        .await
-        .expect("link");
-    fixture.publish(&listing).await.expect("publish");
 }

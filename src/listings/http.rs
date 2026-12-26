@@ -311,7 +311,7 @@ pub async fn create_listing(State(api): Api, user: MaybeUser, body: Body) -> Res
         Err(error) if error.is_invalid_listing() => {
             failure(StatusCode::BAD_REQUEST, &error.to_string())
         }
-        Err(error @ Error::CardRequired) => {
+        Err(error @ (Error::PropertySystemRequired | Error::CardRequired)) => {
             failure(StatusCode::FORBIDDEN, &error.to_string())
         }
         Err(error) => {
@@ -347,7 +347,7 @@ pub async fn publish_listing(State(api): Api, user: MaybeUser, Path(params): Par
         Error::ListingNotFound => StatusCode::NOT_FOUND,
         Error::NotListingOwner
         | Error::VerificationRequired
-        | Error::BookingLinkRequired
+        | Error::PropertySystemRequired
         | Error::PriceRequired
         | Error::PhotoRequired
         | Error::CardRequired => StatusCode::FORBIDDEN,

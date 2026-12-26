@@ -588,6 +588,7 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         .with_time_zones(Arc::new(TimeZoneService::new()))
         .with_publishing(listing_store.clone(), verified.clone())
         .with_host_verification_required(id_checks_on)
+        .with_property_system_requirement(pms_connections.clone())
         .with_card_requirement(host_billing.clone())
         .with_media(listing_store.clone(), listing_photos.clone());
     match screening::config_from_lookup(lookup) {
