@@ -45,6 +45,7 @@ use crate::notifications::{
     NotificationService, NudgingPublisher, PostgresNotificationStore,
 };
 use crate::object_store::{self, S3Store};
+use crate::payment_links;
 use crate::pricing::{PostgresPricingStore, PricingService};
 use crate::profiles::{
     PostgresProfileStore, ProfileHandlers, ProfileService, PublicProfileService,
@@ -657,6 +658,14 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     deps.proofs = Some(Arc::new(ProofApi::for_service(proof_service.clone())));
     deps.nearby = nearby_search(lookup, listing_store);
     deps.reviews = Some(Arc::new(ReviewApi::from_service(review_service)));
+    let mut payment_links = payment_links::Service::new(
+        Arc::new(payment_links::PostgresStore::new(pool.clone())),
+        booking_service.clone(),
+    );
+    if let Some(checkout) = &direct_checkout {
+        payment_links = payment_links.with_live_checkout(checkout.clone());
+    }
+    deps.payment_links = Some(Arc::new(payment_links));
     deps.bookings = Some(Arc::new(
         BookingApi::new(booking_service.clone())
             .with_reader(booking_service.clone())

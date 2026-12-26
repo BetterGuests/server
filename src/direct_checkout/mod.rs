@@ -12,6 +12,7 @@ use crate::stays;
 use crate::third_party_integrations::pms::{self, GuestDetails, Guests};
 
 pub use http::checkout_quote;
+pub(crate) use http::failed;
 pub use service::CheckoutService;
 pub use store::PostgresCheckoutStore;
 

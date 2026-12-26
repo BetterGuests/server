@@ -255,6 +255,14 @@ async fn deleting_a_host_cancels_stays_ahead_and_removes_personal_data() {
     .execute(&world.superuser)
     .await
     .unwrap();
+    sqlx::query(
+        "INSERT INTO app.listing_payment_links (listing_id, url)
+         VALUES ($1, 'https://book.example.com/pay')",
+    )
+    .bind(world.listing)
+    .execute(&world.superuser)
+    .await
+    .unwrap();
     let stranger = testing::signed_up_account(&world.pool).await;
     sqlx::query(
         "INSERT INTO app.host_pms_sign_ins (host_id, provider, sealed_tokens) VALUES ($1, 'hospitable', 'sealed')",
@@ -266,7 +274,7 @@ async fn deleting_a_host_cancels_stays_ahead_and_removes_personal_data() {
 
     world.service.delete(world.host).await.expect("delete host");
 
-    let checks: [(&str, Uuid, &str); 12] = [
+    let checks: [(&str, Uuid, &str); 13] = [
         (
             "SELECT status FROM app.bookings WHERE id = $1",
             ahead,
@@ -310,6 +318,11 @@ async fn deleting_a_host_cancels_stays_ahead_and_removes_personal_data() {
         (
             "SELECT count(*)::text FROM app.host_pms_sign_ins WHERE host_id = $1",
             world.host,
+            "0",
+        ),
+        (
+            "SELECT count(*)::text FROM app.listing_payment_links WHERE listing_id = $1",
+            world.listing,
             "0",
         ),
         (

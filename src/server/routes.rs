@@ -35,6 +35,7 @@ use crate::manual_id::{self, ManualIdService};
 use crate::messages::{self, MessageApi};
 use crate::nearby;
 use crate::notifications::{self, NotificationApi};
+use crate::payment_links;
 use crate::pricing;
 use crate::profiles::{self, ProfileHandlers};
 use crate::proofs::{self, ProofApi};
@@ -105,6 +106,7 @@ pub struct RouteDeps {
     pub search_assist: Option<Arc<dyn search_assist::Interpreter>>,
     pub wishlists: Option<Arc<dyn wishlists::Shelf>>,
     pub airbnb_prices: Option<Arc<airbnb_prices::Service>>,
+    pub payment_links: Option<Arc<payment_links::Service>>,
 }
 
 impl RouteDeps {
@@ -154,6 +156,7 @@ impl RouteDeps {
             search_assist: None,
             wishlists: None,
             airbnb_prices: None,
+            payment_links: None,
         }
     }
 
@@ -428,6 +431,7 @@ fn authenticated_api(deps: &RouteDeps) -> Mux {
     mount_account(deps, &mut api);
     mount_wishlists(deps, &mut api);
     mount_airbnb_prices(deps, &mut api);
+    mount_payment_links(deps, &mut api);
     api
 }
 
@@ -1285,6 +1289,29 @@ fn mount_airbnb_prices(deps: &RouteDeps, api: &mut Mux) {
     api.handle(
         "DELETE /api/v1/listings/{listing_id}/airbnb",
         deps.adult(call(airbnb_prices::remove, prices)),
+    );
+}
+
+fn mount_payment_links(deps: &RouteDeps, api: &mut Mux) {
+    let links = &deps.payment_links;
+    if links.is_none() {
+        return;
+    }
+    api.handle(
+        "GET /api/v1/listings/{listing_id}/payment-link",
+        call(payment_links::get, links),
+    );
+    api.handle(
+        "PUT /api/v1/listings/{listing_id}/payment-link",
+        deps.adult(call(payment_links::put, links)),
+    );
+    api.handle(
+        "DELETE /api/v1/listings/{listing_id}/payment-link",
+        deps.adult(call(payment_links::remove, links)),
+    );
+    api.handle(
+        "POST /api/v1/bookings/{booking_id}/payment-link",
+        per_account(CHECKOUT_QUOTE, call(payment_links::for_booking, links)),
     );
 }
 

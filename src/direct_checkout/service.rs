@@ -11,6 +11,7 @@ use super::{
     MAX_GUESTS_OF_ONE_KIND, Purpose, Quotes, Stay,
 };
 use crate::bookings::MAX_DAYS_AHEAD;
+use crate::payment_links::LiveCheckout;
 use crate::pricing::DirectCheckout;
 use crate::stays::{self, Clock};
 use crate::third_party_integrations::pms::{
@@ -99,6 +100,32 @@ impl CheckoutService {
             Purpose::PriceView => GuestDetails::default(),
             Purpose::Reserve => self.cleared_to_reserve(guest_id, &stay).await?,
         };
+        self.linked_quote(linked, &stay, guest).await
+    }
+
+    async fn quote_booked(
+        &self,
+        host_id: Uuid,
+        guest_id: Uuid,
+        stay: Stay,
+    ) -> Result<CheckoutQuote, Error> {
+        validate(&stay)?;
+        let linked = self
+            .hospitable_property(stay.listing_id)
+            .await
+            .map_err(Error::Other)?
+            .filter(|linked| linked.host_id == host_id)
+            .ok_or(Error::ListingNotFound)?;
+        let guest = self.guest_details(guest_id).await;
+        self.linked_quote(linked, &stay, guest).await
+    }
+
+    async fn linked_quote(
+        &self,
+        linked: LinkedProperty,
+        stay: &Stay,
+        guest: GuestDetails,
+    ) -> Result<CheckoutQuote, Error> {
         let request = QuoteRequest {
             property_id: linked.property_id,
             checkin: stay.starts_on,
@@ -287,5 +314,21 @@ impl Quotes for CheckoutService {
 impl DirectCheckout for CheckoutService {
     async fn offers_direct_checkout(&self, listing_id: Uuid) -> anyhow::Result<bool> {
         Ok(self.hospitable_property(listing_id).await?.is_some())
+    }
+}
+
+#[async_trait]
+impl LiveCheckout for CheckoutService {
+    async fn offered(&self, listing_id: Uuid) -> anyhow::Result<bool> {
+        self.offers_direct_checkout(listing_id).await
+    }
+
+    async fn booked_quote(
+        &self,
+        host_id: Uuid,
+        guest_id: Uuid,
+        stay: Stay,
+    ) -> Result<CheckoutQuote, Error> {
+        self.quote_booked(host_id, guest_id, stay).await
     }
 }

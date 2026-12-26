@@ -37,6 +37,7 @@ pub mod monitoring;
 pub mod nearby;
 pub mod notifications;
 pub mod object_store;
+pub mod payment_links;
 pub mod photo_clean;
 pub mod pricing;
 pub mod profiles;

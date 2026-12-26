@@ -50,7 +50,7 @@ fn refuses_the_guest(refusal: &bookings::Error) -> bool {
     )
 }
 
-pub(super) fn failed(error: Error) -> Response {
+pub(crate) fn failed(error: Error) -> Response {
     let error = match error {
         Error::Screening(refusal) if refuses_the_guest(&refusal) => {
             return bookings::create_failure(refusal);

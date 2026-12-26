@@ -11,6 +11,7 @@ DELETE /api/v1/listings/{listing_id}/airbnb
 DELETE /api/v1/listings/{listing_id}/auto-messages/{auto_message_id}
 DELETE /api/v1/listings/{listing_id}/calendar-sync/blocks/{block_id}
 DELETE /api/v1/listings/{listing_id}/calendar-sync/feeds/{feed_id}
+DELETE /api/v1/listings/{listing_id}/payment-link
 DELETE /api/v1/listings/{listing_id}/photos/{photo_id}
 DELETE /api/v1/oauth/connections/{client_id}
 DELETE /api/v1/profile/banner
@@ -68,6 +69,7 @@ GET /api/v1/listings/{listing_id}/auto-messages
 GET /api/v1/listings/{listing_id}/calendar-sync
 GET /api/v1/listings/{listing_id}/guest-id-requirement
 GET /api/v1/listings/{listing_id}/night-rates
+GET /api/v1/listings/{listing_id}/payment-link
 GET /api/v1/listings/{listing_id}/proof
 GET /api/v1/listings/{listing_id}/setup
 GET /api/v1/notifications
@@ -103,6 +105,7 @@ POST /api/v1/bookings/{booking_id}/cancel
 POST /api/v1/bookings/{booking_id}/cancellation
 POST /api/v1/bookings/{booking_id}/check-in
 POST /api/v1/bookings/{booking_id}/check-out
+POST /api/v1/bookings/{booking_id}/payment-link
 POST /api/v1/bookings/{booking_id}/report
 POST /api/v1/compliance/age
 POST /api/v1/compliance/consents
@@ -167,6 +170,7 @@ PUT /api/v1/listings/{listing_id}/arrival-guide
 PUT /api/v1/listings/{listing_id}/auto-messages/{auto_message_id}
 PUT /api/v1/listings/{listing_id}/guest-id-requirement
 PUT /api/v1/listings/{listing_id}/minimum-nights
+PUT /api/v1/listings/{listing_id}/payment-link
 PUT /api/v1/listings/{listing_id}/photos/order
 PUT /api/v1/listings/{listing_id}/price
 PUT /api/v1/listings/{listing_id}/rules
