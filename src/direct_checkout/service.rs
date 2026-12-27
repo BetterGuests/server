@@ -109,6 +109,7 @@ impl CheckoutService {
                 guest_id,
                 &stay,
                 quote.cleaning_cents(),
+                Some(request.guest.email.as_str()).filter(|email| !email.is_empty()),
             )
             .await;
         }
@@ -249,9 +250,10 @@ pub(super) async fn remember_visit(
     guest_id: Uuid,
     stay: &Stay,
     quoted_cleaning_cents: Option<i64>,
+    sent_email: Option<&str>,
 ) {
     if let Err(error) = listings
-        .record_visit(guest_id, stay, quoted_cleaning_cents)
+        .record_visit(guest_id, stay, quoted_cleaning_cents, sent_email)
         .await
     {
         tracing::error!(listing_id = %stay.listing_id, %error, "A guest was sent to a host's site without being tracked");

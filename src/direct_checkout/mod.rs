@@ -151,6 +151,7 @@ pub trait Listings: Send + Sync {
         guest_id: Uuid,
         stay: &Stay,
         quoted_cleaning_cents: Option<i64>,
+        sent_email: Option<&str>,
     ) -> Result<(), Error>;
 }
 

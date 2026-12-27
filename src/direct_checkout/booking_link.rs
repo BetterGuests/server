@@ -56,7 +56,7 @@ impl BookingLinks for BookingLinkService {
         {
             follow_the_calendar(stay.listing_id, &days, stay.starts_on, stay.ends_on)?;
         }
-        remember_visit(self.listings.as_ref(), guest_id, &stay, None).await;
+        remember_visit(self.listings.as_ref(), guest_id, &stay, None, None).await;
         Ok(BookingPage {
             booking_url: for_stay(&booking_url, &stay),
             fills_dates: fills_dates(&booking_url),
