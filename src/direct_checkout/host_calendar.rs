@@ -13,21 +13,36 @@ use crate::availability;
 use crate::bookings::MAX_DAYS_AHEAD;
 use crate::stays::Clock;
 use crate::third_party_integrations::pms::{
-    self, CalendarDay, HospitableBookings, NightState, PropertyLinks, ProviderName, check_stay,
+    self, AirbnbRate, CalendarDay, HospitableBookings, NightState, PropertyLinks, ProviderName,
+    check_stay,
 };
 
 const FRESH: Duration = Duration::from_secs(120);
 const REST_AFTER_FAILURE: Duration = Duration::from_secs(30);
 const LONGEST_READ: Duration = Duration::from_secs(8);
+const RATE_FRESH: Duration = Duration::from_secs(900);
+const LONGEST_RATE_READ: Duration = Duration::from_secs(4);
 const MOST_KEPT: usize = 2000;
 
-type Kept = Option<(Instant, Option<Arc<Vec<CalendarDay>>>)>;
-type Slot = Arc<tokio::sync::Mutex<Kept>>;
+type Kept<T> = Option<(Instant, Option<T>)>;
+type Slot<T> = Arc<tokio::sync::Mutex<Kept<T>>>;
+type Slots<T> = Mutex<HashMap<Uuid, Slot<T>>>;
+
+fn slot<T>(slots: &Slots<T>, listing_id: Uuid) -> Slot<T> {
+    let mut kept = slots.lock().unwrap_or_else(PoisonError::into_inner);
+    if kept.len() >= MOST_KEPT && !kept.contains_key(&listing_id) {
+        kept.clear();
+    }
+    kept.entry(listing_id)
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(None)))
+        .clone()
+}
 
 pub struct HostCalendars {
     links: Arc<dyn PropertyLinks>,
     bookings: HospitableBookings,
-    kept: Mutex<HashMap<Uuid, Slot>>,
+    kept: Slots<Arc<Vec<CalendarDay>>>,
+    rates: Slots<AirbnbRate>,
     now: Clock,
 }
 
@@ -43,6 +58,7 @@ impl HostCalendars {
             links,
             bookings,
             kept: Mutex::default(),
+            rates: Mutex::default(),
             now: Arc::new(Utc::now),
         }
     }
@@ -52,21 +68,13 @@ impl HostCalendars {
         self
     }
 
-    fn slot(&self, listing_id: Uuid) -> Slot {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        if kept.len() >= MOST_KEPT && !kept.contains_key(&listing_id) {
-            kept.clear();
-        }
-        kept.entry(listing_id).or_default().clone()
-    }
-
     pub(super) async fn read(&self, listing_id: Uuid) -> Result<HostCalendar, pms::Error> {
         let linked = self.links.property_for(listing_id).await?;
         let Some(linked) = linked.filter(|linked| linked.provider == ProviderName::HOSPITABLE)
         else {
             return Ok(HostCalendar::NotConnected);
         };
-        let slot = self.slot(listing_id);
+        let slot = slot(&self.kept, listing_id);
         let mut kept = slot.lock().await;
         let known = kept
             .as_ref()
@@ -101,6 +109,42 @@ impl HostCalendars {
             }
         };
         Ok(days.map_or(HostCalendar::Unread, HostCalendar::Read))
+    }
+
+    async fn airbnb(&self, listing_id: Uuid) -> Option<AirbnbRate> {
+        let linked = match self.links.property_for(listing_id).await {
+            Ok(linked) => linked?,
+            Err(error) => {
+                tracing::warn!(%listing_id, %error, "Could not look up the place's Hospitable link");
+                return None;
+            }
+        };
+        if linked.provider != ProviderName::HOSPITABLE {
+            return None;
+        }
+        let slot = slot(&self.rates, listing_id);
+        let mut kept = slot.lock().await;
+        if let Some((until, rate)) = kept.as_ref()
+            && Instant::now() < *until
+        {
+            return rate.clone();
+        }
+        let reading = self
+            .bookings
+            .airbnb_rate(linked.host_id, &linked.property_id);
+        let (rate, rest) = match tokio::time::timeout(LONGEST_RATE_READ, reading).await {
+            Ok(Ok(rate)) => (rate, RATE_FRESH),
+            Ok(Err(error)) => {
+                tracing::warn!(%listing_id, %error, "Could not read the place's Airbnb price");
+                (None, REST_AFTER_FAILURE)
+            }
+            Err(_) => {
+                tracing::warn!(%listing_id, "Hospitable took too long to send the Airbnb price");
+                (None, REST_AFTER_FAILURE)
+            }
+        };
+        *kept = Some((Instant::now() + rest, rate.clone()));
+        rate
     }
 
     pub(super) async fn days(&self, listing_id: Uuid) -> Option<Arc<Vec<CalendarDay>>> {
@@ -183,12 +227,11 @@ impl HostRules for HostRulesService {
                 return Err(Error::Database(context, error));
             }
         }
-        let days = match self
-            .calendars
-            .read(listing_id)
-            .await
-            .map_err(Error::Other)?
-        {
+        let (calendar, airbnb) = tokio::join!(
+            self.calendars.read(listing_id),
+            self.calendars.airbnb(listing_id)
+        );
+        let days = match calendar.map_err(Error::Other)? {
             HostCalendar::NotConnected => return Ok(StayRules::default()),
             HostCalendar::Unread => Arc::default(),
             HostCalendar::Read(days) => days,
@@ -213,6 +256,7 @@ impl HostRules for HostRulesService {
             connected: true,
             currency,
             days,
+            airbnb,
         })
     }
 }

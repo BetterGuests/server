@@ -291,7 +291,9 @@ async fn anyone_can_read_the_rules_of_a_published_place_and_hospitable_is_asked_
 
     assert_eq!(status, 200);
     assert_eq!(again.1, body);
-    assert_eq!(paths(&log), ["calendar"]);
+    let mut asked = paths(&log);
+    asked.sort();
+    assert_eq!(asked, [PROPERTY, "calendar"]);
     assert_eq!(body["connected"], json!(true));
     assert_eq!(body["currency"], json!("USD"));
     assert_eq!(body["days"].as_array().unwrap().len(), 31);
@@ -331,5 +333,69 @@ async fn an_unreadable_calendar_still_says_the_place_is_connected() {
             (200, json!({"connected": true, "currency": "", "days": []}))
         );
     }
-    assert_eq!(paths(&log), ["calendar"]);
+    let mut asked = paths(&log);
+    asked.sort();
+    assert_eq!(asked, [PROPERTY, "calendar"]);
+}
+
+async fn airbnb_in_the_rules(property: Value) -> Value {
+    let world = World::new();
+    let (address, _) = serve(move |seen| {
+        let reply = if seen.path.ends_with("/calendar") {
+            january(|_, _| {})
+        } else {
+            property.clone()
+        };
+        answer(StatusCode::OK, reply)
+    })
+    .await;
+    let (status, body) = shown(true, world.listing, calendars(&world.links, &address)).await;
+    assert_eq!(status, 200);
+    assert_eq!(body["days"].as_array().unwrap().len(), 31);
+    body["airbnb"].clone()
+}
+
+#[tokio::test]
+async fn the_rules_carry_the_airbnb_link_and_markup_hospitable_knows() {
+    for amount in ["markup", "value"] {
+        let airbnb = airbnb_in_the_rules(json!({"data": {
+            "listings": [
+                {"platform": "booking", "platform_id": "7"},
+                {"platform": "airbnb", "platform_id": "24488", "platform_email": "host@example.com"}
+            ],
+            "bookings": {"listing_markups": [
+                {"platform": "booking", "type": "percent", amount: 20},
+                {"platform": "airbnb", "type": "percent", amount: 15.5},
+                {"platform": "direct", "type": "percent", amount: -5}
+            ]}
+        }}))
+        .await;
+        assert_eq!(
+            airbnb,
+            json!({
+                "url": "https://www.airbnb.com/rooms/24488",
+                "markup_bps": 1550,
+                "direct_markup_bps": -500
+            })
+        );
+    }
+}
+
+#[tokio::test]
+async fn no_airbnb_price_is_made_up_when_hospitable_leaves_something_out() {
+    let listings = json!([{"platform": "airbnb", "platform_id": "24488"}]);
+    let markups = json!({"listing_markups": [
+        {"platform": "airbnb", "type": "percent", "markup": 15}
+    ]});
+    for property in [
+        json!({"data": {"bookings": markups}}),
+        json!({"data": {"listings": listings}}),
+        json!({"data": {"listings": listings, "bookings": {"listing_markups": null}}}),
+        json!({"data": {
+            "listings": [{"platform": "airbnb", "platform_id": "x/../1"}],
+            "bookings": markups
+        }}),
+    ] {
+        assert_eq!(airbnb_in_the_rules(property).await, Value::Null);
+    }
 }

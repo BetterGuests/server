@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::bookings::{self, BookingService};
 use crate::stays;
-use crate::third_party_integrations::pms::{self, GuestDetails, Guests, StayRule};
+use crate::third_party_integrations::pms::{self, AirbnbRate, GuestDetails, Guests, StayRule};
 
 pub use booking_link::BookingLinkService;
 pub use host_calendar::{HostCalendars, HostRulesService, NightWord};
@@ -74,6 +74,8 @@ pub struct StayRules {
     pub connected: bool,
     pub currency: String,
     pub days: Vec<StayDay>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub airbnb: Option<AirbnbRate>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
