@@ -286,21 +286,6 @@ impl ImportService {
         }
     }
 
-    pub async fn import_all(
-        &self,
-        host_id: Uuid,
-        provider: &ProviderName,
-        mut properties: Vec<Property>,
-    ) -> Result<Vec<Outcome>, Error> {
-        self.record_connection(host_id, provider, Instant::now() + PROVIDER_DEADLINE)
-            .await;
-        properties.truncate(MAX_PROPERTIES);
-        let brought = self
-            .bring_in(host_id, provider, &properties, |_| true, &HashMap::new())
-            .await?;
-        Ok(brought.outcomes)
-    }
-
     async fn bring_in<'a>(
         &'a self,
         host_id: Uuid,

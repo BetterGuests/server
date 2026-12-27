@@ -394,7 +394,7 @@ async fn a_reply_without_an_id_a_currency_or_a_total_is_a_failure() {
 #[tokio::test]
 async fn refusals_are_told_apart_by_status() {
     type Expected = fn(&Error) -> bool;
-    let cases: [(StatusCode, &str, Expected); 12] = [
+    let cases: [(StatusCode, &str, Expected); 16] = [
         (StatusCode::UNAUTHORIZED, "{}", |error| {
             matches!(error, Error::CredentialsRefused)
         }),
@@ -421,12 +421,32 @@ async fn refusals_are_told_apart_by_status() {
         (
             StatusCode::UNPROCESSABLE_ENTITY,
             "{\"errors\":{\"checkout_date\":[\"must be after the check-in date\"]}}",
-            |error| matches!(error, Error::DatesUnavailable),
+            |error| matches!(error, Error::AgainstRule(StayRule::DatesRefused)),
+        ),
+        (
+            StatusCode::BAD_REQUEST,
+            "{\"reason_phrase\":\"The minimum stay is 3 nights.\"}",
+            |error| matches!(error, Error::AgainstRule(StayRule::TooShort(None))),
+        ),
+        (
+            StatusCode::BAD_REQUEST,
+            "{\"errors\":{\"checkout_date\":[\"The maximum stay is 30 nights.\"]}}",
+            |error| matches!(error, Error::AgainstRule(StayRule::TooLong)),
+        ),
+        (
+            StatusCode::BAD_REQUEST,
+            "{\"errors\":{\"checkin_date\":[\"needs 2 days notice\"]}}",
+            |error| matches!(error, Error::AgainstRule(StayRule::ShortNotice)),
+        ),
+        (
+            StatusCode::BAD_REQUEST,
+            "{\"errors\":{\"guests.pets\":[\"at least one guest must stay\"]}}",
+            |error| matches!(error, Error::AgainstRule(StayRule::PartyRefused)),
         ),
         (
             StatusCode::BAD_REQUEST,
             "{\"message\":\"not available\",\"errors\":{\"guests.adults\":[\"too many guests\"]}}",
-            |error| matches!(error, Error::DirectBookingRefused),
+            |error| matches!(error, Error::AgainstRule(StayRule::PartyRefused)),
         ),
         (
             StatusCode::BAD_REQUEST,
@@ -596,4 +616,48 @@ async fn reading_a_booking_is_one_get_that_keeps_empty_fields_and_the_status() {
         .await
         .unwrap();
     assert_eq!(refused, (403, Value::Null));
+}
+
+#[tokio::test]
+async fn hospitables_answer_is_logged_without_the_guest_or_any_key() {
+    let logs = Logs::default();
+    let writer = logs.clone();
+    let collecting = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+    let key = "k".repeat(64);
+    let answer = json!({
+        "status_code": 400,
+        "reason_phrase": format!("Maria Santos (maria@example.test, +15551234567) cannot stay 2027-01-10. {key}"),
+        "errors": {"checkin_date": ["Dates are not available, ask other@example.test or +1 (555) 765-4321"]},
+        "input": {"first_name": "Private input"}
+    });
+    let refused = quoted(StatusCode::BAD_REQUEST, answer.to_string(), maria()).await;
+    drop(collecting);
+
+    assert!(matches!(refused, Err(Error::DatesUnavailable)));
+    let written = String::from_utf8_lossy(&logs.0.lock().unwrap()).into_owned();
+    for shown in [
+        "Hospitable refused a quote",
+        "status=400",
+        "cannot stay 2027-01-10",
+        "Dates are not available",
+    ] {
+        assert!(written.contains(shown), "{shown}: {written}");
+    }
+    let lower = written.to_lowercase();
+    for private in [
+        "maria",
+        "santos",
+        "5551234567",
+        "765-4321",
+        "@example.test",
+        "private input",
+        &key,
+    ] {
+        assert!(!lower.contains(private), "{private}: {written}");
+    }
 }

@@ -1,5 +1,6 @@
 mod booking_link;
 mod database;
+mod host_calendar;
 mod http;
 mod service;
 mod stay_link;

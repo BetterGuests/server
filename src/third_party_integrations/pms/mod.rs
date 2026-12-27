@@ -4,6 +4,8 @@ mod download;
 mod guesty;
 mod hospitable;
 mod hospitable_bookings;
+mod hospitable_calendar;
+mod hospitable_messages;
 mod hostaway;
 mod http;
 mod lodgify;
@@ -30,14 +32,12 @@ use crate::listings::{
 };
 use crate::web;
 
-pub(super) use hospitable::room_type;
-pub(super) use property_types::property_type_named;
-pub(super) use signin::{HostState, safe_web_address};
-
 pub use download::{PhotoError, WebPhotoFetcher};
 pub use guesty::GuestySource;
 pub use hospitable::HospitableSource;
 pub use hospitable_bookings::{HospitableBookings, SiteReservation, SiteReservationStatus};
+pub use hospitable_calendar::{CalendarDay, NightState, check_stay, nightly_prices};
+pub use hospitable_messages::SiteMessage;
 pub use hostaway::HostawaySource;
 pub use http::{
     PmsApi, authorize, connect, connections, disconnect, forget_token, import_properties,
@@ -101,6 +101,59 @@ impl std::fmt::Display for ProviderName {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StayRule {
+    TooShort(Option<i64>),
+    TooLong,
+    NoArrivals,
+    NoDepartures,
+    ShortNotice,
+    NotOpenYet,
+    Closed,
+    PartyRefused,
+    DatesRefused,
+}
+
+impl StayRule {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::TooShort(_) => "stay_too_short",
+            Self::TooLong => "stay_too_long",
+            Self::NoArrivals => "no_check_in",
+            Self::NoDepartures => "no_check_out",
+            Self::ShortNotice => "short_notice",
+            Self::NotOpenYet => "not_open_yet",
+            Self::Closed => "dates_closed",
+            Self::PartyRefused => "party_refused",
+            Self::DatesRefused => "dates_refused",
+        }
+    }
+}
+
+impl std::fmt::Display for StayRule {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let reason = match self {
+            Self::TooShort(Some(nights)) => {
+                let unit = if *nights == 1 { "night" } else { "nights" };
+                return write!(
+                    formatter,
+                    "a stay from that day needs at least {nights} {unit}"
+                );
+            }
+            Self::TooShort(None) => "that stay is too short for this place",
+            Self::TooLong => "that stay is too long for this place",
+            Self::NoArrivals => "guests cannot check in on that day",
+            Self::NoDepartures => "guests cannot check out on that day",
+            Self::ShortNotice => "the host needs more notice before a stay",
+            Self::NotOpenYet => "the host has not opened those dates yet",
+            Self::Closed => "the host has closed those dates",
+            Self::PartyRefused => "this place does not take that many guests or pets",
+            Self::DatesRefused => "the host does not allow those dates",
+        };
+        formatter.write_str(reason)
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("that property system is not supported")]
@@ -121,6 +174,8 @@ pub enum Error {
     SignInExpired,
     #[error("those dates are no longer available")]
     DatesUnavailable,
+    #[error("{0}")]
+    AgainstRule(StayRule),
     #[error("this place cannot take direct bookings right now")]
     DirectBookingRefused,
     #[error("{0}: {1}")]

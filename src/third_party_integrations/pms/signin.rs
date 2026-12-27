@@ -119,61 +119,6 @@ impl Sealer {
     }
 }
 
-pub(in crate::third_party_integrations) struct HostState {
-    seal: Sealer,
-    purpose: &'static str,
-    lifetime: TimeDelta,
-}
-
-impl HostState {
-    pub(in crate::third_party_integrations) fn new(
-        secret: &str,
-        label: &[u8],
-        purpose: &'static str,
-        lifetime: TimeDelta,
-    ) -> Self {
-        Self {
-            seal: Sealer::for_secret(secret, label),
-            purpose,
-            lifetime,
-        }
-    }
-
-    pub(in crate::third_party_integrations) fn issue(
-        &self,
-        host_id: Uuid,
-        provider: &ProviderName,
-        now: DateTime<Utc>,
-    ) -> Result<String, Error> {
-        self.seal.close(&Sealed {
-            purpose: self.purpose.to_owned(),
-            provider: provider.clone(),
-            host: host_id,
-            expires: now + self.lifetime,
-            token: String::new(),
-        })
-    }
-
-    pub(in crate::third_party_integrations) fn issued_at(
-        &self,
-        host_id: Uuid,
-        provider: &ProviderName,
-        value: &str,
-        now: DateTime<Utc>,
-    ) -> Option<DateTime<Utc>> {
-        self.seal
-            .open::<Sealed>(value)
-            .filter(|opened| {
-                opened.purpose == self.purpose
-                    && opened.provider == *provider
-                    && opened.host == host_id
-                    && opened.token.is_empty()
-                    && now < opened.expires
-            })
-            .map(|opened| opened.expires - self.lifetime)
-    }
-}
-
 struct SignInApp {
     authorizer: Arc<dyn Authorizer>,
     seal: Sealer,

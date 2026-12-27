@@ -5,13 +5,14 @@ use sqlx::{PgPool, Postgres, Row};
 use uuid::Uuid;
 
 use super::{
-    Claimed, Dispute, Error, Kept, Match, Overview, Reservation, ReservationId, SentBooking,
-    SiteBooking, State, TeamView, UnclearBooking,
+    Claimed, Dispute, Error, Kept, Match, Overview, PostedMessage, SentBooking, SiteBooking, State,
+    TeamView, UnclearBooking,
 };
-use crate::third_party_integrations::repull::our_code;
+use crate::third_party_integrations::pms::{SiteMessage, SiteReservation};
 use crate::{db, fees};
 
 const MOST_LISTED: i32 = 200;
+const CODE_LENGTH: usize = 8;
 
 pub struct PostgresStore {
     pool: PgPool,
@@ -19,6 +20,11 @@ pub struct PostgresStore {
 
 fn failed(action: &'static str) -> impl FnOnce(sqlx::Error) -> Error {
     move |source| Error::Database { action, source }
+}
+
+fn our_code(booking_id: Uuid) -> String {
+    let id = booking_id.simple().to_string().to_uppercase();
+    format!("BG-{}", &id[..CODE_LENGTH])
 }
 
 fn expected_fee(total_cents: Option<i64>, cleaning_cents: Option<i64>) -> Option<i64> {
@@ -134,17 +140,11 @@ impl PostgresStore {
                         state: State::from_status(row.try_get("claimed_status")?),
                         starts_on: row.try_get("claimed_starts")?,
                         ends_on: row.try_get("claimed_ends")?,
-                        reservation_id: row
-                            .try_get::<Option<i64>, _>("claimed_reservation")?
-                            .map(ReservationId::Repull)
-                            .or(row
-                                .try_get::<Option<String>, _>("claimed_hospitable")?
-                                .map(ReservationId::Hospitable)),
+                        reservation_id: row.try_get("claimed_reservation")?,
                         sent_at: row.try_get("sent_at")?,
                         held_until: row.try_get("held_until")?,
                         last_look: row.try_get("last_look")?,
                         before_stay: row.try_get("before_stay")?,
-                        watched: row.try_get("watched")?,
                     })
                 })
                 .transpose()
@@ -163,32 +163,71 @@ impl PostgresStore {
         Ok(())
     }
 
-    pub async fn record_match(
+    pub async fn claim_messages(&self) -> Result<Option<(Uuid, Uuid, String)>, Error> {
+        sqlx::query_as(
+            "SELECT claimed_id, claimed_host, claimed_reservation FROM app.claim_site_booking_messages()",
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(failed("claim messages of a site booking"))
+    }
+
+    pub async fn pause_messages(&self, id: Uuid) -> Result<(), Error> {
+        sqlx::query("SELECT app.pause_site_booking_messages($1)")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(failed("pause messages of a site booking"))?;
+        Ok(())
+    }
+
+    pub async fn post_message(
         &self,
         id: Uuid,
-        found: &Match,
-        made_at: Option<DateTime<Utc>>,
-    ) -> Result<Option<Kept>, Error> {
-        let there = &found.reservation;
-        let (repull_id, hospitable_id) = match &there.id {
-            ReservationId::Repull(id) => (Some(*id), None),
-            ReservationId::Hospitable(id) => (None, Some(id.as_str())),
-        };
-        let row: Option<(String, Option<i64>, Option<i64>)> = sqlx::query_as(
-            "SELECT new_status, kept_total, kept_cleaning
-             FROM app.match_site_booking($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+        fingerprint: &[u8],
+        there: &SiteMessage,
+        body: &str,
+        message_id: Uuid,
+    ) -> Result<Option<PostedMessage>, Error> {
+        let row: Option<(Uuid, Uuid, Uuid, DateTime<Utc>)> = sqlx::query_as(
+            "SELECT thread, guest, host, posted_at
+             FROM app.post_site_booking_message($1, $2, $3, $4, $5, $6, $7)",
         )
         .bind(id)
-        .bind(repull_id)
-        .bind(hospitable_id)
+        .bind(fingerprint)
+        .bind(there.from_host)
+        .bind(there.automatic)
+        .bind(body)
+        .bind(message_id)
+        .bind(Uuid::new_v4())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(failed("post a message of a site booking"))?;
+        Ok(row.map(
+            |(conversation_id, guest_id, host_id, created_at)| PostedMessage {
+                conversation_id,
+                guest_id,
+                host_id,
+                created_at,
+            },
+        ))
+    }
+
+    pub async fn record_match(&self, id: Uuid, found: &Match) -> Result<Option<Kept>, Error> {
+        let there = &found.reservation;
+        let row: Option<(String, Option<i64>, Option<i64>)> = sqlx::query_as(
+            "SELECT new_status, kept_total, kept_cleaning
+             FROM app.match_site_booking($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+        )
+        .bind(id)
+        .bind(&there.id)
         .bind(there.total_cents.filter(|cents| *cents > 0))
         .bind(there.cleaning_cents.filter(|cents| *cents >= 0))
         .bind(there.fees_listed)
         .bind(found.by.as_str())
         .bind(found.sure)
         .bind(there.confirmation_code.as_deref())
-        .bind(there.pms_reservation_id.as_deref())
-        .bind(made_at)
+        .bind(there.booked_at)
         .bind(there.check_in)
         .bind(there.check_out)
         .fetch_optional(&self.pool)
@@ -204,11 +243,11 @@ impl PostgresStore {
     pub async fn unused_on_hospitable(
         &self,
         listing_id: Uuid,
-        found: &[Reservation],
+        found: &[SiteReservation],
     ) -> Result<Vec<String>, Error> {
         let (ids, codes): (Vec<String>, Vec<Option<&str>>) = found
             .iter()
-            .map(|there| (there.id.to_string(), there.confirmation_code.as_deref()))
+            .map(|there| (there.id.clone(), there.confirmation_code.as_deref()))
             .unzip();
         sqlx::query_scalar("SELECT unused FROM app.unused_hospitable_reservations($1, $2, $3)")
             .bind(listing_id)
