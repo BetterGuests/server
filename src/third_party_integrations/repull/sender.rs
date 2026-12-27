@@ -65,7 +65,7 @@ fn is_same_guest(ours: &Guest, theirs: &Guest) -> bool {
     )
 }
 
-fn came_from_a_channel(reservation: &Reservation) -> bool {
+pub(crate) fn came_from_a_channel(reservation: &Reservation) -> bool {
     CHANNELS.contains(&reservation.source.to_lowercase().as_str())
 }
 

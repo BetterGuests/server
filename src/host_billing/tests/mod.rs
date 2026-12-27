@@ -1,5 +1,5 @@
 mod database;
-mod fakes;
+pub(crate) mod fakes;
 mod lost_reply;
 mod service;
 mod stripe;

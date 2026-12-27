@@ -144,7 +144,10 @@ impl PropertyLinks for LinksStub {
 struct ListingsStub {
     row: Option<CheckoutListing>,
     dates_taken: bool,
+    visits: Visits,
 }
+
+type Visits = Arc<Mutex<Vec<(Uuid, Stay)>>>;
 
 #[async_trait]
 impl Listings for ListingsStub {
@@ -154,6 +157,11 @@ impl Listings for ListingsStub {
 
     async fn dates_taken(&self, _: Uuid, _: NaiveDate, _: NaiveDate) -> Result<bool, Error> {
         Ok(self.dates_taken)
+    }
+
+    async fn record_visit(&self, guest_id: Uuid, stay: &Stay) -> Result<(), Error> {
+        self.visits.lock().unwrap().push((guest_id, *stay));
+        Ok(())
     }
 }
 
@@ -317,6 +325,7 @@ struct World {
     listing: Uuid,
     links: LinksStub,
     listing_row: Option<CheckoutListing>,
+    visits: Visits,
     dates_taken: bool,
     screening: Arc<ScreeningStub>,
     contacts: Option<GuestDetails>,
@@ -348,6 +357,7 @@ impl World {
                 booking_url: None,
             }),
             dates_taken: false,
+            visits: Visits::default(),
             screening: Arc::default(),
             contacts: Some(maria()),
             now: new_year(),
@@ -372,6 +382,7 @@ impl World {
             Arc::new(ListingsStub {
                 row: self.listing_row,
                 dates_taken: self.dates_taken,
+                visits: self.visits,
             }),
             self.screening,
         )

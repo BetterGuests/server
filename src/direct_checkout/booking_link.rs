@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use uuid::Uuid;
 
-use super::service::{clear_guest, open_listing, refuse_unbookable_dates};
+use super::service::{clear_guest, open_listing, refuse_unbookable_dates, remember_visit};
 use super::stay_link::{fills_dates, for_stay};
 use super::{BookingLinks, BookingPage, Error, GuestScreening, Listings, Stay};
 use crate::stays::Clock;
@@ -43,6 +43,7 @@ impl BookingLinks for BookingLinkService {
             &stay,
         )
         .await?;
+        remember_visit(self.listings.as_ref(), guest_id, &stay).await;
         Ok(BookingPage {
             booking_url: for_stay(&booking_url, &stay),
             fills_dates: fills_dates(&booking_url),
