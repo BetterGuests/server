@@ -1,4 +1,5 @@
 mod http;
+mod readers;
 mod service;
 mod store;
 
@@ -7,9 +8,11 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::host_billing;
+use crate::third_party_integrations::pms::{self, GuestDetails};
 use crate::third_party_integrations::repull;
 
 pub use http::{answer, dispute, disputes, overview, set_cleaning, settle_dispute};
+pub use readers::Readers;
 pub use service::Service;
 pub use store::PostgresStore;
 
@@ -17,6 +20,8 @@ pub use store::PostgresStore;
 pub enum Error {
     #[error(transparent)]
     PropertySystem(#[from] repull::Error),
+    #[error("Hospitable: {0}")]
+    Hospitable(#[from] pms::Error),
     #[error("read the guest's contact details: {0}")]
     Contact(anyhow::Error),
     #[error("host fee: {0}")]
@@ -68,9 +73,48 @@ impl MatchedBy {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReservationId {
+    Repull(i64),
+    Hospitable(String),
+}
+
+impl std::fmt::Display for ReservationId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Repull(id) => id.fmt(formatter),
+            Self::Hospitable(id) => id.fmt(formatter),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    Booked,
+    Cancelled,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reservation {
+    pub id: ReservationId,
+    pub on_the_hosts_site: bool,
+    pub standing: Standing,
+    pub check_in: NaiveDate,
+    pub check_out: NaiveDate,
+    pub guest: Option<GuestDetails>,
+    pub total_cents: Option<i64>,
+    pub cleaning_cents: Option<i64>,
+    pub fees_listed: bool,
+    pub confirmation_code: Option<String>,
+    pub pms_reservation_id: Option<String>,
+    pub booked_at: Option<DateTime<Utc>>,
+    pub first_seen_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Match {
-    pub reservation: repull::Reservation,
+    pub reservation: Reservation,
     pub by: MatchedBy,
     pub sure: bool,
 }
@@ -110,7 +154,7 @@ pub struct Claimed {
     pub state: State,
     pub starts_on: NaiveDate,
     pub ends_on: NaiveDate,
-    pub reservation_id: Option<i64>,
+    pub reservation_id: Option<ReservationId>,
     pub sent_at: DateTime<Utc>,
     pub held_until: DateTime<Utc>,
     pub last_look: bool,

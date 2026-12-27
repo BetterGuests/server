@@ -3,6 +3,7 @@ mod countries;
 mod download;
 mod guesty;
 mod hospitable;
+mod hospitable_bookings;
 mod hostaway;
 mod http;
 mod lodgify;
@@ -36,6 +37,7 @@ pub(super) use signin::{HostState, safe_web_address};
 pub use download::{PhotoError, WebPhotoFetcher};
 pub use guesty::GuestySource;
 pub use hospitable::HospitableSource;
+pub use hospitable_bookings::{HospitableBookings, SiteReservation, SiteReservationStatus};
 pub use hostaway::HostawaySource;
 pub use http::{
     PmsApi, authorize, connect, connections, disconnect, forget_token, import_properties,

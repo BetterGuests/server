@@ -3,14 +3,16 @@ use std::time::Duration;
 
 use chrono::{DateTime, NaiveTime, TimeDelta, Utc};
 use tokio::time::MissedTickBehavior;
+use uuid::Uuid;
 
-use super::{Claimed, Error, Match, MatchedBy, PostgresStore, State};
+use super::readers::{Place, Readers};
+use super::{
+    Claimed, Error, Match, MatchedBy, PostgresStore, Reservation, ReservationId, Standing, State,
+};
 use crate::direct_checkout::GuestContacts;
 use crate::host_billing;
-use crate::third_party_integrations::pms::GuestDetails;
-use crate::third_party_integrations::repull::{
-    self, Guest, Link, Reservation, ReservationStatus, came_from_a_channel,
-};
+use crate::third_party_integrations::pms::{self, GuestDetails};
+use crate::third_party_integrations::repull;
 
 const LOOK_FOR_WORK_EVERY: Duration = Duration::from_secs(60);
 const CURRENCY: &str = "usd";
@@ -18,7 +20,7 @@ const CLOCKS_MAY_DIFFER: TimeDelta = TimeDelta::minutes(5);
 
 pub struct Service {
     store: Arc<PostgresStore>,
-    pub(super) link: Arc<Link>,
+    pub(super) readers: Readers,
     contacts: Arc<dyn GuestContacts>,
     fees: Arc<host_billing::Service>,
 }
@@ -28,7 +30,7 @@ fn same(one: &str, other: &str) -> bool {
     !one.is_empty() && one == other
 }
 
-pub(super) fn matched_by(ours: &GuestDetails, theirs: &Guest) -> Option<MatchedBy> {
+pub(super) fn matched_by(ours: &GuestDetails, theirs: &GuestDetails) -> Option<MatchedBy> {
     if same(&ours.email, &theirs.email) {
         Some(MatchedBy::Email)
     } else if same(&ours.first_name, &theirs.first_name) && same(&ours.last_name, &theirs.last_name)
@@ -51,13 +53,6 @@ pub(super) fn was_made_before(made: DateTime<Utc>, sent: DateTime<Utc>) -> bool 
     }
 }
 
-fn is_booked(reservation: &Reservation) -> bool {
-    matches!(
-        reservation.status,
-        ReservationStatus::Confirmed | ReservationStatus::Completed
-    )
-}
-
 fn stops_every_look(error: &Error) -> bool {
     matches!(
         error,
@@ -70,23 +65,32 @@ fn stops_every_look(error: &Error) -> bool {
     )
 }
 
-fn is_gone(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::PropertySystem(repull::Error::NotFound | repull::Error::ListingInactive)
-    )
+fn trying_again_soon_is_no_use(error: &Error) -> bool {
+    match error {
+        Error::PropertySystem(error) => matches!(
+            error,
+            repull::Error::NotFound | repull::Error::ListingInactive
+        ),
+        Error::Hospitable(error) => matches!(
+            error.kind(),
+            pms::Error::CredentialsRefused
+                | pms::Error::SignInExpired
+                | pms::Error::UnknownProvider
+        ),
+        _ => false,
+    }
 }
 
 impl Service {
     pub fn new(
         store: Arc<PostgresStore>,
-        link: Arc<Link>,
+        readers: Readers,
         contacts: Arc<dyn GuestContacts>,
         fees: Arc<host_billing::Service>,
     ) -> Self {
         Self {
             store,
-            link,
+            readers,
             contacts,
             fees,
         }
@@ -109,7 +113,7 @@ impl Service {
                 Err(error) if stops_every_look(&error) => return Err(error),
                 Err(error) => {
                     tracing::error!(site_booking_id = %claimed.id, %error, "Look for a booking on a host's site");
-                    if is_gone(&error) {
+                    if trying_again_soon_is_no_use(&error) {
                         if claimed.state == State::Opened {
                             self.give_up_if_over(&claimed).await?;
                         }
@@ -127,22 +131,20 @@ impl Service {
             self.fees.reverse(claimed.host_id, claimed.id).await?;
             return Ok(());
         }
-        let place = self
-            .link
-            .store
-            .place_of(claimed.listing_id)
+        if let Some(id) = &claimed.reservation_id {
+            return self.recheck(claimed, id).await;
+        }
+        let found = match self
+            .readers
+            .place_of(claimed.host_id, claimed.listing_id)
             .await?
-            .filter(|place| {
-                place.host_id == claimed.host_id && self.link.settings.on_for(place.host_id)
-            });
-        match (claimed.reservation_id, place) {
-            (Some(reservation_id), Some(_)) => self.recheck(claimed, reservation_id).await,
-            (None, Some(place)) => match self.find(claimed, place.place_id).await? {
-                Some(found) => self.settle(claimed, &found).await,
-                None => self.give_up_if_over(claimed).await,
-            },
-            (Some(_), None) => Ok(()),
-            (None, None) => self.give_up_if_over(claimed).await,
+        {
+            Some(place) => self.find(claimed, &place).await?,
+            None => None,
+        };
+        match found {
+            Some(found) => self.settle(claimed, &found).await,
+            None => self.give_up_if_over(claimed).await,
         }
     }
 
@@ -153,16 +155,23 @@ impl Service {
         Ok(())
     }
 
-    async fn recheck(&self, claimed: &Claimed, reservation_id: i64) -> Result<(), Error> {
-        let found = self.link.client.reservation(reservation_id).await?;
-        if found.status == ReservationStatus::Cancelled {
+    async fn recheck(&self, claimed: &Claimed, id: &ReservationId) -> Result<(), Error> {
+        let Some(found) = self
+            .readers
+            .again(claimed.host_id, claimed.listing_id, id)
+            .await?
+        else {
+            tracing::warn!(site_booking_id = %claimed.id, "A booking on a host's site can no longer be read");
+            return Ok(());
+        };
+        if found.standing == Standing::Cancelled {
             if claimed.before_stay || claimed.state == State::Asked {
                 self.fees.reverse(claimed.host_id, claimed.id).await?;
                 self.store.end(claimed.id).await?;
             }
             return Ok(());
         }
-        if is_booked(&found) {
+        if found.standing == Standing::Booked {
             let known = Match {
                 reservation: found,
                 by: MatchedBy::Name,
@@ -173,24 +182,24 @@ impl Service {
         Ok(())
     }
 
-    async fn find(&self, claimed: &Claimed, place_id: i64) -> Result<Option<Match>, Error> {
+    async fn find(&self, claimed: &Claimed, place: &Place) -> Result<Option<Match>, Error> {
         let mut there = self
-            .link
-            .client
-            .reservations_near(place_id, claimed.starts_on)
+            .readers
+            .near(claimed.host_id, place, claimed.starts_on)
             .await?;
-        there.retain(|reservation| is_booked(reservation) && !came_from_a_channel(reservation));
+        there.retain(|reservation| {
+            reservation.standing == Standing::Booked && reservation.on_the_hosts_site
+        });
         if there.is_empty() {
             return Ok(None);
         }
-        let numbers: Vec<i64> = there.iter().map(|reservation| reservation.id).collect();
-        let unused = self.link.store.unused_reservations(&numbers).await?;
+        let unused = self.unused(claimed.listing_id, place, &there).await?;
         let guest = self
             .contacts
             .contact(claimed.guest_id)
             .await
             .map_err(Error::Contact)?;
-        let mut likely: Vec<(MatchedBy, bool, i64, i64)> = there
+        let mut likely: Vec<(MatchedBy, bool, i64, &ReservationId)> = there
             .iter()
             .filter(|reservation| unused.contains(&reservation.id))
             .filter_map(|reservation| {
@@ -198,14 +207,20 @@ impl Service {
                 let moved = (reservation.check_in, reservation.check_out)
                     != (claimed.starts_on, claimed.ends_on);
                 let days_off = (reservation.check_in - claimed.starts_on).num_days().abs();
-                (by == MatchedBy::Email || !moved).then_some((by, moved, days_off, reservation.id))
+                (by == MatchedBy::Email || !moved).then_some((by, moved, days_off, &reservation.id))
             })
             .collect();
         likely.sort_unstable();
         for (by, _, _, reservation_id) in likely {
-            let reservation = self.link.client.reservation(reservation_id).await?;
+            let Some(reservation) = self
+                .readers
+                .again(claimed.host_id, claimed.listing_id, reservation_id)
+                .await?
+            else {
+                continue;
+            };
             let made = made_at(&reservation);
-            if !is_booked(&reservation)
+            if reservation.standing != Standing::Booked
                 || made.is_some_and(|made| was_made_before(made, claimed.sent_at))
             {
                 continue;
@@ -221,6 +236,31 @@ impl Service {
         Ok(None)
     }
 
+    async fn unused(
+        &self,
+        listing_id: Uuid,
+        place: &Place,
+        there: &[Reservation],
+    ) -> Result<Vec<ReservationId>, Error> {
+        match place {
+            Place::Repull(link, _) => {
+                let numbers: Vec<i64> = there
+                    .iter()
+                    .filter_map(|reservation| match reservation.id {
+                        ReservationId::Repull(id) => Some(id),
+                        ReservationId::Hospitable(_) => None,
+                    })
+                    .collect();
+                let unused = link.store.unused_reservations(&numbers).await?;
+                Ok(unused.into_iter().map(ReservationId::Repull).collect())
+            }
+            Place::Hospitable(_) => {
+                let unused = self.store.unused_on_hospitable(listing_id, there).await?;
+                Ok(unused.into_iter().map(ReservationId::Hospitable).collect())
+            }
+        }
+    }
+
     async fn settle(&self, claimed: &Claimed, found: &Match) -> Result<(), Error> {
         let reservation = &found.reservation;
         let Some(kept) = self
@@ -230,7 +270,7 @@ impl Service {
         else {
             tracing::warn!(
                 site_booking_id = %claimed.id,
-                reservation_id = reservation.id,
+                reservation_id = %reservation.id,
                 "A booking on a host's site is already counted or was just answered"
             );
             return Ok(());
@@ -241,7 +281,7 @@ impl Service {
         let Some(total_cents) = kept.total_cents else {
             tracing::error!(
                 site_booking_id = %claimed.id,
-                reservation_id = reservation.id,
+                reservation_id = %reservation.id,
                 "A booking on a host's site has no price, so no fee was charged"
             );
             return Ok(());
@@ -249,7 +289,7 @@ impl Service {
         let Some(cleaning_cents) = kept.cleaning_cents else {
             tracing::warn!(
                 site_booking_id = %claimed.id,
-                reservation_id = reservation.id,
+                reservation_id = %reservation.id,
                 "A booking on a host's site has no known cleaning fee, so the team must add it before the fee"
             );
             return Ok(());
