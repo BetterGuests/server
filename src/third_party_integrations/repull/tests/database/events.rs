@@ -119,6 +119,40 @@ async fn a_signed_event_brings_in_what_repull_says_now_and_counts_once() {
 }
 
 #[tokio::test]
+async fn a_booking_event_asks_for_a_look_at_guests_we_sent_there() {
+    let Some(door) = Door::open().await else {
+        return;
+    };
+    let setup = &door.desk.setup;
+    let near: Uuid = sqlx::query_scalar(
+        "INSERT INTO app.site_bookings (listing_id, host_id, guest_id, starts_on, ends_on)
+         SELECT l.id, l.host_id, $2, $3, $4 FROM app.listings l WHERE l.id = $1 RETURNING id",
+    )
+    .bind(setup.listing_id)
+    .bind(setup.guest_id)
+    .bind(day(295))
+    .bind(day(297))
+    .fetch_one(&setup.admin)
+    .await
+    .unwrap();
+    let asked = async || -> bool {
+        sqlx::query_scalar("SELECT look_at IS NOT NULL FROM app.site_bookings WHERE id = $1")
+            .bind(near)
+            .fetch_one(&setup.admin)
+            .await
+            .unwrap()
+    };
+    let mut other = door.event(&new_event_id());
+    other["event"] = json!("availability.updated");
+    let answer = door.deliver(SECRET, Utc::now(), &other.to_string()).await;
+    assert_eq!((answer, asked().await), (StatusCode::OK, false));
+    let mut event = door.event(&new_event_id());
+    event["data"]["object"]["checkIn"] = json!(format!("{}T00:00:00Z", day(300)));
+    let answer = door.deliver(SECRET, Utc::now(), &event.to_string()).await;
+    assert_eq!((answer, asked().await), (StatusCode::OK, true));
+}
+
+#[tokio::test]
 async fn the_same_event_twice_at_once_is_kept_once() {
     let Some(door) = Door::open().await else {
         return;

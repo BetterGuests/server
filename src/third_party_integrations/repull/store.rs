@@ -4,7 +4,7 @@ use sqlx::query::Query;
 use sqlx::{PgPool, Postgres, Row};
 use uuid::Uuid;
 
-use super::Error;
+use super::{Error, Reservation};
 use crate::db;
 
 const MOVED_ON_SQLSTATE: &str = "BG002";
@@ -423,6 +423,36 @@ impl PostgresStore {
             .bind(send.lease)
             .bind(reservation_id);
         self.change("record Repull booking", query).await
+    }
+
+    pub async fn save_numbers(&self, booking_id: Uuid, there: &Reservation) -> Result<(), Error> {
+        let query = sqlx::query("SELECT app.save_repull_numbers($1, $2, $3, $4)")
+            .bind(booking_id)
+            .bind(there.id)
+            .bind(there.confirmation_code.as_deref())
+            .bind(there.pms_reservation_id.as_deref());
+        self.change("save Repull booking numbers", query).await
+    }
+
+    pub async fn pays_here(&self, booking_id: Uuid) -> Result<bool, Error> {
+        sqlx::query_scalar("SELECT app.repull_booking_pays_here($1)")
+            .bind(booking_id)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(failed("read who takes the guest's payment"))
+    }
+
+    pub async fn ask_site_looks(
+        &self,
+        place_id: i64,
+        reservation_id: Option<i64>,
+        check_in: Option<NaiveDate>,
+    ) -> Result<(), Error> {
+        let query = sqlx::query("SELECT app.ask_site_booking_looks($1, $2, $3)")
+            .bind(place_id)
+            .bind(reservation_id)
+            .bind(check_in);
+        self.change("look at bookings on host sites", query).await
     }
 
     pub async fn record_refused(&self, send: &ClaimedSend, reason: &str) -> Result<(), Error> {

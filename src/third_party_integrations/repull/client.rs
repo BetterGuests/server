@@ -18,6 +18,7 @@ use crate::third_party_integrations::pms::client::{
 
 pub(super) const DOLLARS: &str = "USD";
 const LOOK_AROUND_CHECK_IN: Days = Days::new(2);
+const LOOK_NEAR_CHECK_IN: Days = Days::new(14);
 const CALL_DEADLINE: Duration = Duration::from_secs(15);
 const PLACES_PER_PAGE: &str = "100";
 const MOST_PAGES: usize = 20;
@@ -40,8 +41,11 @@ const HELD_BY_REPULL: &str = "repull";
 const RESERVATIONS_PER_PAGE: &str = "100";
 const LISTINGS_STAGE: &str = "listings";
 const PLACE_SHEET_PARTS: &str = "content,details,photos,pricing";
-const NOTE_FOR_THE_HOST: &str =
-    "Booked on Better Guests, which takes the guest's payment. Please do not charge the guest.";
+const LONGEST_BOOKING_NUMBER: usize = 255;
+const NOTE_WE_TAKE_PAYMENT: &str =
+    "Better Guests takes the guest's payment. Please do not charge the guest.";
+const NOTE_GUEST_PAYS_HOST: &str =
+    "The guest pays you directly. Better Guests has not charged the guest.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewPlace {
@@ -102,6 +106,8 @@ pub struct NewReservation {
     pub check_in: NaiveDate,
     pub check_out: NaiveDate,
     pub guest: Guest,
+    pub our_code: String,
+    pub pays_here: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,6 +129,10 @@ pub struct Reservation {
     pub source: String,
     pub guest: Option<Guest>,
     pub total_cents: Option<i64>,
+    pub confirmation_code: Option<String>,
+    pub pms_reservation_id: Option<String>,
+    pub booked_at: Option<DateTime<Utc>>,
+    pub first_seen_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -476,7 +486,7 @@ struct ReservationBody<'a> {
     status: &'static str,
     platform: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    notes: Option<&'static str>,
+    notes: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     send_confirmation_email: Option<bool>,
 }
@@ -494,6 +504,17 @@ struct ReservationReply {
     primary_guest: Option<GuestReply>,
     total_price: Option<FlexibleNumber>,
     financials: Option<Financials>,
+    confirmation_code: Option<FlexibleId>,
+    pms_reservation_id: Option<FlexibleId>,
+    pms: Option<PmsReply>,
+    booked_at: Option<Value>,
+    created_at: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PmsReply {
+    reservation_id: Option<FlexibleId>,
 }
 
 #[derive(Deserialize)]
@@ -569,6 +590,29 @@ fn status_of(status: &str) -> ReservationStatus {
     }
 }
 
+fn booking_number(number: Option<FlexibleId>) -> Option<String> {
+    let number = number?.0;
+    let number = number.trim();
+    let usable = !number.is_empty() && number.chars().count() <= LONGEST_BOOKING_NUMBER;
+    usable.then(|| number.to_owned())
+}
+
+fn moment(value: Option<Value>) -> Option<DateTime<Utc>> {
+    value?.as_str()?.parse().ok()
+}
+
+fn note_for_the_host(reservation: &NewReservation) -> String {
+    let payment = if reservation.pays_here {
+        NOTE_WE_TAKE_PAYMENT
+    } else {
+        NOTE_GUEST_PAYS_HOST
+    };
+    format!(
+        "Booked on Better Guests. Our booking code: {}. {payment}",
+        reservation.our_code
+    )
+}
+
 fn reservation_from(reply: Value) -> Result<Reservation, Error> {
     const WHAT: &str = "booking";
     let reply: ReservationReply = read(one_record(reply), WHAT)?;
@@ -595,6 +639,11 @@ fn reservation_from(reply: Value) -> Result<Reservation, Error> {
                 .and_then(|money| money.total_price)
                 .or(reply.total_price),
         ),
+        confirmation_code: booking_number(reply.confirmation_code),
+        pms_reservation_id: booking_number(reply.pms_reservation_id)
+            .or_else(|| booking_number(reply.pms.and_then(|pms| pms.reservation_id))),
+        booked_at: moment(reply.booked_at),
+        first_seen_at: moment(reply.created_at),
     })
 }
 
@@ -1058,7 +1107,9 @@ impl Client {
             guest: &reservation.guest,
             status: "confirmed",
             platform: "direct",
-            notes: reservation.connected.then_some(NOTE_FOR_THE_HOST),
+            notes: reservation
+                .connected
+                .then(|| note_for_the_host(reservation)),
             send_confirmation_email: reservation.connected.then_some(false),
         };
         let request = self
@@ -1078,17 +1129,37 @@ impl Client {
         check_in: NaiveDate,
         check_out: NaiveDate,
     ) -> Result<Vec<Reservation>, Error> {
+        let found = self
+            .reservations_around(place_id, check_in, LOOK_AROUND_CHECK_IN)
+            .await?;
+        Ok(found
+            .into_iter()
+            .filter(|reservation| {
+                reservation.check_in == check_in && reservation.check_out == check_out
+            })
+            .collect())
+    }
+
+    pub async fn reservations_near(
+        &self,
+        place_id: i64,
+        check_in: NaiveDate,
+    ) -> Result<Vec<Reservation>, Error> {
+        self.reservations_around(place_id, check_in, LOOK_NEAR_CHECK_IN)
+            .await
+    }
+
+    async fn reservations_around(
+        &self,
+        place_id: i64,
+        check_in: NaiveDate,
+        around: Days,
+    ) -> Result<Vec<Reservation>, Error> {
         const WHAT: &str = "list of bookings";
         let request = self.http.get(self.address("reservations")).query(&[
             ("property_id", place_id.to_string()),
-            (
-                "check_in_after",
-                (check_in - LOOK_AROUND_CHECK_IN).to_string(),
-            ),
-            (
-                "check_in_before",
-                (check_in + LOOK_AROUND_CHECK_IN).to_string(),
-            ),
+            ("check_in_after", (check_in - around).to_string()),
+            ("check_in_before", (check_in + around).to_string()),
             ("limit", RESERVATIONS_PER_PAGE.to_owned()),
         ]);
         let page: ReservationPage = read(self.call(request).await?, WHAT)?;
@@ -1102,11 +1173,7 @@ impl Client {
             .collect::<Result<Vec<_>, Error>>()?;
         Ok(found
             .into_iter()
-            .filter(|reservation| {
-                reservation.place_id == place_id
-                    && reservation.check_in == check_in
-                    && reservation.check_out == check_out
-            })
+            .filter(|reservation| reservation.place_id == place_id)
             .collect())
     }
 

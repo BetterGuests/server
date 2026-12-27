@@ -30,14 +30,17 @@ const SCHEMA: &str = "
     SELECT 'policy ' || y::text FROM pg_policies y WHERE y.schemaname = 'app'
     ORDER BY 1";
 
-fn halves() -> (String, String) {
-    let (up, down) = include_str!("../../../../db/migrations/00132_repull_places_and_sends.sql")
-        .split_once("-- +goose Down")
-        .expect("a way back");
-    let up = up
+const PLACES_AND_SENDS: &str =
+    include_str!("../../../../db/migrations/00132_repull_places_and_sends.sql");
+const SITE_BOOKING_PROOF: &str =
+    include_str!("../../../../db/migrations/00136_site_booking_proof.sql");
+
+fn halves(migration: &str) -> (String, String) {
+    let migration = migration
         .replace("__APP_ROLE__", "betterguests_app")
         .replace("__MIGRATOR_ROLE__", "betterguests_migrator");
-    (up, down.to_owned())
+    let (up, down) = migration.split_once("-- +goose Down").expect("a way back");
+    (up.to_owned(), down.to_owned())
 }
 
 async fn schema(connection: &mut PgConnection) -> Vec<String> {
@@ -83,9 +86,12 @@ async fn the_repull_migration_goes_down_and_up_again_cleanly() {
     };
     rows.store.record_refused(&send, "taken").await.unwrap();
     let migrator = testing::migration_pool().await.expect("migration database");
-    let (up, down) = halves();
+    let (up, down) = halves(PLACES_AND_SENDS);
+    let (proof_up, proof_down) = halves(SITE_BOOKING_PROOF);
     let mut tx = migrator.begin().await.unwrap();
     run(&mut tx, "TRUNCATE app.repull_sends").await.unwrap();
+    let newest = schema(&mut tx).await;
+    run(&mut tx, &proof_down).await.expect("proof down");
     let with = schema(&mut tx).await;
     run(&mut tx, &down).await.expect("down");
     let without = schema(&mut tx).await;
@@ -109,6 +115,9 @@ async fn the_repull_migration_goes_down_and_up_again_cleanly() {
     assert_eq!(label, "team", "a label the older server knows");
     run(&mut tx, &up).await.expect("up again");
     assert_eq!(schema(&mut tx).await, with);
+    run(&mut tx, &proof_up).await.expect("proof up again");
+    assert_eq!(schema(&mut tx).await, newest);
+    run(&mut tx, &proof_down).await.expect("proof down again");
     run(&mut tx, &down).await.expect("down again");
     assert_eq!(schema(&mut tx).await, without);
     tx.rollback().await.unwrap();
@@ -127,7 +136,7 @@ async fn undoing_the_repull_migration_refuses_to_destroy_send_records() {
     rows.store.save_send(booking_id).await.unwrap();
     let migrator = testing::migration_pool().await.expect("migration database");
     let mut tx = migrator.begin().await.unwrap();
-    let refused = run(&mut tx, &halves().1)
+    let refused = run(&mut tx, &halves(PLACES_AND_SENDS).1)
         .await
         .expect_err("live records must stop the undo")
         .to_string();

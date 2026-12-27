@@ -261,6 +261,8 @@ impl Playground {
             check_in: stay.check_in,
             check_out: stay.check_out,
             guest,
+            our_code: "BG-PROOF".to_owned(),
+            pays_here: false,
         };
         let made = self.client.create_reservation(&wanted, key).await?;
         self.trail().reservations.insert(made.id);

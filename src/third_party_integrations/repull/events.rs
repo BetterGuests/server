@@ -6,6 +6,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
+use serde_json::Value;
 use tracing::Instrument;
 
 use super::{BadSignature, Error, Link, SIGNATURE_HEADER, Syncer, WebhookSecret, verify_signature};
@@ -13,7 +14,9 @@ use crate::third_party_integrations::pms::client::FlexibleId;
 use crate::web;
 
 const MAX_EVENT_BYTES: usize = 512 << 10;
+const DATE_LENGTH: usize = 10;
 const LONGEST_NAME: usize = 255;
+const RESERVATION_EVENTS: &str = "reservation.";
 const EVENT_ID_HEADER: &str = "X-Repull-Event-Id";
 
 #[derive(Debug, thiserror::Error)]
@@ -45,6 +48,9 @@ struct EventData {
 struct EventObject {
     #[serde(rename = "listingId")]
     listing_id: Option<FlexibleId>,
+    id: Option<FlexibleId>,
+    #[serde(rename = "checkIn")]
+    check_in: Option<Value>,
 }
 
 fn read(body: &[u8], id_beside_it: &str) -> Option<Event> {
@@ -83,11 +89,24 @@ impl EventReceiver {
     ) -> Result<(), Refusal> {
         verify_signature(self.secret.expose(), signature, body, now).map_err(Refusal::Signature)?;
         let event = read(body, id_beside_it).ok_or(Refusal::Unreadable)?;
-        let place_id = event
-            .data
-            .object
-            .and_then(|object| object.listing_id)
-            .and_then(|place| place.0.parse().ok());
+        let object = event.data.object;
+        let number = |id: &Option<FlexibleId>| id.as_ref().and_then(|id| id.0.parse::<i64>().ok());
+        let place_id = object
+            .as_ref()
+            .and_then(|object| number(&object.listing_id));
+        if let (Some(place_id), Some(object)) = (place_id, &object)
+            && event.event.starts_with(RESERVATION_EVENTS)
+        {
+            let check_in = object
+                .check_in
+                .as_ref()
+                .and_then(|date| date.as_str()?.get(..DATE_LENGTH)?.parse().ok());
+            self.link
+                .store
+                .ask_site_looks(place_id, number(&object.id), check_in)
+                .await
+                .map_err(Refusal::NotSaved)?;
+        }
         let to_sync = self
             .link
             .store
