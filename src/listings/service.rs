@@ -256,6 +256,21 @@ impl ListingService {
         Ok(())
     }
 
+    async fn require_working_card(&self, host_id: Uuid) -> Result<(), Error> {
+        self.require_card(host_id).await?;
+        let Some(cards) = &self.cards else {
+            return Ok(());
+        };
+        let on_hold = cards
+            .on_hold(host_id)
+            .await
+            .map_err(|error| Error::context("check host card hold", error))?;
+        if on_hold {
+            return Err(Error::CardDeclined);
+        }
+        Ok(())
+    }
+
     async fn create_by_hand(
         &self,
         host_id: Uuid,
@@ -317,7 +332,7 @@ impl ListingService {
             }
         }
         self.require_property_system(host_id).await?;
-        self.require_card(host_id).await?;
+        self.require_working_card(host_id).await?;
         self.screen_pending_photos(host_id, listing_id).await?;
         publish_store.publish(host_id, listing_id).await
     }

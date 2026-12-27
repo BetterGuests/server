@@ -36,6 +36,8 @@ pub enum Error {
     PriceRequired,
     #[error("add a card before listing a place")]
     CardRequired,
+    #[error("a booking fee did not go through on your card, add your card again to publish")]
+    CardDeclined,
     #[error("add at least 5 photos before publishing")]
     PhotoRequired,
     #[error("photo uploads are not available")]

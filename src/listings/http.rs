@@ -24,6 +24,8 @@ const MAX_MEDIA_BYTES: usize = 1 << 16;
 const MAX_SEARCH_TEXT_LENGTH: usize = 120;
 const MAX_SEARCH_GUESTS: i64 = 50;
 const MAX_SEARCH_NIGHTS: i64 = 365;
+const CARD_REQUIRED_CODE: &str = "card_required";
+const CARD_DECLINED_CODE: &str = "card_declined";
 const PUBLIC_CACHE: &str = "public, max-age=60";
 
 #[derive(Default)]
@@ -345,12 +347,25 @@ pub async fn publish_listing(State(api): Api, user: MaybeUser, Path(params): Par
     };
     let status = match error {
         Error::ListingNotFound => StatusCode::NOT_FOUND,
+        Error::CardRequired => {
+            return web::error_with_code(
+                StatusCode::FORBIDDEN,
+                &error.to_string(),
+                CARD_REQUIRED_CODE,
+            );
+        }
+        Error::CardDeclined => {
+            return web::error_with_code(
+                StatusCode::FORBIDDEN,
+                &error.to_string(),
+                CARD_DECLINED_CODE,
+            );
+        }
         Error::NotListingOwner
         | Error::VerificationRequired
         | Error::PropertySystemRequired
         | Error::PriceRequired
-        | Error::PhotoRequired
-        | Error::CardRequired => StatusCode::FORBIDDEN,
+        | Error::PhotoRequired => StatusCode::FORBIDDEN,
         Error::DuplicateListing => StatusCode::CONFLICT,
         Error::PhotosRefused | Error::PhotosInReview => StatusCode::UNPROCESSABLE_ENTITY,
         Error::PhotosStillChecking => StatusCode::TOO_EARLY,
