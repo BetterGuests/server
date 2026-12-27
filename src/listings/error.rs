@@ -66,6 +66,12 @@ pub enum Error {
     LastPhoto,
     #[error("some photos cannot be used, remove them to publish")]
     PhotosRefused,
+    #[error(
+        "our team is still checking some photos, publish when they are done or remove them now"
+    )]
+    PhotosInReview,
+    #[error("we are still checking your photos, try again in a moment")]
+    PhotosStillChecking,
     #[error("nightly price must be between $1 and $100,000")]
     InvalidPrice,
     #[error("the minimum stay must be from 1 to 90 nights")]
@@ -97,7 +103,11 @@ impl Error {
     pub fn is_temporary(&self) -> bool {
         matches!(
             self,
-            Self::PhotoCheckFailed(_) | Self::Context(..) | Self::Database(_) | Self::Other(_)
+            Self::PhotoCheckFailed(_)
+                | Self::PhotosStillChecking
+                | Self::Context(..)
+                | Self::Database(_)
+                | Self::Other(_)
         )
     }
 

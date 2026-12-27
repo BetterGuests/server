@@ -94,6 +94,18 @@ impl PhotoScreening {
     pub const PENDING: Self = Self::fixed("pending");
     pub const PASSED: Self = Self::fixed("passed");
     pub const REFUSED: Self = Self::fixed("refused");
+    pub const REVIEW: Self = Self::fixed("review");
+}
+
+fn shown_screening<S: Serializer>(
+    screening: &PhotoScreening,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    if *screening == PhotoScreening::REVIEW {
+        PhotoScreening::PENDING.serialize(serializer)
+    } else {
+        screening.serialize(serializer)
+    }
 }
 
 impl PhotoRefusal {
@@ -195,7 +207,10 @@ pub struct ListingPhoto {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub alt_text: String,
     pub position: i64,
+    #[serde(serialize_with = "shown_screening")]
     pub screening: PhotoScreening,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub in_review: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refusal: Option<PhotoRefusal>,
     #[serde(skip)]
@@ -347,6 +362,7 @@ pub struct ScreeningVerdict {
     pub upload_key: String,
     pub screened_key: String,
     pub refusal: Option<PhotoRefusal>,
+    pub needs_review: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -580,13 +596,16 @@ pub trait CardBackfillFiles: PhotoFileReader + PhotoFileWriter {}
 
 impl<T: PhotoFileReader + PhotoFileWriter + ?Sized> CardBackfillFiles for T {}
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PhotoVerdict {
+    Passed,
+    Refused(PhotoRefusal),
+    Unsure(PhotoRefusal),
+}
+
 #[async_trait]
 pub trait PhotoScreener: Send + Sync {
-    async fn screen(
-        &self,
-        photo: &[u8],
-        content_type: &str,
-    ) -> Result<Option<PhotoRefusal>, BoxError>;
+    async fn screen(&self, photo: &[u8], content_type: &str) -> Result<PhotoVerdict, BoxError>;
 }
 
 #[async_trait]

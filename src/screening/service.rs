@@ -1,152 +1,206 @@
+use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
-use serde::Deserialize;
-use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tokio::sync::Semaphore;
 
-use super::anthropic::{ApiError, MessageRequest, MessagesClient};
-use super::instructions::SCREENING_INSTRUCTIONS;
-use crate::listings::{BoxError, PhotoRefusal, PhotoScreener};
-use crate::web;
+use super::photo::prepare;
+use super::{ModelError, PhotoScorer};
+use crate::contact_info;
+use crate::listings::{BoxError, PhotoRefusal, PhotoScreener, PhotoVerdict};
+use crate::proof_scan::{self, CommandRunner, ToolRunner};
+use crate::verification;
 
-const MAX_VERDICT_TOKENS: u32 = 4096;
-const SCREENING_DEADLINE: Duration = Duration::from_secs(22);
-const SCREENING_RETRIES: u32 = 1;
-const PROPERTY_CATEGORY: &str = "property";
-const NO_VERDICT: &str = "screening returned no verdict";
+const TEXT_TOOL: &str = "tesseract";
+const CODE_TOOL: &str = "ZXingReader";
+const CODE_FOUND: &str = "QRCode";
+const SCREENING_DEADLINE: Duration = Duration::from_secs(45);
+const PHOTOS_AT_ONCE: usize = 2;
+const REMEMBERED_VERDICTS: usize = 500;
+const MIN_WORD_CONFIDENCE: f64 = 60.0;
+const WORD_COLUMNS: usize = 12;
 
-const REFUSAL_REASONS: [(&str, PhotoRefusal); 6] = [
-    ("contact_details", PhotoRefusal::CONTACT_DETAILS),
-    ("explicit", PhotoRefusal::EXPLICIT),
-    ("hateful", PhotoRefusal::HATEFUL),
-    ("personal_information", PhotoRefusal::PERSONAL_INFORMATION),
-    ("unrelated", PhotoRefusal::UNRELATED),
-    ("violent", PhotoRefusal::VIOLENT),
-];
+type PhotoDigest = [u8; 32];
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScreeningError {
-    #[error("screen photo: {0}")]
-    Request(#[from] ApiError),
+    #[error("read photo: {0}")]
+    Tool(#[from] proof_scan::Error),
+    #[error(transparent)]
+    Model(#[from] ModelError),
     #[error("screen photo: deadline exceeded")]
     Deadline,
-    #[error("screening stopped early ({0}): {NO_VERDICT}")]
-    StoppedEarly(String),
-    #[error("{NO_VERDICT}")]
-    NoVerdict,
-    #[error("decode verdict: invalid JSON")]
-    Undecodable,
-    #[error("unknown category {0:?}: {NO_VERDICT}")]
-    UnknownCategory(String),
+    #[error("prepare photo: {0}")]
+    Prepare(#[source] BoxError),
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Config {
-    pub api_key: String,
-    pub workspace_id: String,
-}
-
-pub fn config_from_lookup(lookup: impl Fn(&str) -> String) -> Option<Config> {
-    let config = Config {
-        api_key: lookup("ANTHROPIC_API_KEY").trim().to_owned(),
-        workspace_id: lookup("ANTHROPIC_WORKSPACE_ID").trim().to_owned(),
-    };
-    (!config.api_key.is_empty()).then_some(config)
+pub fn missing_tools() -> Vec<&'static str> {
+    [TEXT_TOOL, CODE_TOOL]
+        .into_iter()
+        .filter(|tool| !proof_scan::tool_installed(tool))
+        .collect()
 }
 
 pub struct ScreeningService {
-    client: MessagesClient,
+    runner: Arc<dyn ToolRunner>,
+    scorer: Arc<dyn PhotoScorer>,
+    turns: Semaphore,
+    recent: Mutex<VecDeque<(PhotoDigest, PhotoVerdict)>>,
+}
+
+fn unprepared(error: impl Into<BoxError>) -> ScreeningError {
+    ScreeningError::Prepare(error.into())
 }
 
 impl ScreeningService {
-    pub fn new(config: &Config) -> Self {
-        Self {
-            client: MessagesClient::new(&config.api_key, &config.workspace_id, SCREENING_RETRIES),
-        }
+    pub fn new(scorer: Arc<dyn PhotoScorer>) -> Self {
+        Self::with_runner(scorer, Arc::new(CommandRunner))
     }
 
-    pub fn with_client(client: MessagesClient) -> Self {
-        Self { client }
+    pub fn with_runner(scorer: Arc<dyn PhotoScorer>, runner: Arc<dyn ToolRunner>) -> Self {
+        Self {
+            runner,
+            scorer,
+            turns: Semaphore::new(PHOTOS_AT_ONCE),
+            recent: Mutex::default(),
+        }
     }
 
     pub async fn screen(
         &self,
         photo: &[u8],
         content_type: &str,
-    ) -> Result<Option<PhotoRefusal>, ScreeningError> {
-        let request = screening_request(photo, content_type);
-        let message = tokio::time::timeout(SCREENING_DEADLINE, self.client.create(&request))
+    ) -> Result<PhotoVerdict, ScreeningError> {
+        let _turn = self.turns.acquire().await.map_err(unprepared)?;
+        let digest: PhotoDigest = Sha256::digest(photo).into();
+        if let Some(verdict) = self.remembered(&digest) {
+            return Ok(verdict);
+        }
+        let verdict = tokio::time::timeout(SCREENING_DEADLINE, self.judge(photo, content_type))
             .await
             .map_err(|_| ScreeningError::Deadline)??;
-        match message.stop_reason.as_str() {
-            "refusal" => Ok(Some(PhotoRefusal::UNSAFE)),
-            "end_turn" => refusal_from(message.first_text().ok_or(ScreeningError::NoVerdict)?),
-            other => Err(ScreeningError::StoppedEarly(other.to_owned())),
+        self.remember(digest, verdict.clone());
+        Ok(verdict)
+    }
+
+    async fn judge(
+        &self,
+        photo: &[u8],
+        content_type: &str,
+    ) -> Result<PhotoVerdict, ScreeningError> {
+        let (photo, content_type) = (photo.to_vec(), content_type.to_owned());
+        let prepared = tokio::task::spawn_blocking(move || prepare(&photo, &content_type))
+            .await
+            .map_err(unprepared)?;
+        let Some(prepared) = prepared else {
+            return Ok(PhotoVerdict::Refused(PhotoRefusal::NOT_A_PHOTO));
+        };
+        let folder = verification::scratch_folder("photo-").map_err(unprepared)?;
+        let path = folder.path().join("photo.png");
+        verification::write_private(&path, &prepared.readable).map_err(unprepared)?;
+        let score = async { Ok(self.scorer.score(prepared.square).await?) };
+        let (words, code, scores) =
+            tokio::try_join!(self.read_words(&path), self.has_code(&path), score)?;
+        let verdict = scores.verdict();
+        let advertises = code
+            || lines_in(&words)
+                .iter()
+                .any(|line| contact_info::found(line));
+        let worse = matches!(
+            &verdict,
+            PhotoVerdict::Refused(refusal) | PhotoVerdict::Unsure(refusal)
+                if *refusal != PhotoRefusal::UNRELATED
+        );
+        if advertises && !worse {
+            return Ok(PhotoVerdict::Refused(PhotoRefusal::CONTACT_DETAILS));
         }
+        Ok(verdict)
+    }
+
+    async fn read_words(&self, photo: &Path) -> Result<String, ScreeningError> {
+        let mut arguments: Vec<OsString> = vec![photo.into()];
+        arguments.extend(["-", "-l", "eng", "--psm", "11", "tsv"].map(OsString::from));
+        let output = self.runner.run(TEXT_TOOL, &arguments).await?;
+        Ok(String::from_utf8_lossy(&output).into_owned())
+    }
+
+    async fn has_code(&self, photo: &Path) -> Result<bool, ScreeningError> {
+        let arguments = [
+            "-format".into(),
+            CODE_FOUND.into(),
+            "-1".into(),
+            photo.into(),
+        ];
+        let output = self.runner.run(CODE_TOOL, &arguments).await?;
+        Ok(String::from_utf8_lossy(&output).contains(CODE_FOUND))
+    }
+
+    fn remembered(&self, digest: &PhotoDigest) -> Option<PhotoVerdict> {
+        self.recent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(known, _)| known == digest)
+            .map(|(_, verdict)| verdict.clone())
+    }
+
+    fn remember(&self, digest: PhotoDigest, verdict: PhotoVerdict) {
+        let mut recent = self.recent.lock().unwrap_or_else(PoisonError::into_inner);
+        if recent.len() >= REMEMBERED_VERDICTS {
+            recent.pop_front();
+        }
+        recent.push_back((digest, verdict));
     }
 }
 
 #[async_trait]
 impl PhotoScreener for ScreeningService {
-    async fn screen(
-        &self,
-        photo: &[u8],
-        content_type: &str,
-    ) -> Result<Option<PhotoRefusal>, BoxError> {
+    async fn screen(&self, photo: &[u8], content_type: &str) -> Result<PhotoVerdict, BoxError> {
         Ok(ScreeningService::screen(self, photo, content_type).await?)
     }
 }
 
-fn screening_request(photo: &[u8], content_type: &str) -> MessageRequest {
-    let content = json!([
-        {
-            "source": {
-                "data": STANDARD.encode(photo),
-                "media_type": content_type,
-                "type": "base64",
-            },
-            "type": "image",
-        },
-        { "text": "Categorize this photo.", "type": "text" },
-    ]);
-    MessageRequest::structured(
-        MAX_VERDICT_TOKENS,
-        SCREENING_INSTRUCTIONS,
-        content,
-        verdict_schema(),
-    )
-}
-
-pub(super) fn verdict_schema() -> Value {
-    let mut categories = vec![PROPERTY_CATEGORY];
-    categories.extend(REFUSAL_REASONS.iter().map(|(category, _)| *category));
-    categories.sort_unstable();
-    json!({
-        "type": "object",
-        "properties": { "category": { "type": "string", "enum": categories } },
-        "required": ["category"],
-        "additionalProperties": false,
-    })
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Verdict {
-    #[serde(deserialize_with = "web::null_as_default")]
-    category: String,
-}
-
-fn refusal_from(answer: &str) -> Result<Option<PhotoRefusal>, ScreeningError> {
-    let verdict: Verdict =
-        web::decode(answer.trim().as_bytes()).ok_or(ScreeningError::Undecodable)?;
-    if verdict.category == PROPERTY_CATEGORY {
-        return Ok(None);
+pub(super) fn lines_in(table: &str) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut current = None;
+    for row in table.lines() {
+        let columns: Vec<&str> = row.splitn(WORD_COLUMNS, '\t').collect();
+        let [
+            _,
+            page,
+            block,
+            paragraph,
+            line,
+            _,
+            _,
+            _,
+            _,
+            _,
+            confidence,
+            word,
+        ] = columns[..]
+        else {
+            continue;
+        };
+        let sure = confidence
+            .parse::<f64>()
+            .is_ok_and(|confidence| confidence >= MIN_WORD_CONFIDENCE);
+        if !sure || word.trim().is_empty() {
+            continue;
+        }
+        let place = (page, block, paragraph, line);
+        match lines.last_mut().filter(|_| current == Some(place)) {
+            Some(text) => {
+                text.push(' ');
+                text.push_str(word.trim());
+            }
+            None => lines.push(word.trim().to_owned()),
+        }
+        current = Some(place);
     }
-    REFUSAL_REASONS
-        .into_iter()
-        .find(|(category, _)| *category == verdict.category)
-        .map(|(_, refusal)| Some(refusal))
-        .ok_or(ScreeningError::UnknownCategory(verdict.category))
+    lines
 }

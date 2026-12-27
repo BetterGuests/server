@@ -17,7 +17,7 @@ use crate::object_store;
 
 pub use address::address_matches;
 pub use dates::latest_date;
-pub use extract::{CommandExtractor, CommandRunner, ToolRunner, missing_tools};
+pub use extract::{CommandExtractor, CommandRunner, ToolRunner, missing_tools, tool_installed};
 pub use names::{compare_names, find_name};
 pub use service::{Service, auto_approve_enabled, enabled};
 pub use store::PostgresStore;

@@ -4,9 +4,9 @@ use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use reqwest::StatusCode;
 
 use super::*;
+use crate::anthropic::MessagesClient;
+use crate::anthropic::tests::{Received, message, provider};
 use crate::reviews::{Review, SummaryAnswer, SummaryRequest, SummarySubject};
-use crate::screening::MessagesClient;
-use crate::screening::tests::{Received, message, provider};
 
 async fn answering(stop_reason: &str, text: &str) -> (ReviewDigestService, Arc<Mutex<Received>>) {
     let (url, received) = provider(vec![(StatusCode::OK, message(stop_reason, text))]).await;

@@ -255,3 +255,6 @@ fn backoff(attempt: u32) -> Duration {
         (FIRST_RETRY_SECONDS * f64::from(2_u32.saturating_pow(attempt))).min(LONGEST_RETRY_SECONDS);
     seconds(delay - rand::rng().random_range(0.0..delay / 4.0))
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

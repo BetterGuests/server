@@ -268,7 +268,7 @@ async fn a_checked_photo_moves_to_its_checked_key() {
         photo_id: pending.id,
         upload_key: pending.object_key,
         screened_key: checked_key.clone(),
-        refusal: None,
+        ..ScreeningVerdict::default()
     };
     let recorded = store.record_screening(host, id, &verdict).await;
     assert!(recorded.expect("record"));

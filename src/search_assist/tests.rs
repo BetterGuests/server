@@ -8,8 +8,8 @@ use chrono::{DateTime, NaiveDate, Utc};
 
 use super::service::{bookable_dates, interpretation_schema};
 use super::*;
-use crate::screening::MessagesClient;
-use crate::screening::tests::{Received, message, provider};
+use crate::anthropic::MessagesClient;
+use crate::anthropic::tests::{Received, message, provider};
 
 fn test_now() -> DateTime<Utc> {
     "2026-11-30T15:00:00Z".parse().expect("time")

@@ -22,6 +22,7 @@ const OCR_PAGE_PIXELS: &str = "2800";
 const MAX_PICTURE_PIXELS: u64 = 50_000_000;
 const MAX_TOOL_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_TOOL_ERROR_BYTES: usize = 64 * 1024;
+const ONE_THREAD: (&str, &str) = ("OMP_THREAD_LIMIT", "1");
 const TOOL_ENVIRONMENT: [&str; 10] = [
     "PATH",
     "HOME",
@@ -69,6 +70,7 @@ impl ToolRunner for CommandRunner {
             .args(arguments)
             .env_clear()
             .envs(kept)
+            .env(ONE_THREAD.0, ONE_THREAD.1)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -109,7 +111,7 @@ async fn capped(stream: Option<impl AsyncRead + Unpin>, limit: usize) -> std::io
     Ok(bytes)
 }
 
-fn on_path(tool: &str) -> bool {
+pub fn tool_installed(tool: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|path| {
         std::env::split_paths(&path).any(|folder| {
             std::fs::metadata(folder.join(tool))
@@ -121,7 +123,7 @@ fn on_path(tool: &str) -> bool {
 pub fn missing_tools() -> Vec<&'static str> {
     REQUIRED_TOOLS
         .into_iter()
-        .filter(|tool| !on_path(tool))
+        .filter(|tool| !tool_installed(tool))
         .collect()
 }
 

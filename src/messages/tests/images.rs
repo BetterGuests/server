@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use uuid::Uuid;
 
 use super::super::*;
-use crate::listings::{BoxError, PhotoRefusal, PhotoScreener};
+use crate::listings::{BoxError, PhotoRefusal, PhotoScreener, PhotoVerdict};
 use crate::object_store;
 
 #[derive(Default)]
@@ -64,11 +64,11 @@ impl object_store::Store for Bucket {
     }
 }
 
-struct Verdict(Option<PhotoRefusal>);
+struct Verdict(PhotoVerdict);
 
 #[async_trait]
 impl PhotoScreener for Verdict {
-    async fn screen(&self, _: &[u8], _: &str) -> Result<Option<PhotoRefusal>, BoxError> {
+    async fn screen(&self, _: &[u8], _: &str) -> Result<PhotoVerdict, BoxError> {
         Ok(self.0.clone())
     }
 }
@@ -91,7 +91,7 @@ struct Upload {
     key: String,
 }
 
-async fn uploaded(verdict: Option<PhotoRefusal>, data: Vec<u8>) -> Upload {
+async fn uploaded(verdict: PhotoVerdict, data: Vec<u8>) -> Upload {
     let bucket = Arc::new(Bucket::default());
     let images = ChatImages::new(bucket.clone(), Arc::new(Verdict(verdict)));
     let (conversation, sender) = (Uuid::new_v4(), Uuid::new_v4());
@@ -127,7 +127,7 @@ impl Upload {
 
 #[tokio::test]
 async fn a_checked_photo_replaces_the_upload_and_survives_a_retry() {
-    let upload = uploaded(Some(PhotoRefusal::UNRELATED), png()).await;
+    let upload = uploaded(PhotoVerdict::Refused(PhotoRefusal::UNRELATED), png()).await;
     let checked = upload.check(upload.sender, true).await.expect("check");
     assert!(upload.holds(&checked));
     assert!(!upload.holds(&upload.key));
@@ -137,29 +137,39 @@ async fn a_checked_photo_replaces_the_upload_and_survives_a_retry() {
 
 #[tokio::test]
 async fn someone_else_cannot_send_the_upload() {
-    let upload = uploaded(None, png()).await;
+    let upload = uploaded(PhotoVerdict::Passed, png()).await;
     let outcome = upload.check(Uuid::new_v4(), false).await;
     assert!(matches!(outcome, Err(Error::InvalidMessage(_))));
 }
 
 #[tokio::test]
 async fn contact_details_are_refused_from_hosts_only() {
-    let upload = uploaded(Some(PhotoRefusal::CONTACT_DETAILS), png()).await;
+    let upload = uploaded(PhotoVerdict::Refused(PhotoRefusal::CONTACT_DETAILS), png()).await;
     let outcome = upload.check(upload.sender, true).await;
     assert!(matches!(outcome, Err(Error::ImageRefused(_))));
     assert!(!upload.holds(&upload.key));
 
-    let upload = uploaded(Some(PhotoRefusal::CONTACT_DETAILS), png()).await;
+    let upload = uploaded(PhotoVerdict::Refused(PhotoRefusal::CONTACT_DETAILS), png()).await;
     assert!(upload.check(upload.sender, false).await.is_ok());
 }
 
 #[tokio::test]
 async fn explicit_photos_and_other_files_are_refused() {
-    let upload = uploaded(Some(PhotoRefusal::EXPLICIT), png()).await;
+    let upload = uploaded(PhotoVerdict::Refused(PhotoRefusal::EXPLICIT), png()).await;
     let outcome = upload.check(upload.sender, false).await;
     assert!(matches!(outcome, Err(Error::ImageRefused(_))));
 
-    let upload = uploaded(None, b"%PDF-1.7".to_vec()).await;
+    let upload = uploaded(PhotoVerdict::Passed, b"%PDF-1.7".to_vec()).await;
+    let outcome = upload.check(upload.sender, false).await;
+    assert!(matches!(outcome, Err(Error::ImageRefused(_))));
+}
+
+#[tokio::test]
+async fn an_unsure_photo_is_held_back_only_when_it_may_be_explicit() {
+    let upload = uploaded(PhotoVerdict::Unsure(PhotoRefusal::UNRELATED), png()).await;
+    assert!(upload.check(upload.sender, false).await.is_ok());
+
+    let upload = uploaded(PhotoVerdict::Unsure(PhotoRefusal::EXPLICIT), png()).await;
     let outcome = upload.check(upload.sender, false).await;
     assert!(matches!(outcome, Err(Error::ImageRefused(_))));
 }
