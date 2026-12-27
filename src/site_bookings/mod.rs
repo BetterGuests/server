@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::host_billing;
 use crate::third_party_integrations::repull;
 
-pub use http::{answer, dispute, disputes, overview, settle_dispute};
+pub use http::{answer, dispute, disputes, overview, set_cleaning, settle_dispute};
 pub use service::Service;
 pub use store::PostgresStore;
 
@@ -75,6 +75,32 @@ pub struct Match {
     pub sure: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Kept {
+    pub state: State,
+    pub total_cents: Option<i64>,
+    pub cleaning_cents: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UnclearBooking {
+    pub id: Uuid,
+    pub listing_id: Uuid,
+    pub listing_title: String,
+    pub starts_on: NaiveDate,
+    pub ends_on: NaiveDate,
+    pub confirmation_code: Option<String>,
+    pub pms_reservation_id: Option<String>,
+    pub total_cents: i64,
+    pub own: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TeamView {
+    pub disputes: Vec<Dispute>,
+    pub without_cleaning: Vec<UnclearBooking>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Claimed {
     pub id: Uuid,
@@ -101,6 +127,7 @@ pub struct SiteBooking {
     pub ends_on: NaiveDate,
     pub status: String,
     pub total_cents: Option<i64>,
+    pub cleaning_cents: Option<i64>,
     pub fee_cents: Option<i64>,
     pub fee_status: Option<String>,
     pub booked_at: Option<DateTime<Utc>>,
@@ -143,6 +170,7 @@ pub struct Dispute {
     pub confirmation_code: Option<String>,
     pub pms_reservation_id: Option<String>,
     pub total_cents: Option<i64>,
+    pub cleaning_cents: Option<i64>,
     pub fee_cents: Option<i64>,
     pub disputed_at: DateTime<Utc>,
     pub reason: String,

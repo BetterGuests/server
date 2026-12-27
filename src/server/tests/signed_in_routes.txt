@@ -101,6 +101,7 @@ POST /api/v1/admin/property-proofs/{proof_id}/erase
 POST /api/v1/admin/property-proofs/{proof_id}/overturn
 POST /api/v1/admin/property-proofs/{proof_id}/revoke
 POST /api/v1/admin/site-booking-disputes/{site_booking_id}/decision
+POST /api/v1/admin/site-bookings/{site_booking_id}/cleaning
 POST /api/v1/admin/stay-reports/{booking_id}/decision
 POST /api/v1/admin/user-reports/{report_id}/decision
 POST /api/v1/auto-messages

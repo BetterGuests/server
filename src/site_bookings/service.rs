@@ -223,7 +223,7 @@ impl Service {
 
     async fn settle(&self, claimed: &Claimed, found: &Match) -> Result<(), Error> {
         let reservation = &found.reservation;
-        let Some((state, total)) = self
+        let Some(kept) = self
             .store
             .record_match(claimed.id, found, made_at(reservation))
             .await?
@@ -235,10 +235,10 @@ impl Service {
             );
             return Ok(());
         };
-        if state != State::Booked {
+        if kept.state != State::Booked {
             return Ok(());
         }
-        let Some(total_cents) = total else {
+        let Some(total_cents) = kept.total_cents else {
             tracing::error!(
                 site_booking_id = %claimed.id,
                 reservation_id = reservation.id,
@@ -246,8 +246,21 @@ impl Service {
             );
             return Ok(());
         };
+        let Some(cleaning_cents) = kept.cleaning_cents else {
+            tracing::warn!(
+                site_booking_id = %claimed.id,
+                reservation_id = reservation.id,
+                "A booking on a host's site has no known cleaning fee, so the team must add it before the fee"
+            );
+            return Ok(());
+        };
         self.fees
-            .charge(claimed.host_id, claimed.id, total_cents, CURRENCY)
+            .charge(
+                claimed.host_id,
+                claimed.id,
+                total_cents - cleaning_cents,
+                CURRENCY,
+            )
             .await?;
         Ok(())
     }

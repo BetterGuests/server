@@ -129,6 +129,8 @@ pub struct Reservation {
     pub source: String,
     pub guest: Option<Guest>,
     pub total_cents: Option<i64>,
+    pub cleaning_cents: Option<i64>,
+    pub fees_listed: bool,
     pub confirmation_code: Option<String>,
     pub pms_reservation_id: Option<String>,
     pub booked_at: Option<DateTime<Utc>>,
@@ -530,6 +532,33 @@ struct GuestReply {
 #[serde(rename_all = "camelCase")]
 struct Financials {
     total_price: Option<FlexibleNumber>,
+    guest: Option<Value>,
+    breakdown: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct GuestCharges {
+    fees: Option<Vec<FeeLine>>,
+}
+
+#[derive(Deserialize)]
+struct FeeLine {
+    name: Option<String>,
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    amount: Option<FlexibleNumber>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PriceParts {
+    cleaning_fee: Option<FlexibleNumber>,
+}
+
+#[derive(Default)]
+struct Fees {
+    cleaning_cents: Option<i64>,
+    itemized: bool,
 }
 
 #[derive(Deserialize)]
@@ -613,6 +642,34 @@ fn note_for_the_host(reservation: &NewReservation) -> String {
     )
 }
 
+fn part<T: serde::de::DeserializeOwned>(value: Option<&Value>) -> Option<T> {
+    T::deserialize(value?).ok()
+}
+
+fn fees_in(money: &Financials) -> Fees {
+    let lines = part::<GuestCharges>(money.guest.as_ref())
+        .and_then(|guest| guest.fees)
+        .unwrap_or_default();
+    let cleaning: Vec<&FeeLine> = lines
+        .iter()
+        .filter(|line| {
+            [&line.kind, &line.name]
+                .into_iter()
+                .flatten()
+                .any(|label| pms::is_cleaning(label))
+        })
+        .collect();
+    let from_parts = || cents(part::<PriceParts>(money.breakdown.as_ref())?.cleaning_fee);
+    Fees {
+        cleaning_cents: if cleaning.is_empty() {
+            from_parts()
+        } else {
+            cleaning.iter().map(|line| cents(line.amount)).sum()
+        },
+        itemized: !lines.is_empty() && cleaning.is_empty(),
+    }
+}
+
 fn reservation_from(reply: Value) -> Result<Reservation, Error> {
     const WHAT: &str = "booking";
     let reply: ReservationReply = read(one_record(reply), WHAT)?;
@@ -620,6 +677,7 @@ fn reservation_from(reply: Value) -> Result<Reservation, Error> {
         .listing_id
         .or(reply.property_id)
         .ok_or_else(|| unreadable(WHAT))?;
+    let fees = reply.financials.as_ref().map(fees_in).unwrap_or_default();
     Ok(Reservation {
         id: number(&reply.id, WHAT)?,
         place_id: number(&place, WHAT)?,
@@ -639,6 +697,8 @@ fn reservation_from(reply: Value) -> Result<Reservation, Error> {
                 .and_then(|money| money.total_price)
                 .or(reply.total_price),
         ),
+        cleaning_cents: fees.cleaning_cents,
+        fees_listed: fees.itemized,
         confirmation_code: booking_number(reply.confirmation_code),
         pms_reservation_id: booking_number(reply.pms_reservation_id)
             .or_else(|| booking_number(reply.pms.and_then(|pms| pms.reservation_id))),

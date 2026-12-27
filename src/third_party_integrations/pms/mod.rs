@@ -249,6 +249,26 @@ pub struct StayQuote {
     pub total_cents: i64,
 }
 
+pub fn is_cleaning(label: &str) -> bool {
+    let label = label.to_lowercase();
+    ["clean", "housekeep"]
+        .iter()
+        .any(|word| label.contains(word))
+}
+
+impl StayQuote {
+    pub fn cleaning_cents(&self) -> Option<i64> {
+        self.currency.eq_ignore_ascii_case("usd").then(|| {
+            self.fees
+                .iter()
+                .filter(|fee| is_cleaning(&fee.label))
+                .map(|fee| fee.amount_cents)
+                .sum::<i64>()
+                .max(0)
+        })
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Property {
     pub id: String,

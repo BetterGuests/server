@@ -32,6 +32,12 @@ struct Settlement {
     refund: Option<bool>,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Cleaning {
+    cleaning_cents: Option<i64>,
+}
+
 pub async fn overview(
     State(store): State<Arc<PostgresStore>>,
     CurrentUser(host_id): CurrentUser,
@@ -80,8 +86,8 @@ pub async fn disputes(
     State(store): State<Arc<PostgresStore>>,
     CurrentUser(admin_id): CurrentUser,
 ) -> Response {
-    match store.disputes(admin_id).await {
-        Ok(disputes) => web::json(StatusCode::OK, &serde_json::json!({ "disputes": disputes })),
+    match store.for_the_team(admin_id).await {
+        Ok(view) => web::json(StatusCode::OK, &view),
         Err(error) => fail(&error),
     }
 }
@@ -100,6 +106,24 @@ pub async fn settle_dispute(
     };
     match booking_id(&id) {
         Ok(id) => finish(store.settle_dispute(admin_id, id, refund).await),
+        Err(error) => fail(&error),
+    }
+}
+
+pub async fn set_cleaning(
+    State(store): State<Arc<PostgresStore>>,
+    CurrentUser(admin_id): CurrentUser,
+    Path(id): Path<String>,
+    body: Body,
+) -> Response {
+    let Some(cents) = read::<Cleaning>(body)
+        .await
+        .and_then(|cleaning| cleaning.cleaning_cents)
+    else {
+        return invalid();
+    };
+    match booking_id(&id) {
+        Ok(id) => finish(store.set_cleaning(admin_id, id, cents).await),
         Err(error) => fail(&error),
     }
 }

@@ -43,7 +43,7 @@ impl BookingLinks for BookingLinkService {
             &stay,
         )
         .await?;
-        remember_visit(self.listings.as_ref(), guest_id, &stay).await;
+        remember_visit(self.listings.as_ref(), guest_id, &stay, None).await;
         Ok(BookingPage {
             booking_url: for_stay(&booking_url, &stay),
             fills_dates: fills_dates(&booking_url),

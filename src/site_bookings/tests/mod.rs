@@ -22,7 +22,9 @@ use crate::third_party_integrations::repull::{Guest, Link};
 
 const TOTAL_DOLLARS: f64 = 880.50;
 const TOTAL_CENTS: i64 = 88_050;
-const FEE_CENTS: i64 = 8_805;
+const CLEANING_DOLLARS: f64 = 150.0;
+const CLEANING_CENTS: i64 = 15_000;
+const FEE_CENTS: i64 = 7_305;
 
 struct Contacts;
 
@@ -44,6 +46,10 @@ fn unused_id() -> i64 {
 
 fn day(days_ahead: u64) -> NaiveDate {
     Utc::now().date_naive() + Days::new(days_ahead)
+}
+
+fn cleaning(dollars: f64) -> Value {
+    json!([{ "name": "Cleaning Fee", "type": "cleaning", "amount": dollars }])
 }
 
 struct Site {
@@ -155,6 +161,10 @@ impl Site {
     }
 
     async fn guest_opens_the_page(&self, from: u64, to: u64) {
+        self.guest_opens_a_page_quoting(from, to, None).await;
+    }
+
+    async fn guest_opens_a_page_quoting(&self, from: u64, to: u64, quoted_cleaning: Option<i64>) {
         let stay = Stay {
             listing_id: self.listing,
             starts_on: day(from),
@@ -162,7 +172,7 @@ impl Site {
             guests: Guests::default(),
         };
         PostgresCheckoutStore::new(self.pool.clone())
-            .record_visit(self.guest, &stay)
+            .record_visit(self.guest, &stay, quoted_cleaning)
             .await
             .expect("record the visit");
     }
@@ -182,6 +192,9 @@ impl Site {
             },
         );
         world.reservation_dollars.insert(id, TOTAL_DOLLARS);
+        world
+            .reservation_fees
+            .insert(id, cleaning(CLEANING_DOLLARS));
         world.reservation_details.insert(
             id,
             json!({ "bookedAt": Utc::now(), "pmsReservationId": format!("HOST-{id}") }),
@@ -309,6 +322,7 @@ async fn a_booking_on_the_hosts_site_is_found_and_charged_once() {
     assert_eq!((booking.starts_on, booking.ends_on), (day(30), day(33)));
     assert_eq!(booking.status, "booked");
     assert_eq!(booking.total_cents, Some(TOTAL_CENTS));
+    assert_eq!(booking.cleaning_cents, Some(CLEANING_CENTS));
     assert_eq!(booking.fee_cents, Some(FEE_CENTS));
     assert_eq!(booking.fee_status.as_deref(), Some("charged"));
     assert_eq!(booking.matched_by.as_deref(), Some("email"));
@@ -631,13 +645,17 @@ async fn the_team_settles_a_dispute() {
         assert_eq!(site.notices(admin, "site_booking_disputed").await, 1);
 
         assert!(matches!(
-            store.disputes(site.host).await,
+            store.for_the_team(site.host).await,
             Err(Error::NotFound)
         ));
         let settled_by_host = store.settle_dispute(site.host, id, true).await;
         assert!(matches!(settled_by_host, Err(Error::NotFound)));
-        let waiting = store.disputes(admin).await.unwrap();
-        let dispute = waiting.iter().find(|dispute| dispute.id == id).unwrap();
+        let waiting = store.for_the_team(admin).await.unwrap();
+        let dispute = waiting
+            .disputes
+            .iter()
+            .find(|dispute| dispute.id == id)
+            .unwrap();
         assert_eq!(dispute.reason, "They booked last year");
         assert_eq!(dispute.fee_cents, Some(FEE_CENTS));
 
@@ -656,6 +674,96 @@ async fn the_team_settles_a_dispute() {
         let again = store.dispute(site.host, id, "Again").await;
         assert!(matches!(again, Err(Error::NotFound)));
     }
+}
+
+#[tokio::test]
+async fn the_fee_leaves_out_the_cleaning_fee() {
+    let Some(site) = Site::start().await else {
+        return;
+    };
+    site.guest_opens_the_page(30, 37).await;
+    let id = site.reserved_at_the_host(30, 37, "direct", site.our_guest());
+    site.fake.world().reservation_dollars.insert(id, 1_076.10);
+    site.look_a_day_later().await;
+    assert_eq!(site.gateway.state().amounts, [9_261]);
+}
+
+#[tokio::test]
+async fn the_quoted_cleaning_fee_is_used_when_the_host_system_names_none() {
+    let service_only = json!([{ "name": "Pet fee", "type": "pet", "amount": 20 }]);
+    for (quoted, listed, expected) in [
+        (Some(CLEANING_CENTS), None, Some(FEE_CENTS)),
+        (
+            Some(10_000),
+            Some(cleaning(CLEANING_DOLLARS)),
+            Some(FEE_CENTS),
+        ),
+        (Some(0), None, Some(8_805)),
+        (
+            Some(CLEANING_CENTS),
+            Some(service_only.clone()),
+            Some(FEE_CENTS),
+        ),
+        (None, Some(service_only), Some(8_805)),
+        (None, Some(cleaning(0.0)), Some(8_805)),
+        (None, Some(json!([])), None),
+        (None, Some(cleaning(900.0)), None),
+        (None, None, None),
+    ] {
+        let Some(site) = Site::start().await else {
+            return;
+        };
+        site.guest_opens_a_page_quoting(30, 33, quoted).await;
+        site.guest_opens_the_page(30, 33).await;
+        let id = site.reserved_at_the_host(30, 33, "direct", site.our_guest());
+        site.fake.world().reservation_fees.remove(&id);
+        if let Some(listed) = &listed {
+            site.fake
+                .world()
+                .reservation_fees
+                .insert(id, listed.clone());
+        }
+        site.look_a_day_later().await;
+        let charged: Vec<i64> = expected.into_iter().collect();
+        assert_eq!(
+            site.gateway.state().amounts,
+            charged,
+            "{quoted:?} {listed:?}"
+        );
+        assert_eq!(site.the_booking().await.fee_cents, expected);
+    }
+}
+
+#[tokio::test]
+async fn the_team_adds_a_cleaning_fee_we_could_not_see() {
+    let Some(site) = Site::start().await else {
+        return;
+    };
+    let (store, admin) = (site.store(), site.admin().await);
+    site.guest_opens_the_page(30, 33).await;
+    let reservation = site.reserved_at_the_host(30, 33, "direct", site.our_guest());
+    site.fake.world().reservation_fees.remove(&reservation);
+    site.look_a_day_later().await;
+    site.look_a_day_later().await;
+    assert!(site.gateway.state().amounts.is_empty());
+    let kind = "site_booking_cleaning_unknown";
+    assert_eq!(site.notices(admin, kind).await, 1);
+    let id = site.the_booking().await.id;
+    let listed = async || {
+        let view = store.for_the_team(admin).await.unwrap();
+        view.without_cleaning.iter().any(|booking| booking.id == id)
+    };
+    assert!(listed().await);
+    for (account, cents) in [(site.host, 0), (admin, -1), (admin, TOTAL_CENTS)] {
+        let refused = store.set_cleaning(account, id, cents).await;
+        assert!(matches!(refused, Err(Error::NotFound)), "{cents}");
+    }
+    store.set_cleaning(admin, id, CLEANING_CENTS).await.unwrap();
+    site.look_now().await;
+    assert_eq!(site.gateway.state().amounts, [FEE_CENTS]);
+    assert!(!listed().await);
+    let again = store.set_cleaning(admin, id, 0).await;
+    assert!(matches!(again, Err(Error::NotFound)));
 }
 
 #[test]
