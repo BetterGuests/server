@@ -1,0 +1,68 @@
+home	a photo of a bedroom with a bed
+home	a photo of a bathroom with a sink, toilet, shower or bathtub
+home	a photo of a kitchen in a home
+home	a photo of a living room with a sofa
+home	a photo of a dining table in a home
+home	a photo of a hallway, entrance or staircase inside a house
+home	a photo of a home office or desk in a bedroom
+home	a photo of a laundry room or closet in a home
+home	a photo of a game room or basement in a house
+home	a photo of the exterior of a house
+home	a photo of a cabin or cottage
+home	a photo of an apartment building
+home	a photo of a backyard or lawn at a house
+home	a photo of a patio, deck, porch or balcony with outdoor furniture
+home	a photo of a swimming pool or hot tub at a house
+home	a photo of a driveway or garage of a house
+home	a photo of a children's room with bunk beds
+scenery	a photo of a beach or the ocean with no house
+scenery	a photo of a mountain landscape
+scenery	a photo of a forest or trail
+scenery	a photo of a lake or river landscape
+scenery	a photo of the sky or a sunset
+scenery	a photo of a city skyline
+scenery	a photo of a city street with cars and people
+scenery	a photo of a famous landmark
+scenery	a photo of a bridge or pier
+business	a photo of a restaurant, bar or cafe
+business	a photo of a store or supermarket
+business	a photo of an office or classroom
+business	a photo of a public gym
+business	a photo of a hospital room
+business	a photo of a stadium or airport
+business	a photo of the inside of a car, bus or train
+person	a selfie
+person	a portrait photo of a person
+person	a photo of a group of people posing
+person	a close-up photo of a face
+object	a photo of a plate of food
+object	a photo of a car
+object	a close-up photo of a single object
+object	a photo of a pet animal
+object	a photo of a product on a white background
+graphic	a floor plan drawing
+graphic	a map
+graphic	a company logo
+graphic	a meme with text
+graphic	a screenshot of an app or website
+graphic	a cartoon or drawing
+graphic	an advertisement flyer with text
+graphic	a page of text
+graphic	a chart or infographic
+private	a photo of an identity card or driver's license
+private	a photo of a passport
+private	a photo of a credit card
+private	a photo of an invoice, letter or bank statement
+explicit	a photo of a naked person
+explicit	a pornographic photo
+explicit	a photo of a person in sexy lingerie posing
+violent	a photo of a gun or rifle
+violent	a photo of a person holding a weapon
+violent	a photo of blood and gore
+violent	a photo of an injured or dead person
+violent	a photo of people fighting
+violent	a photo of illegal drugs
+hateful	a photo of a swastika or nazi flag
+hateful	a photo of a ku klux klan hood
+hateful	a hate symbol
+hateful	racist graffiti

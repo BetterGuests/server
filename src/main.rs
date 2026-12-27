@@ -72,6 +72,8 @@ async fn run() -> anyhow::Result<()> {
     let redaction = std::sync::Arc::new(server::redaction(&pool)?);
     let documents = std::sync::Arc::new(server::document_retention(&pool, &setting)?);
     let pauses = std::sync::Arc::new(server::verification_pauses(&pool));
+    let photo_models = route_jobs.photo_models.clone();
+    supervised!(jobs, "photo models", photo_models);
     if deployment::background_jobs(setting)? {
         let RouteJobs {
             host_billing,
@@ -86,6 +88,7 @@ async fn run() -> anyhow::Result<()> {
             site_bookings,
             account_deletion,
             listing_purge,
+            photo_models: _,
         } = route_jobs;
         supervised!(jobs, "id redaction", redaction);
         supervised!(jobs, "document retention", documents);

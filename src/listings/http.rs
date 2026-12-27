@@ -352,7 +352,8 @@ pub async fn publish_listing(State(api): Api, user: MaybeUser, Path(params): Par
         | Error::PhotoRequired
         | Error::CardRequired => StatusCode::FORBIDDEN,
         Error::DuplicateListing => StatusCode::CONFLICT,
-        Error::PhotosRefused => StatusCode::UNPROCESSABLE_ENTITY,
+        Error::PhotosRefused | Error::PhotosInReview => StatusCode::UNPROCESSABLE_ENTITY,
+        Error::PhotosStillChecking => StatusCode::TOO_EARLY,
         Error::PhotoCheckFailed(_) => {
             tracing::error!(%error, "publish listing photo screening");
             return failure(

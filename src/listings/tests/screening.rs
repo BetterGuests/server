@@ -80,6 +80,24 @@ async fn a_refused_photo_stays_on_the_listing_with_its_reason() {
 }
 
 #[tokio::test]
+async fn an_unsure_photo_waits_for_the_team_under_its_checked_key() {
+    let screener = Arc::new(ScreenerStub {
+        refusal: Some(PhotoRefusal::UNRELATED),
+        unsure: true,
+        ..ScreenerStub::default()
+    });
+    let harness = harness_with(screener, tiny_jpeg());
+    let upload = harness.own_key();
+    harness.add(&upload, "").await.expect("added");
+    let photo = harness.store.only_photo();
+    assert_eq!(photo.screening, PhotoScreening::REVIEW);
+    assert_eq!(photo.refusal, None);
+    assert!(photo.object_key != upload && harness.objects.deleted().contains(&upload));
+    let shown = serde_json::to_value(&photo).expect("json");
+    assert_eq!(shown["screening"], "pending");
+}
+
+#[tokio::test]
 async fn a_file_that_is_not_a_still_photo_is_refused_at_upload() {
     let animated = b"RIFF\x12\x00\x00\x00WEBPANIM\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00";
     for content in [b"<html></html>".to_vec(), animated.to_vec()] {
@@ -194,4 +212,19 @@ async fn adding_an_existing_photo_again_leaves_it_in_place() {
     assert!(matches!(outcome, Err(Error::PhotoAlreadyAdded)));
     assert_eq!(screener.calls(), 0);
     assert!(harness.objects.deleted().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn publishing_does_not_outwait_the_connection() {
+    let screener = Arc::new(ScreenerStub {
+        slow: true,
+        ..ScreenerStub::default()
+    });
+    let harness = harness_with(screener, tiny_jpeg());
+    harness.store.state().setup.photos = vec![waiting(&harness)];
+    let outcome = harness
+        .service
+        .screen_pending_photos(harness.store.owner, harness.listing_id)
+        .await;
+    assert!(matches!(outcome, Err(Error::PhotosStillChecking)));
 }

@@ -18,7 +18,8 @@ use super::{
     HostVerifier, HouseRule, Listing, ListingCreator, ListingDeleter, ListingPhoto,
     ListingPublishStore, ListingPublisher, ListingStatus, ListingStore, ListingType, MediaManager,
     MediaStore, PhotoFileWriter, PhotoFingerprint, PhotoObjects, PhotoRefusal, PhotoScreener,
-    PhotoScreening, PhotoTicket, PropertyType, ScreeningVerdict, Setup, TimeZoneFinder,
+    PhotoScreening, PhotoTicket, PhotoVerdict, PropertyType, ScreeningVerdict, Setup,
+    TimeZoneFinder,
 };
 use crate::{contact_info, photo_clean, stays};
 
@@ -30,7 +31,8 @@ const MIN_NIGHTLY_CENTS: i64 = 100;
 const MAX_NIGHTLY_CENTS: i64 = 10_000_000;
 const PHOTO_UPLOAD_LIFETIME: Duration = Duration::from_secs(10 * 60);
 pub(super) const MAX_SCREENED_PHOTO_BYTES: u64 = 7 * 1024 * 1024;
-const BACKGROUND_SCREENING_DEADLINE: Duration = Duration::from_secs(2 * 60);
+const PUBLISH_SCREENING_WAIT: Duration = Duration::from_secs(20);
+const BACKGROUND_SCREENING_DEADLINE: Duration = Duration::from_secs(10 * 60);
 pub(super) const SIZED_PHOTO_SUFFIX: &str = ".sized.jpg";
 const CARD_PHOTO_SUFFIX: &str = ".card.jpg";
 
@@ -683,7 +685,10 @@ impl ListingService {
             ..ScreeningVerdict::default()
         };
         match self.screened_copy(listing_id, &photo.object_key).await {
-            Ok(screened_key) => verdict.screened_key = screened_key,
+            Ok((screened_key, needs_review)) => {
+                verdict.screened_key = screened_key;
+                verdict.needs_review = needs_review;
+            }
             Err(Error::PhotoRejected) => verdict.refusal = Some(PhotoRefusal::NOT_A_PHOTO),
             Err(Error::PhotoNotAllowed(refusal)) => verdict.refusal = Some(refusal),
             Err(error) => return Err(error),
@@ -713,19 +718,21 @@ impl ListingService {
             return Ok(());
         };
         let setup = media.setup(host_id, listing_id).await?;
-        try_join_all(
+        let checks = try_join_all(
             setup
                 .photos
                 .iter()
                 .filter(|photo| photo.screening == PhotoScreening::PENDING)
                 .map(|photo| self.screen_photo(host_id, listing_id, photo)),
-        )
-        .await
-        .map_err(|error| Error::PhotoCheckFailed(Box::new(error)))?;
+        );
+        tokio::time::timeout(PUBLISH_SCREENING_WAIT, checks)
+            .await
+            .map_err(|_| Error::PhotosStillChecking)?
+            .map_err(|error| Error::PhotoCheckFailed(Box::new(error)))?;
         Ok(())
     }
 
-    async fn screened_copy(&self, listing_id: Uuid, key: &str) -> Result<String, Error> {
+    async fn screened_copy(&self, listing_id: Uuid, key: &str) -> Result<(String, bool), Error> {
         let objects = self.objects()?;
         let screener = self.screener.as_deref().ok_or(Error::UploadsDisabled)?;
         let data = objects
@@ -735,26 +742,28 @@ impl ListingService {
         let content_type = detect_content_type(&data);
         let extension = extension_for(content_type).ok_or(Error::PhotoRejected)?;
         let data = clean(data).await.map_err(|_| Error::PhotoRejected)?;
-        let refusal = screener
+        let verdict = screener
             .screen(&data, content_type)
             .await
             .map_err(Error::PhotoCheckFailed)?;
-        if let Some(refusal) = refusal {
-            return Err(Error::PhotoNotAllowed(refusal));
-        }
+        let needs_review = match verdict {
+            PhotoVerdict::Passed => false,
+            PhotoVerdict::Unsure(_) => true,
+            PhotoVerdict::Refused(refusal) => return Err(Error::PhotoNotAllowed(refusal)),
+        };
         if let Some(sized_key) = self
             .store_resized(listing_id, key, data.clone())
             .await
             .map_err(|error| Error::PhotoCheckFailed(Box::new(error)))?
         {
-            return Ok(sized_key);
+            return Ok((sized_key, needs_review));
         }
         let screened_key = server_photo_base(listing_id, key) + extension;
         objects
             .write(&screened_key, content_type, data)
             .await
             .map_err(|error| check_failed("store checked photo", error))?;
-        Ok(screened_key)
+        Ok((screened_key, needs_review))
     }
 
     async fn store_resized(

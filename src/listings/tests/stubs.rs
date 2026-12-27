@@ -151,7 +151,11 @@ impl MediaStore for MediaStoreStub {
                 photo.refusal = Some(refusal.clone());
             }
             None => {
-                photo.screening = PhotoScreening::PASSED;
+                photo.screening = if verdict.needs_review {
+                    PhotoScreening::REVIEW
+                } else {
+                    PhotoScreening::PASSED
+                };
                 photo.object_key = verdict.screened_key.clone();
             }
         }
@@ -352,6 +356,8 @@ impl Harness {
 #[derive(Default)]
 pub struct ScreenerStub {
     pub refusal: Option<PhotoRefusal>,
+    pub unsure: bool,
+    pub slow: bool,
     pub down: bool,
     pub calls: Mutex<usize>,
 }
@@ -364,12 +370,19 @@ impl ScreenerStub {
 
 #[async_trait]
 impl PhotoScreener for ScreenerStub {
-    async fn screen(&self, _: &[u8], _: &str) -> Result<Option<PhotoRefusal>, BoxError> {
+    async fn screen(&self, _: &[u8], _: &str) -> Result<PhotoVerdict, BoxError> {
         *lock(&self.calls) += 1;
+        if self.slow {
+            tokio::time::sleep(Duration::from_secs(60 * 60)).await;
+        }
         if self.down {
             return Err("down".into());
         }
-        Ok(self.refusal.clone())
+        Ok(match &self.refusal {
+            Some(refusal) if self.unsure => PhotoVerdict::Unsure(refusal.clone()),
+            Some(refusal) => PhotoVerdict::Refused(refusal.clone()),
+            None => PhotoVerdict::Passed,
+        })
     }
 }
 

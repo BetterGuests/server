@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::instructions::SEARCH_INSTRUCTIONS;
+use crate::anthropic::{MessageRequest, MessagesClient};
 use crate::listings::{self, Amenity};
-use crate::screening::{MessageRequest, MessagesClient};
 use crate::web;
 
 const MAX_SEARCH_TOKENS: u32 = 4000;

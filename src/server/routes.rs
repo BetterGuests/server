@@ -36,6 +36,7 @@ use crate::manual_id::{self, ManualIdService};
 use crate::messages::{self, MessageApi};
 use crate::nearby;
 use crate::notifications::{self, NotificationApi};
+use crate::photo_reviews::{self, PhotoReviewService};
 use crate::pricing;
 use crate::profiles::{self, ProfileHandlers};
 use crate::proofs::{self, ProofApi};
@@ -101,6 +102,7 @@ pub struct RouteDeps {
     pub shortcuts: Option<Shortcuts>,
     pub bans: Option<Arc<BanService>>,
     pub manual_id: Option<Arc<ManualIdService>>,
+    pub photo_reviews: Option<Arc<PhotoReviewService>>,
     pub pms: Option<Arc<PmsApi>>,
     pub host_billing: Option<Arc<host_billing::Service>>,
     pub host_payouts: Option<Arc<host_payouts::Service>>,
@@ -156,6 +158,7 @@ impl RouteDeps {
             shortcuts: None,
             bans: None,
             manual_id: None,
+            photo_reviews: None,
             pms: None,
             host_billing: None,
             host_payouts: None,
@@ -1049,6 +1052,14 @@ fn mount_team(deps: &RouteDeps, api: &mut Mux) {
     api.handle(
         "POST /api/v1/admin/identity/manual-checks/{account_id}/verify",
         call(manual_id::verify_manual_check, &deps.manual_id),
+    );
+    api.handle(
+        "GET /api/v1/admin/listing-photos",
+        call(photo_reviews::list_photos, &deps.photo_reviews),
+    );
+    api.handle(
+        "POST /api/v1/admin/listing-photos/{photo_id}/decision",
+        call(photo_reviews::decide_photo, &deps.photo_reviews),
     );
     api.handle(
         "POST /api/v1/admin/bookings/{booking_id}/cancellation",

@@ -26,6 +26,7 @@ GET /api/v1/admin/identity/manual-checks
 GET /api/v1/admin/identity/reviews
 GET /api/v1/admin/identity/reviews/{session_id}
 GET /api/v1/admin/identity/reviews/{session_id}/documents/{document_id}
+GET /api/v1/admin/listing-photos
 GET /api/v1/admin/listings
 GET /api/v1/admin/listings/popular
 GET /api/v1/admin/me
@@ -92,6 +93,7 @@ POST /api/v1/admin/feedback/{feedback_id}/resolve
 POST /api/v1/admin/identity/manual-checks/{account_id}/verify
 POST /api/v1/admin/identity/reviews/{session_id}/decision
 POST /api/v1/admin/identity/reviews/{session_id}/hold
+POST /api/v1/admin/listing-photos/{photo_id}/decision
 POST /api/v1/admin/listings/{listing_id}/pause
 POST /api/v1/admin/property-proofs/{proof_id}/decision
 POST /api/v1/admin/property-proofs/{proof_id}/erase

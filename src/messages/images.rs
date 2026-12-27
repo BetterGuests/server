@@ -5,7 +5,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::Error;
-use crate::listings::{PhotoRefusal, PhotoScreener};
+use crate::listings::{PhotoRefusal, PhotoScreener, PhotoVerdict};
 use crate::object_store;
 use crate::photo_clean;
 
@@ -43,8 +43,17 @@ fn content_type_of(data: &[u8]) -> Option<&'static str> {
     }
 }
 
-fn refused(refusal: &PhotoRefusal, from_host: bool) -> bool {
-    *refusal != PhotoRefusal::UNRELATED && (from_host || *refusal != PhotoRefusal::CONTACT_DETAILS)
+fn refusal_of(verdict: PhotoVerdict, from_host: bool) -> Option<PhotoRefusal> {
+    match verdict {
+        PhotoVerdict::Passed => None,
+        PhotoVerdict::Unsure(suspected) => {
+            (suspected == PhotoRefusal::EXPLICIT).then_some(PhotoRefusal::UNSAFE)
+        }
+        PhotoVerdict::Refused(refusal) => Some(refusal).filter(|refusal| {
+            *refusal != PhotoRefusal::UNRELATED
+                && (from_host || *refusal != PhotoRefusal::CONTACT_DETAILS)
+        }),
+    }
 }
 
 fn not_a_photo() -> Error {
@@ -121,7 +130,7 @@ impl ChatImages {
             .screen(&data, content_type)
             .await
             .map_err(Error::ImageStorage)?;
-        if let Some(refusal) = verdict.filter(|refusal| refused(refusal, from_host)) {
+        if let Some(refusal) = refusal_of(verdict, from_host) {
             self.discard(upload_key).await;
             return Err(Error::ImageRefused(refusal.to_string()));
         }

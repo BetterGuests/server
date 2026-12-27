@@ -47,6 +47,7 @@ use crate::notifications::{
     NotificationService, NudgingPublisher, PostgresNotificationStore,
 };
 use crate::object_store::{self, S3Store};
+use crate::photo_reviews::{PhotoReviewService, PostgresPhotoReviewStore};
 use crate::pricing::{PostgresPricingStore, PricingService};
 use crate::profiles::{
     PostgresProfileStore, ProfileHandlers, ProfileService, PublicProfileService,
@@ -58,7 +59,7 @@ use crate::realtime::{RealtimeHandler, RealtimeService};
 use crate::reports::{PostgresReportStore, ReportApi, ReportService};
 use crate::review_digest::{self, ReviewDigestService};
 use crate::reviews::{PostgresReviewStore, ReviewApi, ReviewService};
-use crate::screening::{self, ScreeningService};
+use crate::screening::{self, PhotoModels, ScreeningService};
 use crate::search_assist::{self, SearchAssistService};
 use crate::site_bookings;
 use crate::stay_payouts;
@@ -97,6 +98,7 @@ pub struct RouteJobs {
     pub site_bookings: Option<Arc<site_bookings::Service>>,
     pub account_deletion: Arc<AccountDeletionService>,
     pub listing_purge: Arc<PurgeJob>,
+    pub photo_models: Arc<PhotoModels>,
 }
 
 fn photo_storage(lookup: Lookup<'_>) -> anyhow::Result<Option<Arc<dyn object_store::Store>>> {
@@ -434,11 +436,15 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
             .with_focus(realtime.clone());
     let chat_storage =
         photo_storage(lookup).map_err(|error| anyhow!("photo storage configuration: {error:#}"))?;
-    if let (Some(storage), Some(config)) = (chat_storage, screening::config_from_lookup(lookup)) {
-        message_service = message_service.with_images(ChatImages::new(
-            storage,
-            Arc::new(ScreeningService::new(&config)),
-        ));
+    let missing_tools = screening::missing_tools();
+    if !missing_tools.is_empty() {
+        tracing::error!(missing = ?missing_tools, "Photos cannot be checked, so none can be published");
+    }
+    let photo_models = Arc::new(PhotoModels::saved_in(chat_storage.clone()));
+    let photo_screener = Arc::new(ScreeningService::new(photo_models.clone()));
+    if let Some(storage) = chat_storage {
+        message_service =
+            message_service.with_images(ChatImages::new(storage, photo_screener.clone()));
     }
     let message_service = Arc::new(message_service);
     realtime.with_focus_listener(message_service.clone());
@@ -543,6 +549,7 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     let storage =
         photo_storage(lookup).map_err(|error| anyhow!("photo storage configuration: {error:#}"))?;
     let listing_photos = storage.clone().map(listings::listing_objects_from);
+    let reviewed_photos = listing_photos.clone();
 
     let repull = repull::Link::from_lookup(lookup, pool).map(Arc::new);
     let repull_sync = repull.clone().map(|link| {
@@ -597,20 +604,14 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     let purge_days = listings::purge_days_from(lookup).map_err(|error| anyhow!(error))?;
     let listing_purge = Arc::new(PurgeJob::new(listing_store.clone(), purge_days));
     let id_checks_on = id_checks_enabled(lookup).map_err(|error| anyhow!(error))?;
-    let mut listing_service = ListingService::new(listing_store.clone())
+    let listing_service = ListingService::new(listing_store.clone())
         .with_time_zones(Arc::new(TimeZoneService::new()))
         .with_publishing(listing_store.clone(), verified.clone())
         .with_host_verification_required(id_checks_on)
         .with_property_system_requirement(pms_connections.clone())
         .with_card_requirement(host_billing.clone())
-        .with_media(listing_store.clone(), listing_photos.clone());
-    match screening::config_from_lookup(lookup) {
-        Some(config) => {
-            listing_service =
-                listing_service.with_screening(Arc::new(ScreeningService::new(&config)));
-        }
-        None => tracing::warn!("listing photos are not screened: ANTHROPIC_API_KEY is not set"),
-    }
+        .with_media(listing_store.clone(), listing_photos.clone())
+        .with_screening(photo_screener);
     let listing_service = Arc::new(listing_service);
 
     let property_systems = property_import(
@@ -830,6 +831,13 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         proof_service.clone(),
         realtime,
     )));
+    deps.photo_reviews = reviewed_photos.map(|photos| {
+        Arc::new(PhotoReviewService::new(
+            Arc::new(PostgresPhotoReviewStore::new(pool.clone())),
+            proof_service.clone(),
+            photos,
+        ))
+    });
     deps.manual_id = Some(Arc::new(ManualIdService::new(
         Arc::new(PostgresManualIdStore::new(pool.clone())),
         proof_service,
@@ -852,6 +860,7 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         site_bookings,
         account_deletion,
         listing_purge,
+        photo_models,
     };
     Ok((deps, jobs))
 }

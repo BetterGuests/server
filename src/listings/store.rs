@@ -511,11 +511,12 @@ async fn require_ready_to_publish(
     connection: &mut PgConnection,
     listing_id: Uuid,
 ) -> Result<(), Error> {
-    let (priced, pictured, unchecked): (bool, bool, bool) = sqlx::query_as(
+    let (priced, pictured, unchecked, in_review): (bool, bool, bool, bool) = sqlx::query_as(
         "
 		SELECT l.nightly_price_cents IS NOT NULL,
 		       (SELECT count(*) FROM app.listing_photos p WHERE p.listing_id = l.id) >= $2,
-		       EXISTS (SELECT 1 FROM app.listing_photos p WHERE p.listing_id = l.id AND p.screening <> 'passed')
+		       EXISTS (SELECT 1 FROM app.listing_photos p WHERE p.listing_id = l.id AND p.screening NOT IN ('passed', 'review')),
+		       EXISTS (SELECT 1 FROM app.listing_photos p WHERE p.listing_id = l.id AND p.screening = 'review')
 		FROM app.listings l WHERE l.id = $1 FOR UPDATE",
     )
     .bind(listing_id)
@@ -525,6 +526,9 @@ async fn require_ready_to_publish(
     .map_err(failed("check price and photos"))?;
     if unchecked {
         return Err(Error::PhotosRefused);
+    }
+    if in_review {
+        return Err(Error::PhotosInReview);
     }
     if !priced {
         return Err(Error::PriceRequired);
@@ -828,12 +832,14 @@ impl MediaStore for PostgresListingStore {
         .map_err(failed("query listing photos"))?;
         for row in &rows {
             let refusal: String = row.try_get(5)?;
+            let screening: PhotoScreening = row.try_get::<String, _>(4)?.into();
             setup.photos.push(ListingPhoto {
                 id: row.try_get(0)?,
                 object_key: row.try_get(1)?,
                 alt_text: row.try_get(2)?,
                 position: row.try_get::<i32, _>(3)?.into(),
-                screening: row.try_get::<String, _>(4)?.into(),
+                in_review: screening == PhotoScreening::REVIEW,
+                screening,
                 refusal: (!refusal.is_empty()).then(|| PhotoRefusal::from(refusal)),
                 fingerprint: PhotoFingerprint(row.try_get::<i64, _>(6)?.cast_unsigned()),
                 ..ListingPhoto::default()
@@ -966,6 +972,7 @@ impl MediaStore for PostgresListingStore {
                 &verdict.upload_key,
                 refusal.as_str(),
             ),
+            None if verdict.needs_review => (PhotoScreening::REVIEW, &verdict.screened_key, ""),
             None => (PhotoScreening::PASSED, &verdict.screened_key, ""),
         };
         let mut tx = db::user_tx(&self.pool, user_id).await?;

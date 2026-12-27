@@ -1,9 +1,11 @@
-pub(crate) mod anthropic;
-mod instructions;
+mod models;
+mod photo;
+mod scores;
 mod service;
 
-pub use anthropic::{ApiError, MessageRequest, MessagesClient};
-pub use service::{ScreeningService, config_from_lookup};
+pub use models::{ModelError, PhotoModels};
+pub use scores::{PhotoScorer, Scores};
+pub use service::{ScreeningError, ScreeningService, missing_tools};
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;
