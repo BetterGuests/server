@@ -177,6 +177,19 @@ impl MediaStore for MediaStoreStub {
         Ok(())
     }
 
+    async fn set_words(
+        &self,
+        _: Uuid,
+        _: Uuid,
+        title: &str,
+        description: &str,
+    ) -> Result<(), Error> {
+        let mut state = self.state();
+        state.setup.title = title.to_owned();
+        state.setup.description = description.to_owned();
+        Ok(())
+    }
+
     async fn set_rules(&self, _: Uuid, _: Uuid, rules: &[HouseRule]) -> Result<(), Error> {
         self.state().setup.rules = rules.to_vec();
         Ok(())

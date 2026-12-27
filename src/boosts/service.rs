@@ -212,6 +212,7 @@ pub(super) fn next_end(ends_at: DateTime<Utc>, now: DateTime<Utc>) -> DateTime<U
 fn charge_for(boost: &Boost, tier: &Tier, reference: String) -> OneOffCharge {
     OneOffCharge {
         host_id: boost.host_id,
+        listing_id: boost.listing_id,
         amount_cents: tier.price_cents,
         currency: boost.currency.clone(),
         description: format!("Better Guests {} boost, 30 days", tier.name),

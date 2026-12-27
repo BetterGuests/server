@@ -163,6 +163,7 @@ async fn requests_match_the_previous_client_byte_for_byte() {
         .unwrap();
     let one_off = OneOffCharge {
         host_id: HOST,
+        listing_id: Uuid::nil(),
         amount_cents: 2495,
         currency: "usd".to_owned(),
         description: "Better Guests Spotlight boost, 30 days".to_owned(),

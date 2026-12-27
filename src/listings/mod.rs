@@ -29,6 +29,7 @@ pub use http::{
     ListingApi, add_photo, cover, create_listing, delete_listing, featured, get_listing, get_setup,
     list_host_listings, list_listings, publish_listing, remove_photo, reorder_photos,
     request_photo_upload, search, set_booking_link, set_minimum_nights, set_price, set_rules,
+    set_words,
 };
 pub use objects::{StoredPhotoObjects, listing_objects_from};
 pub use public::{PublicListingService, ReusedPhotoSigner};

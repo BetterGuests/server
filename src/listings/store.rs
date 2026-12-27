@@ -582,7 +582,7 @@ async fn describe_setup(
     let row = sqlx::query(
         "
 		SELECT title, city, property_type, max_guests, bedrooms, beds, bathrooms::float8,
-		       to_char(check_in_time, 'HH24:MI'), to_char(check_out_time, 'HH24:MI'), house_rules_set
+		       to_char(check_in_time, 'HH24:MI'), to_char(check_out_time, 'HH24:MI'), house_rules_set, description
 		FROM app.listings WHERE id = $1",
     )
     .bind(listing_id)
@@ -599,6 +599,7 @@ async fn describe_setup(
     setup.check_in_time = row.try_get(7)?;
     setup.check_out_time = row.try_get(8)?;
     setup.rules_set = row.try_get(9)?;
+    setup.description = row.try_get(10)?;
     let rules: Vec<(String, String)> = sqlx::query_as(
         "
 		SELECT title, coalesce(description, '') FROM app.listing_rules WHERE listing_id = $1 ORDER BY position",
@@ -1065,6 +1066,28 @@ impl MediaStore for PostgresListingStore {
             .execute(&mut *tx)
             .await
             .map_err(failed("set booking link"))?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn set_words(
+        &self,
+        user_id: Uuid,
+        listing_id: Uuid,
+        title: &str,
+        description: &str,
+    ) -> Result<(), Error> {
+        let mut tx = db::user_tx(&self.pool, user_id).await?;
+        lock_owned_listing(&mut tx, user_id, listing_id).await?;
+        sqlx::query(
+            "UPDATE app.listings SET title = $2, description = $3, updated_at = now() WHERE id = $1",
+        )
+        .bind(listing_id)
+        .bind(title)
+        .bind(description)
+        .execute(&mut *tx)
+        .await
+        .map_err(failed("update listing words"))?;
         tx.commit().await?;
         Ok(())
     }

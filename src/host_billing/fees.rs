@@ -6,14 +6,15 @@ use uuid::Uuid;
 
 use super::service::{detached, finish_even_if_caller_leaves, within_stripe_timeout};
 use super::{
-    Account, Charge, Error, FailedCharge, FeeResult, HostFeeReverser, STATUS_CHARGED,
-    STATUS_FAILED, STATUS_REVERSED, Service,
+    Account, Charge, ChargeFor, Error, FailedCharge, FeeResult, HostFeeReverser, PayWith,
+    STATUS_CHARGED, STATUS_FAILED, STATUS_REVERSED, Service,
 };
 use crate::fees;
 
 const RETRY_EVERY: Duration = Duration::from_secs(15 * 60);
 const RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
 const RETRY_BATCH_SIZE: i64 = 50;
+const SMALLEST_CARD_CHARGE_CENTS: i64 = 50;
 const REVERSE_TRIES: usize = 3;
 
 impl Service {
@@ -47,20 +48,27 @@ impl Service {
                 charge.attempts = existing.attempts + 1;
                 charge.created_at = existing.created_at;
             }
-            service.attempt(charge).await
+            service.attempt(charge, PayWith::ListingCard).await
         })
         .await
     }
 
-    async fn attempt(&self, charge: Charge) -> Result<(), Error> {
+    async fn attempt(&self, mut charge: Charge, pay_with: PayWith) -> Result<(), Error> {
+        if charge.amount_cents < SMALLEST_CARD_CHARGE_CENTS {
+            charge.amount_cents = 0;
+        }
         if !self.store.claim_charge(&charge).await? {
             return Ok(());
         }
-        let account = self
-            .store
-            .account(charge.host_id)
-            .await?
-            .filter(|account| !account.payment_method_id.is_empty());
+        let account = match pay_with {
+            PayWith::DefaultCard => self.store.account(charge.host_id).await?,
+            PayWith::ListingCard => {
+                self.store
+                    .account_for(charge.host_id, ChargeFor::Booking(charge.booking_id))
+                    .await?
+            }
+        }
+        .filter(|account| !account.payment_method_id.is_empty());
         let Some(account) = account else {
             return self.fail(charge, Error::NoCard).await;
         };
@@ -188,22 +196,22 @@ impl Service {
         Ok(taken.unwrap_or_default().payment_intent_id)
     }
 
-    pub(super) async fn retry_host(&self, host_id: Uuid) {
+    pub(super) async fn retry_host(&self, host_id: Uuid, pay_with: PayWith) {
         let failed = self
             .store
             .failed_charges(RETRY_BATCH_SIZE, Duration::ZERO, Some(host_id))
             .await;
         match failed {
-            Ok(failed) => self.retry_all(failed).await,
+            Ok(failed) => self.retry_all(failed, pay_with).await,
             Err(error) => tracing::error!(error = %error, "List failed host fees"),
         }
     }
 
-    async fn retry_all(&self, failed: Vec<FailedCharge>) {
+    async fn retry_all(&self, failed: Vec<FailedCharge>, pay_with: PayWith) {
         let service = self.clone();
         let finished = detached(async move {
             for item in failed {
-                service.retry(item).await;
+                service.retry(item, pay_with).await;
             }
             Ok(())
         })
@@ -220,12 +228,12 @@ impl Service {
             .await?;
         let count = failed.len();
         for item in failed {
-            self.retry(item).await;
+            self.retry(item, PayWith::ListingCard).await;
         }
         Ok(count)
     }
 
-    async fn retry(&self, item: FailedCharge) {
+    async fn retry(&self, item: FailedCharge, pay_with: PayWith) {
         let service = self.clone();
         let finished = finish_even_if_caller_leaves(async move {
             let Ok(Some(mut existing)) = service.store.charge(item.host_id, item.booking_id).await
@@ -236,7 +244,7 @@ impl Service {
                 return Ok(());
             }
             existing.attempts += 1;
-            service.attempt(existing).await
+            service.attempt(existing, pay_with).await
         })
         .await;
         if let Err(error) = finished {
