@@ -676,6 +676,14 @@ fn mount_property_import(deps: &RouteDeps, api: &mut Mux) {
         per_account(PMS_IMPORT, deps.adult(call(pms::import_properties, pms))),
     );
     api.handle(
+        "POST /api/v1/hosting/pms/sync/preview",
+        per_account(PMS_PREVIEW, deps.adult(call(pms::sync_preview, pms))),
+    );
+    api.handle(
+        "POST /api/v1/hosting/pms/sync",
+        per_account(PMS_IMPORT, deps.adult(call(pms::sync_places, pms))),
+    );
+    api.handle(
         "DELETE /api/v1/hosting/pms/tokens/{provider}",
         per_account(PMS_SIGN_IN, call(pms::forget_token, pms)),
     );

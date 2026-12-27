@@ -15,6 +15,7 @@ mod property_types;
 mod service;
 mod signin;
 mod store;
+mod sync;
 mod text;
 
 use std::borrow::Cow;
@@ -41,13 +42,16 @@ pub use hospitable_messages::SiteMessage;
 pub use hostaway::HostawaySource;
 pub use http::{
     PmsApi, authorize, connect, connections, disconnect, forget_token, import_properties,
-    photo_progress, preview, providers,
+    photo_progress, preview, providers, sync_places, sync_preview,
 };
 pub use lodgify::LodgifySource;
 pub use personal_tokens::{EitherTokens, PersonalTokens, TokenVault, WeakKey};
 pub use service::ImportService;
 pub use signin::{App, ConfigError, SignInService, apps_from_lookup};
 pub use store::PostgresConnectionStore;
+pub use sync::{
+    Incoming, ListingRefresher, Pair, SyncListing, SyncOutcome, SyncPlace, SyncPreview, Syncer,
+};
 
 pub const PHOTO_DOWNLOAD_DEADLINE: Duration = Duration::from_secs(30);
 
@@ -170,6 +174,8 @@ pub enum Error {
     NothingSelected,
     #[error("import up to 25 places at a time")]
     TooManySelected,
+    #[error("match each place to one listing")]
+    PairedTwice,
     #[error("that sign in ran out, connect again")]
     SignInExpired,
     #[error("those dates are no longer available")]
@@ -527,6 +533,13 @@ pub trait PropertyLinks: Send + Sync {
         provider: &ProviderName,
         links: &[Link],
     ) -> Result<(), Error>;
+    async fn relink(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+        links: &[Link],
+    ) -> Result<(), Error>;
+    async fn linked(&self, host_id: Uuid, provider: &ProviderName) -> Result<Vec<Link>, Error>;
     async fn property_for(&self, listing_id: Uuid) -> Result<Option<LinkedProperty>, Error>;
 }
 

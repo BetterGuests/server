@@ -6,7 +6,7 @@ use futures_util::future::BoxFuture;
 use serde::{Serialize, Serializer};
 use uuid::Uuid;
 
-use super::{Amenity, BoxError, Error, HouseRuleOption, PhotoFingerprint};
+use super::{Amenity, BoxError, Error, HouseRuleOption, ListingSyncStore, PhotoFingerprint};
 use crate::web;
 
 macro_rules! string_type {
@@ -475,6 +475,10 @@ pub trait ListingStore: Send + Sync {
     }
 
     fn archiver(&self) -> Option<&dyn ListingArchiveStore> {
+        None
+    }
+
+    fn syncer(&self) -> Option<&dyn ListingSyncStore> {
         None
     }
 }

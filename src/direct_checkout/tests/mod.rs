@@ -137,6 +137,14 @@ impl PropertyLinks for LinksStub {
         Ok(())
     }
 
+    async fn relink(&self, _: Uuid, _: &ProviderName, _: &[Link]) -> Result<(), pms::Error> {
+        Ok(())
+    }
+
+    async fn linked(&self, _: Uuid, _: &ProviderName) -> Result<Vec<Link>, pms::Error> {
+        Ok(Vec::new())
+    }
+
     async fn property_for(&self, listing_id: Uuid) -> Result<Option<LinkedProperty>, pms::Error> {
         Ok(self.0.get(&listing_id).cloned())
     }

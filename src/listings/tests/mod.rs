@@ -3,6 +3,7 @@ mod database;
 mod database_delete;
 mod database_publish;
 mod database_search;
+mod database_sync;
 mod media;
 mod photos;
 mod public;

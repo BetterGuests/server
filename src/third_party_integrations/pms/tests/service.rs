@@ -372,6 +372,24 @@ impl PropertyLinks for LinksStub {
         Ok(())
     }
 
+    async fn relink(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+        links: &[Link],
+    ) -> Result<(), Error> {
+        self.link(host_id, provider, links).await
+    }
+
+    async fn linked(&self, _: Uuid, provider: &ProviderName) -> Result<Vec<Link>, Error> {
+        let recorded = self.recorded();
+        Ok(recorded
+            .into_iter()
+            .filter(|(_, from, _)| from == provider)
+            .map(|(_, _, link)| link)
+            .collect())
+    }
+
     async fn property_for(&self, _: Uuid) -> Result<Option<LinkedProperty>, Error> {
         Ok(None)
     }
