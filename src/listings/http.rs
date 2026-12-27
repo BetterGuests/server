@@ -728,6 +728,15 @@ struct RulesRequest {
     rules: Vec<Option<RuleRequest>>,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct WordsRequest {
+    #[serde(deserialize_with = "web::null_as_default")]
+    title: String,
+    #[serde(deserialize_with = "web::null_as_default")]
+    description: String,
+}
+
 macro_rules! media_input {
     ($api:expr, $user:expr, $params:expr, $body:expr) => {{
         let media = match media_request(&$api, $user, &$params) {
@@ -847,6 +856,25 @@ pub async fn set_booking_link(
     let setup = media
         .manager
         .set_booking_url(media.host_id, media.listing_id, &request.booking_url)
+        .await;
+    media_result(StatusCode::OK, setup)
+}
+
+pub async fn set_words(
+    State(api): Api,
+    user: MaybeUser,
+    Path(params): Params,
+    body: Body,
+) -> Response {
+    let (media, request): (_, WordsRequest) = media_input!(api, user, params, body);
+    let setup = media
+        .manager
+        .set_words(
+            media.host_id,
+            media.listing_id,
+            &request.title,
+            &request.description,
+        )
         .await;
     media_result(StatusCode::OK, setup)
 }

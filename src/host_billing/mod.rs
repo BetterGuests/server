@@ -4,6 +4,7 @@ mod service;
 mod store;
 mod stripe;
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -12,7 +13,9 @@ use serde::Serialize;
 use uuid::Uuid;
 
 pub use crate::stripe_api::StripeFailure;
-pub use http::{finish_setup, start_setup, summary};
+pub use http::{
+    choose_listing_card, finish_setup, make_default, remove_card, start_setup, summary,
+};
 pub use service::Service;
 pub use store::PostgresStore;
 pub use stripe::StripeGateway;
@@ -33,6 +36,12 @@ pub enum Error {
     SetupMismatch,
     #[error("add a card to continue")]
     NoCard,
+    #[error("we could not find that card")]
+    CardNotFound,
+    #[error("listing not found")]
+    ListingNotFound,
+    #[error("keep at least one card on file, make another card the default first")]
+    DefaultCard,
     #[error("the card needs another step before it can be charged")]
     CardNeedsAnotherStep,
     #[error("{0}")]
@@ -93,11 +102,35 @@ pub struct Account {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct SavedCard {
+    pub id: Uuid,
+    #[serde(flatten)]
+    pub card: Card,
+    pub is_default: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChargeFor {
+    Booking(Uuid),
+    Listing(Uuid),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PayWith {
+    ListingCard,
+    DefaultCard,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Summary {
     pub has_card: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub card: Option<Card>,
     pub on_hold: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<SavedCard>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub listing_cards: BTreeMap<Uuid, Uuid>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -131,6 +164,7 @@ pub struct FailedCharge {
 pub struct CardSetup {
     pub customer_id: String,
     pub payment_method_id: String,
+    pub fingerprint: String,
     pub card: Card,
 }
 
@@ -142,6 +176,7 @@ pub struct FeeResult {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OneOffCharge {
     pub host_id: Uuid,
+    pub listing_id: Uuid,
     pub amount_cents: i64,
     pub currency: String,
     pub description: String,
@@ -159,6 +194,7 @@ pub trait Gateway: Send + Sync {
     async fn create_customer(&self, host_id: Uuid) -> Result<String, Error>;
     async fn create_setup_intent(&self, customer_id: &str) -> Result<String, Error>;
     async fn completed_setup(&self, setup_intent_id: &str) -> Result<CardSetup, Error>;
+    async fn detach_card(&self, payment_method_id: &str) -> Result<(), Error>;
     async fn charge_fee(
         &self,
         account: &Account,
@@ -177,7 +213,27 @@ pub trait Gateway: Send + Sync {
 pub trait Store: Send + Sync {
     async fn account(&self, host_id: Uuid) -> Result<Option<Account>, Error>;
     async fn save_customer(&self, host_id: Uuid, customer_id: &str) -> Result<Account, Error>;
-    async fn save_card(&self, host_id: Uuid, setup: &CardSetup) -> Result<(), Error>;
+    async fn account_for(
+        &self,
+        host_id: Uuid,
+        purpose: ChargeFor,
+    ) -> Result<Option<Account>, Error>;
+    async fn cards(&self, host_id: Uuid) -> Result<Vec<SavedCard>, Error>;
+    async fn listing_cards(&self, host_id: Uuid) -> Result<BTreeMap<Uuid, Uuid>, Error>;
+    async fn save_card(
+        &self,
+        host_id: Uuid,
+        setup: &CardSetup,
+        make_default: bool,
+    ) -> Result<Option<String>, Error>;
+    async fn make_default(&self, host_id: Uuid, card_id: Uuid) -> Result<(), Error>;
+    async fn remove_card(&self, host_id: Uuid, card_id: Uuid) -> Result<String, Error>;
+    async fn choose_listing_card(
+        &self,
+        host_id: Uuid,
+        listing_id: Uuid,
+        card_id: Option<Uuid>,
+    ) -> Result<(), Error>;
     async fn charge(&self, host_id: Uuid, booking_id: Uuid) -> Result<Option<Charge>, Error>;
     async fn claim_charge(&self, charge: &Charge) -> Result<bool, Error>;
     async fn settle_charge(&self, charge: &Charge) -> Result<bool, Error>;

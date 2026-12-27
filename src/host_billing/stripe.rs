@@ -21,6 +21,7 @@ const SUCCEEDED: &str = "succeeded";
 const IDEMPOTENCY_ERROR: &str = "idempotency_error";
 const ALREADY_REFUNDED: &str = "charge_already_refunded";
 const PAGE_LIMIT: &str = "100";
+const ALREADY_GONE: &str = "resource_missing";
 const PAYMENT_INTENTS: &str = "/v1/payment_intents";
 
 #[derive(Default, Deserialize)]
@@ -59,6 +60,8 @@ struct PaymentMethod {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct PaymentMethodCard {
+    #[serde(deserialize_with = "web::null_as_default")]
+    fingerprint: String,
     #[serde(deserialize_with = "web::null_as_default")]
     brand: String,
     #[serde(deserialize_with = "web::null_as_default")]
@@ -249,20 +252,32 @@ impl Gateway for StripeGateway {
         };
         let customer: Identified = expanded(ACTION, customer)?;
         let payment_method: PaymentMethod = expanded(ACTION, payment_method)?;
-        let card = payment_method
-            .card
-            .map(|card| Card {
+        let card = payment_method.card.unwrap_or_default();
+        Ok(CardSetup {
+            customer_id: customer.id,
+            payment_method_id: payment_method.id,
+            fingerprint: card.fingerprint,
+            card: Card {
                 brand: card.brand,
                 last4: card.last4,
                 exp_month: card.exp_month,
                 exp_year: card.exp_year,
-            })
-            .unwrap_or_default();
-        Ok(CardSetup {
-            customer_id: customer.id,
-            payment_method_id: payment_method.id,
-            card,
+            },
         })
+    }
+
+    async fn detach_card(&self, payment_method_id: &str) -> Result<(), Error> {
+        let path = format!(
+            "/v1/payment_methods/{}/detach",
+            query_escape(payment_method_id)
+        );
+        let detached: Result<Identified, StripeFailure> =
+            self.client.post(&path, &Form::default(), None).await;
+        match detached {
+            Ok(_) => Ok(()),
+            Err(StripeFailure::Api(error)) if error.code == ALREADY_GONE => Ok(()),
+            Err(failure) => Err(failed("stripe detach card")(failure)),
+        }
     }
 
     async fn charge_fee(

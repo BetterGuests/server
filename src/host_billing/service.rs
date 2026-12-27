@@ -5,7 +5,7 @@ use std::time::Duration;
 use tracing::Instrument;
 use uuid::Uuid;
 
-use super::{Error, Gateway, OneOffCharge, SetupSession, Store, Summary};
+use super::{ChargeFor, Error, Gateway, OneOffCharge, PayWith, SetupSession, Store, Summary};
 
 pub(super) const STRIPE_TIMEOUT: Duration = Duration::from_secs(20);
 const MONEY_TIMEOUT: Duration = Duration::from_secs(50);
@@ -60,11 +60,14 @@ impl Service {
             has_card: card.is_some(),
             card,
             on_hold,
+            cards: self.store.cards(host_id).await?,
+            listing_cards: self.store.listing_cards(host_id).await?,
         })
     }
 
     pub async fn has_card(&self, host_id: Uuid) -> Result<bool, Error> {
-        Ok(self.summary(host_id).await?.has_card)
+        let account = self.store.account(host_id).await?;
+        Ok(account.is_some_and(|account| !account.payment_method_id.is_empty()))
     }
 
     pub async fn on_hold(&self, host_id: Uuid) -> Result<bool, Error> {
@@ -90,6 +93,7 @@ impl Service {
         &self,
         host_id: Uuid,
         setup_intent_id: &str,
+        make_default: bool,
     ) -> Result<Summary, Error> {
         let account = self
             .store
@@ -100,15 +104,59 @@ impl Service {
         if setup.customer_id != account.stripe_customer_id {
             return Err(Error::SetupMismatch);
         }
-        self.store.save_card(host_id, &setup).await?;
-        self.retry_host(host_id).await;
+        let replaced = self.store.save_card(host_id, &setup, make_default).await?;
+        if let Some(replaced) = replaced {
+            self.detach(&replaced).await;
+        }
+        let pay_with = if make_default {
+            PayWith::DefaultCard
+        } else {
+            PayWith::ListingCard
+        };
+        self.retry_host(host_id, pay_with).await;
         self.summary(host_id).await
+    }
+
+    pub async fn make_default(&self, host_id: Uuid, card_id: Uuid) -> Result<Summary, Error> {
+        self.store.make_default(host_id, card_id).await?;
+        self.retry_host(host_id, PayWith::DefaultCard).await;
+        self.summary(host_id).await
+    }
+
+    pub async fn remove_card(&self, host_id: Uuid, card_id: Uuid) -> Result<Summary, Error> {
+        let removed = self.store.remove_card(host_id, card_id).await?;
+        self.detach(&removed).await;
+        self.summary(host_id).await
+    }
+
+    pub async fn choose_listing_card(
+        &self,
+        host_id: Uuid,
+        listing_id: Uuid,
+        card_id: Option<Uuid>,
+    ) -> Result<Summary, Error> {
+        self.store
+            .choose_listing_card(host_id, listing_id, card_id)
+            .await?;
+        self.retry_host(host_id, PayWith::ListingCard).await;
+        self.summary(host_id).await
+    }
+
+    async fn detach(&self, payment_method_id: &str) {
+        let detached =
+            within_stripe_timeout(self.gateway.detach_card(payment_method_id), |cause| {
+                Error::Other(format!("stripe detach card: {cause}"))
+            })
+            .await;
+        if let Err(error) = detached {
+            tracing::error!(error = %error, "A removed card is still saved at Stripe");
+        }
     }
 
     pub async fn charge_once(&self, charge: &OneOffCharge) -> Result<String, Error> {
         let account = self
             .store
-            .account(charge.host_id)
+            .account_for(charge.host_id, ChargeFor::Listing(charge.listing_id))
             .await?
             .filter(|account| !account.payment_method_id.is_empty())
             .ok_or(Error::NoCard)?;

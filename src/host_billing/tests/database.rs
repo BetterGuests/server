@@ -13,13 +13,13 @@ use crate::listings::{
 };
 use crate::testing;
 
-struct Database {
-    pool: PgPool,
-    admin: PgPool,
-    store: PostgresStore,
+pub struct Database {
+    pub pool: PgPool,
+    pub admin: PgPool,
+    pub store: PostgresStore,
 }
 
-async fn database() -> Option<Database> {
+pub async fn database() -> Option<Database> {
     let pool = testing::pool().await?;
     let admin = testing::superuser_pool().await?;
     let store = PostgresStore::new(pool.clone());
@@ -27,7 +27,7 @@ async fn database() -> Option<Database> {
 }
 
 impl Database {
-    async fn booking_for(&self, host_id: Uuid) -> Uuid {
+    pub async fn booking_for(&self, host_id: Uuid) -> Uuid {
         let guest_id = testing::signed_up_account(&self.pool).await;
         let street = testing::unique_street_code();
         let listing = ListingService::new(Arc::new(PostgresListingStore::new(self.pool.clone())))
@@ -83,7 +83,10 @@ impl Database {
             payment_method_id: "pm_1".to_owned(),
             ..CardSetup::default()
         };
-        self.store.save_card(host_id, &setup).await.expect("card");
+        self.store
+            .save_card(host_id, &setup, true)
+            .await
+            .expect("card");
         host_id
     }
 
@@ -211,6 +214,7 @@ async fn store_saves_customer_once_and_card_details() {
     let card = CardSetup {
         customer_id: "cus_test".to_owned(),
         payment_method_id: "pm_1".to_owned(),
+        fingerprint: "print_1".to_owned(),
         card: Card {
             brand: "visa".to_owned(),
             last4: "4242".to_owned(),
@@ -218,7 +222,7 @@ async fn store_saves_customer_once_and_card_details() {
             exp_year: 2031,
         },
     };
-    store.save_card(host_id, &card).await.unwrap();
+    store.save_card(host_id, &card, true).await.unwrap();
     let account = store.account(host_id).await.unwrap().unwrap();
     assert_eq!(account.payment_method_id, "pm_1");
     assert_eq!(account.card, card.card);
@@ -281,11 +285,11 @@ async fn a_lost_reply_is_checked_with_stripe_before_any_new_charge() {
     assert!(stored.claimed && stored.status == STATUS_FAILED && stored.attempts == 1);
     assert!(!service.on_hold(host_id).await.unwrap());
 
-    service.retry_host(host_id).await;
+    service.retry_host(host_id, PayWith::ListingCard).await;
     assert_eq!(stripe.received().len(), 1);
 
     database.expire_claim(booking_id).await;
-    service.retry_host(host_id).await;
+    service.retry_host(host_id, PayWith::ListingCard).await;
     let stored = database.stored(host_id, booking_id).await;
     assert_eq!(stored.status, STATUS_CHARGED);
     assert_eq!(stored.payment_intent_id, "pi_taken");

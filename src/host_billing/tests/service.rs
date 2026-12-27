@@ -117,7 +117,10 @@ async fn finish_card_setup_rejects_another_customers_card() {
     }
     let host_id = Uuid::new_v4();
     test.service.start_card_setup(host_id).await.unwrap();
-    let outcome = test.service.finish_card_setup(host_id, "seti_1").await;
+    let outcome = test
+        .service
+        .finish_card_setup(host_id, "seti_1", true)
+        .await;
     assert!(matches!(outcome, Err(Error::SetupMismatch)));
 }
 
@@ -135,6 +138,7 @@ async fn finish_card_setup_saves_card_and_retries_failed_fees() {
                 last4: "4242".to_owned(),
                 ..Card::default()
             },
+            ..CardSetup::default()
         };
     }
     let host_id = Uuid::new_v4();
@@ -147,7 +151,7 @@ async fn finish_card_setup_saves_card_and_retries_failed_fees() {
     test.store.expire_claims();
     let summary = test
         .service
-        .finish_card_setup(host_id, "seti_1")
+        .finish_card_setup(host_id, "seti_1", true)
         .await
         .unwrap();
     assert!(summary.has_card && !summary.on_hold);
@@ -243,4 +247,26 @@ async fn billing_routes_answer_like_the_previous_server() {
         call("POST", "/billing/setup", Some(host_id), "").await,
         (200, "{\"client_secret\":\"secret\"}\n".to_owned())
     );
+}
+
+#[tokio::test]
+async fn a_fee_too_small_for_a_card_never_holds_the_host() {
+    let test = fixture();
+    let host_id = test.store.host_with_card();
+    let (tiny, smallest) = (Uuid::new_v4(), Uuid::new_v4());
+    test.service
+        .charge(host_id, tiny, 490, "usd")
+        .await
+        .unwrap();
+    test.service
+        .charge(host_id, smallest, 500, "usd")
+        .await
+        .unwrap();
+    assert_eq!(test.gateway.state().amounts, [50]);
+    let charge = test.store.charge_of(tiny);
+    assert_eq!(
+        (charge.status.as_str(), charge.amount_cents),
+        (STATUS_CHARGED, 0)
+    );
+    assert!(!test.service.on_hold(host_id).await.unwrap());
 }

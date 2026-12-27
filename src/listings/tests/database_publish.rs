@@ -316,6 +316,57 @@ async fn reordering_rewrites_every_position_and_refuses_a_partial_order() {
 }
 
 #[tokio::test]
+async fn only_the_host_can_change_a_listings_name_and_description() {
+    let Some(fixture) = Fixture::new().await else {
+        return;
+    };
+    let line1 = format!("9 Words Road {}", testing::unique_street_code());
+    let listing = draft_at(&fixture, &line1, "", "85001").await;
+    let (host, id) = (listing.host_id, listing.id);
+    let service = fixture
+        .service
+        .clone()
+        .with_media(std::sync::Arc::new(fixture.store.clone()), None);
+    let story = "A quiet cabin with a wide porch by the water.";
+    let setup = service
+        .set_words(host, id, "  Lake cabin ", story)
+        .await
+        .expect("words");
+    assert_eq!(
+        (setup.title.as_str(), setup.description.as_str()),
+        ("Lake cabin", story)
+    );
+    for (title, description) in [
+        ("Abc", story),
+        ("Lake cabin", "Too short"),
+        (
+            "Lake cabin",
+            "Email me at host@example.com to book this cabin.",
+        ),
+    ] {
+        let refused = service.set_words(host, id, title, description).await;
+        assert!(
+            matches!(
+                refused,
+                Err(Error::InvalidListing(_) | Error::ListingContact)
+            ),
+            "{refused:?}"
+        );
+    }
+    let stranger = fixture.signed_up_host().await;
+    let refused = service.set_words(stranger, id, "Stolen cabin", story).await;
+    assert!(
+        matches!(
+            refused,
+            Err(Error::NotListingOwner | Error::ListingNotFound)
+        ),
+        "{refused:?}"
+    );
+    let kept = service.setup(host, id).await.expect("setup");
+    assert_eq!(kept.title, "Lake cabin");
+}
+
+#[tokio::test]
 async fn saved_house_rules_replace_the_old_ones_and_show_in_setup() {
     let Some(fixture) = Fixture::new().await else {
         return;

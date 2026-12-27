@@ -734,6 +734,21 @@ fn mount_hosting(deps: &RouteDeps, api: &mut Mux) {
             deps.adult(call(host_billing::finish_setup, billing)),
         ),
     );
+    api.handle(
+        "PUT /api/v1/hosting/billing/cards/{card_id}/default",
+        per_account(ACCOUNT_WRITES, call(host_billing::make_default, billing)),
+    );
+    api.handle(
+        "DELETE /api/v1/hosting/billing/cards/{card_id}",
+        per_account(ACCOUNT_WRITES, call(host_billing::remove_card, billing)),
+    );
+    api.handle(
+        "PUT /api/v1/hosting/billing/listings/{listing_id}",
+        per_account(
+            ACCOUNT_WRITES,
+            call(host_billing::choose_listing_card, billing),
+        ),
+    );
     let payouts = &deps.host_payouts;
     api.handle(
         "GET /api/v1/hosting/payments",
@@ -852,6 +867,10 @@ fn mount_listing_management(deps: &RouteDeps, api: &mut Mux) {
     api.handle(
         "PUT /api/v1/listings/{listing_id}/photos/order",
         deps.adult(call(listings::reorder_photos, listings)),
+    );
+    api.handle(
+        "PUT /api/v1/listings/{listing_id}/words",
+        deps.adult(call(listings::set_words, listings)),
     );
     api.handle(
         "PUT /api/v1/listings/{listing_id}/rules",
