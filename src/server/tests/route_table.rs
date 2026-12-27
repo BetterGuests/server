@@ -7,7 +7,7 @@ use super::*;
 use crate::server::routes::tables;
 use crate::server::{RouteJobs, route_deps, routes};
 
-const PUBLIC: [&str; 32] = [
+const PUBLIC: [&str; 33] = [
     "/mcp",
     "GET /.well-known/oauth-authorization-server",
     "GET /.well-known/oauth-protected-resource",
@@ -27,6 +27,7 @@ const PUBLIC: [&str; 32] = [
     "GET /api/v1/listings/{listing_id}/quote",
     "GET /api/v1/listings/{listing_id}/reviews",
     "GET /api/v1/listings/{listing_id}/reviews/summary",
+    "GET /api/v1/listings/{listing_id}/stay-rules",
     "GET /api/v1/oauth/authorization",
     "GET /api/v1/realtime",
     "GET /api/v1/reviews",

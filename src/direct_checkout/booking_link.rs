@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use uuid::Uuid;
 
+use super::host_calendar::{HostCalendars, follow_the_calendar};
 use super::service::{clear_guest, open_listing, refuse_unbookable_dates, remember_visit};
 use super::stay_link::{fills_dates, for_stay};
 use super::{BookingLinks, BookingPage, Error, GuestScreening, Listings, Stay};
@@ -12,6 +13,7 @@ use crate::stays::Clock;
 pub struct BookingLinkService {
     listings: Arc<dyn Listings>,
     screening: Arc<dyn GuestScreening>,
+    calendars: Option<Arc<HostCalendars>>,
     now: Clock,
 }
 
@@ -20,8 +22,14 @@ impl BookingLinkService {
         Self {
             listings,
             screening,
+            calendars: None,
             now: Arc::new(Utc::now),
         }
+    }
+
+    pub fn with_calendars(mut self, calendars: Arc<HostCalendars>) -> Self {
+        self.calendars = Some(calendars);
+        self
     }
 
     pub fn with_clock(mut self, now: Clock) -> Self {
@@ -43,6 +51,11 @@ impl BookingLinks for BookingLinkService {
             &stay,
         )
         .await?;
+        if let Some(calendars) = &self.calendars
+            && let Some(days) = calendars.days(stay.listing_id).await
+        {
+            follow_the_calendar(stay.listing_id, &days, stay.starts_on, stay.ends_on)?;
+        }
         remember_visit(self.listings.as_ref(), guest_id, &stay, None).await;
         Ok(BookingPage {
             booking_url: for_stay(&booking_url, &stay),

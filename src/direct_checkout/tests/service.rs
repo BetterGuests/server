@@ -48,6 +48,7 @@ async fn a_price_view_becomes_stay_fee_and_tax_lines_and_sends_no_guest_details(
                 line(LineKind::Tax, "State sales tax", 4096),
                 line(LineKind::Tax, "County sales tax", 512),
             ],
+            nights: Vec::new(),
             total_cents: 121322,
         }
     );

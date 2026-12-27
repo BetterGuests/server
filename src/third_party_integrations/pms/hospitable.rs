@@ -14,11 +14,12 @@ use super::client::{
     get_json, go_order, new_api_client, post_json, sensible_nightly_cents,
 };
 use super::countries::country_code;
+use super::hospitable_calendar::answer_for_logs;
 use super::property_types::property_type_named;
 use super::text::{first_filled, form_encode, go_lower};
 use super::{
     Authorizer, Charge, Credentials, Error, Grant, GuestDetails, Guests, MAX_PROPERTIES, Property,
-    QuoteRequest, Quoter, Source, StayQuote,
+    QuoteRequest, Quoter, Source, StayQuote, StayRule,
 };
 use crate::listings::{Address, ListingType};
 
@@ -28,6 +29,7 @@ const HOSPITABLE_DOMAIN: &str = "hospitable.com";
 const PAGE_SIZE: usize = 100;
 const DATE_FIELDS: [&str; 2] = ["checkin", "checkout"];
 const GUEST_DETAILS_FIELD: &str = "guest_details.";
+const PARTY_FIELD: &str = "guests";
 const MAX_LABEL_CHARS: usize = 80;
 const MAX_CHARGES: usize = 40;
 
@@ -153,6 +155,8 @@ impl<'a> From<&'a QuoteRequest> for QuoteBody<'a> {
 #[serde(default)]
 struct Refusal {
     errors: BTreeMap<String, Value>,
+    reason_phrase: Value,
+    message: Value,
 }
 
 #[derive(Default, Deserialize)]
@@ -366,6 +370,17 @@ impl Quoter for HospitableSource {
         let headers = [("authorization", authorization.as_str())];
         let mut body = QuoteBody::from(request);
         let mut details_may_be_refused = false;
+        let refused = |status: StatusCode, reply: &[u8]| {
+            tracing::warn!(
+                property_id = request.property_id,
+                checkin = %request.checkin,
+                checkout = %request.checkout,
+                status = status.as_u16(),
+                answer = answer_for_logs(reply, &request.guest),
+                "Hospitable refused a quote"
+            );
+            quote_refusal(status, reply)
+        };
         let first = post_json::<QuoteReply>(
             &self.client,
             &address,
@@ -375,22 +390,14 @@ impl Quoter for HospitableSource {
             |status, reply| {
                 details_may_be_refused =
                     invalid_request(status) || field_problem(reply) == FieldProblem::GuestDetails;
-                quote_refusal(status, reply)
+                refused(status, reply)
             },
         )
         .await;
         let reply = match first {
             Err(_) if body.guest_details.is_some() && details_may_be_refused => {
                 body.guest_details = None;
-                post_json(
-                    &self.client,
-                    &address,
-                    &headers,
-                    &body,
-                    deadline,
-                    quote_refusal,
-                )
-                .await?
+                post_json(&self.client, &address, &headers, &body, deadline, refused).await?
             }
             outcome => outcome?,
         };
@@ -408,30 +415,52 @@ fn invalid_request(status: StatusCode) -> bool {
 #[derive(Debug, PartialEq, Eq)]
 enum FieldProblem {
     GuestDetails,
-    Dates,
+    Taken,
+    Rule(StayRule),
     Other,
 }
 
+fn mentions(text: &str, words: &[&str]) -> bool {
+    words.iter().any(|word| text.contains(word))
+}
+
 fn field_problem(body: &[u8]) -> FieldProblem {
-    let fields: Vec<String> = serde_json::from_slice::<Refusal>(body)
-        .map(|refusal| {
-            refusal
-                .errors
-                .into_keys()
-                .map(|key| go_lower(&key))
-                .collect()
-        })
-        .unwrap_or_default();
-    if fields
-        .iter()
-        .any(|field| field.starts_with(GUEST_DETAILS_FIELD))
-    {
-        FieldProblem::GuestDetails
-    } else if fields
-        .iter()
-        .any(|field| DATE_FIELDS.iter().any(|date| field.starts_with(date)))
-    {
-        FieldProblem::Dates
+    let refusal: Refusal = serde_json::from_slice(body).unwrap_or_default();
+    let fields: Vec<String> = refusal.errors.keys().map(|key| go_lower(key)).collect();
+    let names = |prefix: &str| fields.iter().any(|field| field.starts_with(prefix));
+    if names(GUEST_DETAILS_FIELD) {
+        return FieldProblem::GuestDetails;
+    }
+    if names(PARTY_FIELD) {
+        return FieldProblem::Rule(StayRule::PartyRefused);
+    }
+    let said = refusal
+        .errors
+        .values()
+        .map(Value::to_string)
+        .chain([
+            refusal.reason_phrase.to_string(),
+            refusal.message.to_string(),
+        ])
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    if mentions(&said, &["night", "stay"]) {
+        if mentions(&said, &["minimum", "at least"]) {
+            return FieldProblem::Rule(StayRule::TooShort(None));
+        }
+        if mentions(&said, &["maximum", "at most"]) {
+            return FieldProblem::Rule(StayRule::TooLong);
+        }
+    }
+    if DATE_FIELDS.iter().any(|date| names(date)) {
+        if mentions(&said, &["notice"]) {
+            FieldProblem::Rule(StayRule::ShortNotice)
+        } else if mentions(&said, &["availab", "booked", "reserved", "overlap"]) {
+            FieldProblem::Taken
+        } else {
+            FieldProblem::Rule(StayRule::DatesRefused)
+        }
     } else {
         FieldProblem::Other
     }
@@ -447,7 +476,8 @@ pub(super) fn quote_refusal(status: StatusCode, body: &[u8]) -> Error {
             FieldProblem::GuestDetails => {
                 failed(format!("status {}: guest details", status.as_u16()))
             }
-            FieldProblem::Dates => Error::DatesUnavailable,
+            FieldProblem::Taken => Error::DatesUnavailable,
+            FieldProblem::Rule(rule) => Error::AgainstRule(rule),
             FieldProblem::Other => Error::DirectBookingRefused,
         },
         client if client.is_client_error() => Error::DirectBookingRefused,

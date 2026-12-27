@@ -7,7 +7,7 @@ use axum::response::Response;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{BookingLinks, Error, Purpose, Quotes, Stay};
+use super::{BookingLinks, Error, HostRules, Purpose, Quotes, Stay};
 use crate::bookings;
 use crate::listings::parse_date;
 use crate::third_party_integrations::pms::Guests;
@@ -50,6 +50,10 @@ fn refuses_the_guest(refusal: &bookings::Error) -> bool {
     )
 }
 
+fn cannot_be_booked(error: &Error, code: &str) -> Response {
+    web::error_with_code(StatusCode::UNPROCESSABLE_ENTITY, &error.to_string(), code)
+}
+
 pub(super) fn failed(error: Error) -> Response {
     let error = match error {
         Error::Screening(refusal) if refuses_the_guest(&refusal) => {
@@ -61,10 +65,18 @@ pub(super) fn failed(error: Error) -> Response {
         Error::InvalidStay(_) => StatusCode::BAD_REQUEST,
         Error::ListingNotFound => StatusCode::NOT_FOUND,
         Error::DatesUnavailable => StatusCode::CONFLICT,
-        Error::OwnListing
-        | Error::ListingPaused
-        | Error::BookingLinkMissing
-        | Error::DirectBookingUnavailable(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        Error::AgainstRule(rule) => {
+            return web::error_with_code(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &error.to_string(),
+                rule.code(),
+            );
+        }
+        Error::OwnListing => return cannot_be_booked(&error, "own_place"),
+        Error::ListingPaused => return cannot_be_booked(&error, "listing_paused"),
+        Error::BookingLinkMissing | Error::DirectBookingUnavailable(_) => {
+            return cannot_be_booked(&error, "host_checkout_off");
+        }
         Error::ProviderBusy => StatusCode::SERVICE_UNAVAILABLE,
         Error::ProviderFailed(_) => {
             tracing::warn!(%error, "Checkout quote");
@@ -160,6 +172,19 @@ pub async fn open_booking_link(
     };
     match links.open(asked.guest_id, asked.stay).await {
         Ok(page) => web::json(StatusCode::OK, &page),
+        Err(error) => failed(error),
+    }
+}
+
+pub async fn stay_rules(
+    State(rules): State<Arc<dyn HostRules>>,
+    Path(listing_id): Path<String>,
+) -> Response {
+    let Ok(listing_id) = Uuid::parse_str(&listing_id) else {
+        return failed(Error::ListingNotFound);
+    };
+    match rules.rules(listing_id).await {
+        Ok(rules) => web::json(StatusCode::OK, &rules),
         Err(error) => failed(error),
     }
 }

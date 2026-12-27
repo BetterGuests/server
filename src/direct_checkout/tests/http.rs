@@ -41,6 +41,10 @@ fn priced() -> Result<CheckoutQuote, Error> {
                 amount_cents: -4000,
             },
         ],
+        nights: vec![NightPrice {
+            date: date(1, 10),
+            amount_cents: 26460,
+        }],
         total_cents: 75380,
     })
 }
@@ -95,6 +99,7 @@ async fn a_signed_in_guest_gets_the_price_lines_the_app_expects() {
                 {"kind": "stay", "label": "3 nights", "amount_cents": 79380},
                 {"kind": "discount", "label": "Weekly", "amount_cents": -4000}
             ],
+            "nights": [{"date": "2027-01-10", "amount_cents": 26460}],
             "total_cents": 75380
         })
     );
@@ -231,66 +236,95 @@ async fn malformed_requests_are_refused_before_any_quote() {
 #[tokio::test]
 async fn each_refusal_keeps_its_status_and_never_shows_provider_text() {
     type Refusal = fn() -> Error;
-    let cases: [(Refusal, u16, &str); 11] = [
+    let cases: [(Refusal, u16, &str, &str); 14] = [
         (
             || Error::InvalidStay("at least one adult must be staying".to_owned()),
             400,
             "at least one adult must be staying",
+            "",
         ),
-        (|| Error::ListingNotFound, 404, "listing not found"),
+        (|| Error::ListingNotFound, 404, "listing not found", ""),
         (
             || Error::DatesUnavailable,
             409,
             "those dates are no longer available",
+            "",
         ),
         (
             || Error::DirectBookingUnavailable(pms::Error::SignInExpired),
             422,
             "this place cannot take direct bookings right now",
+            "host_checkout_off",
         ),
         (
             || Error::DirectBookingUnavailable(pms::Error::DirectBookingRefused),
             422,
             "this place cannot take direct bookings right now",
+            "host_checkout_off",
         ),
         (
             || Error::OwnListing,
             422,
             "this is your own place, so block the dates instead of booking them",
+            "own_place",
         ),
         (
             || Error::ListingPaused,
             422,
             "this listing is not taking bookings right now",
+            "listing_paused",
         ),
         (
             || Error::ProviderBusy,
             503,
             "the booking system is busy, try again in a few minutes",
+            "",
         ),
         (
             || Error::ProviderFailed(pms::Error::ProviderFailed(": status 500 secret".to_owned())),
             502,
             "we could not get the price, try again",
+            "",
         ),
         (
             || Error::Other(pms::Error::Other("database down".into())),
             500,
             "could not get the price",
+            "",
         ),
         (
             || Error::Database("look up listing", sqlx::Error::PoolTimedOut),
             500,
             "could not get the price",
+            "",
+        ),
+        (
+            || Error::AgainstRule(StayRule::TooShort(Some(4))),
+            422,
+            "a stay from that day needs at least 4 nights",
+            "stay_too_short",
+        ),
+        (
+            || Error::AgainstRule(StayRule::NoArrivals),
+            422,
+            "guests cannot check in on that day",
+            "no_check_in",
+        ),
+        (
+            || Error::AgainstRule(StayRule::Closed),
+            422,
+            "the host has closed those dates",
+            "dates_closed",
         ),
     ];
-    for (refusal, status, message) in cases {
+    for (refusal, status, message, code) in cases {
+        let body = if code.is_empty() {
+            format!("{{\"error\":\"{message}\"}}\n")
+        } else {
+            format!("{{\"code\":\"{code}\",\"error\":\"{message}\"}}\n")
+        };
         let answered = read(failed(refusal())).await;
-        assert_eq!(
-            answered,
-            (status, format!("{{\"error\":\"{message}\"}}\n")),
-            "{message}"
-        );
+        assert_eq!(answered, (status, body), "{message}");
     }
 }
 

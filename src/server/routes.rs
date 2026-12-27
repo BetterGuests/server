@@ -80,6 +80,7 @@ pub struct RouteDeps {
     pub bookings: Option<Arc<BookingApi>>,
     pub direct_checkout: Option<Arc<dyn direct_checkout::Quotes>>,
     pub booking_links: Option<Arc<dyn direct_checkout::BookingLinks>>,
+    pub host_rules: Option<Arc<dyn direct_checkout::HostRules>>,
     pub verification: Option<Arc<VerificationHttp>>,
     pub identity: Option<Arc<identity_proxy::HttpHandler>>,
     pub trust: Option<Arc<trust::Service>>,
@@ -136,6 +137,7 @@ impl RouteDeps {
             bookings: None,
             direct_checkout: None,
             booking_links: None,
+            host_rules: None,
             verification: None,
             identity: None,
             trust: None,
@@ -368,6 +370,12 @@ fn mount_public(deps: &RouteDeps, mux: &mut Mux) {
         mux.handle(
             "GET /api/v1/listings/{listing_id}/booked-dates",
             call(availability::list_booked_dates, &deps.availability),
+        );
+    }
+    if deps.host_rules.is_some() {
+        mux.handle(
+            "GET /api/v1/listings/{listing_id}/stay-rules",
+            call(direct_checkout::stay_rules, &deps.host_rules),
         );
     }
     if deps.realtime.is_some() {

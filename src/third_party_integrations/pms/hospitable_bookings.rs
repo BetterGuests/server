@@ -12,6 +12,7 @@ use super::client::{
     FlexibleId, FlexibleNumber, Payload, asking_for_json, decode_payload, detail_address, failed,
     read_limited, send_waiting_out_short_limits, within,
 };
+use super::hospitable_calendar::answer_for_logs;
 use super::text::form_encode;
 use super::{Error, GuestDetails, HospitableSource, HostTokens, PropertyLinks, ProviderName};
 
@@ -285,7 +286,15 @@ impl HospitableBookings {
             .map(|linked| linked.property_id))
     }
 
-    async fn read<T: Payload>(&self, host_id: Uuid, address: &str) -> Result<Option<T>, Error> {
+    pub(super) fn address(&self) -> &str {
+        &self.source.address
+    }
+
+    pub(super) async fn read<T: Payload>(
+        &self,
+        host_id: Uuid,
+        address: &str,
+    ) -> Result<Option<T>, Error> {
         let deadline = Instant::now() + READ_DEADLINE;
         let provider = ProviderName::HOSPITABLE;
         let token = self
@@ -304,6 +313,14 @@ impl HospitableBookings {
                 .await?;
         }
         let (status, body) = reply;
+        if status != StatusCode::OK && status != StatusCode::NOT_FOUND {
+            tracing::warn!(
+                host = %host_id,
+                status = status.as_u16(),
+                answer = answer_for_logs(&body, &GuestDetails::default()),
+                "Hospitable refused a read"
+            );
+        }
         match status {
             StatusCode::OK => decode_payload(&body)
                 .map(Some)

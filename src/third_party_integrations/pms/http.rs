@@ -133,7 +133,7 @@ fn status_for(error: &Error) -> (StatusCode, Option<String>) {
         Error::SignInExpired | Error::CredentialsRefused | Error::DirectBookingRefused => {
             StatusCode::UNPROCESSABLE_ENTITY
         }
-        Error::DatesUnavailable => StatusCode::CONFLICT,
+        Error::DatesUnavailable | Error::AgainstRule(_) => StatusCode::CONFLICT,
         Error::ProviderBusy => StatusCode::SERVICE_UNAVAILABLE,
         Error::ProviderFailed(_) => StatusCode::BAD_GATEWAY,
         Error::Context(..) | Error::Other(_) => {

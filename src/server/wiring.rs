@@ -25,7 +25,10 @@ use crate::calendars::{self, CalendarService, PostgresCalendarStore};
 use crate::cancellations::{CancellationService, PostgresCancellationStore};
 use crate::compliance::{ComplianceService, PostgresComplianceStore};
 use crate::destinations::{self, DestinationService, PostgresDestinationStore};
-use crate::direct_checkout::{self, BookingLinkService, CheckoutService, PostgresCheckoutStore};
+use crate::direct_checkout::{
+    self, BookingLinkService, CheckoutService, HostCalendars, HostRulesService,
+    PostgresCheckoutStore,
+};
 use crate::email::{self, ResendClient};
 use crate::feedback::{FeedbackService, PostgresFeedbackStore};
 use crate::guest_payments;
@@ -281,11 +284,14 @@ fn direct_checkout(
     pool: &PgPool,
     systems: &PropertySystems,
     links: Arc<pms::PostgresConnectionStore>,
+    calendars: Arc<HostCalendars>,
     contacts: AccountContacts,
     screening: Arc<BookingService>,
 ) -> Option<Arc<CheckoutService>> {
     let Some(quoter) = systems.hospitable_quotes.clone() else {
-        tracing::warn!("Hospitable checkout is off: HOSPITABLE_CLIENT_ID is not set");
+        tracing::warn!(
+            "Hospitable checkout is off: neither HOSPITABLE_CLIENT_ID nor PMS_TOKEN_KEY is set"
+        );
         return None;
     };
     Some(Arc::new(
@@ -296,7 +302,8 @@ fn direct_checkout(
             Arc::new(PostgresCheckoutStore::new(pool.clone())),
             screening,
         )
-        .with_contacts(Arc::new(contacts)),
+        .with_contacts(Arc::new(contacts))
+        .with_calendars(calendars),
     ))
 }
 
@@ -667,14 +674,26 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         booking_service = booking_service.with_booking_system(sends.clone());
     }
     let booking_service = Arc::new(booking_service);
-    let booking_links = Arc::new(BookingLinkService::new(
-        Arc::new(PostgresCheckoutStore::new(pool.clone())),
-        booking_service.clone(),
+    let host_calendars = Arc::new(HostCalendars::new(
+        pms_connections.clone(),
+        pms::HospitableBookings::new(
+            Arc::new(pms::HospitableSource::new("", "")),
+            property_systems.host_tokens.clone(),
+            pms_connections.clone(),
+        ),
     ));
+    let booking_links = Arc::new(
+        BookingLinkService::new(
+            Arc::new(PostgresCheckoutStore::new(pool.clone())),
+            booking_service.clone(),
+        )
+        .with_calendars(host_calendars.clone()),
+    );
     let direct_checkout = direct_checkout(
         pool,
         &property_systems,
         pms_connections,
+        host_calendars.clone(),
         AccountContacts {
             accounts: account_store.clone(),
             clerk: clerk.clone(),
@@ -790,9 +809,14 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     deps.waitlist = Some(Arc::new(WaitlistService::new(Arc::new(
         PostgresWaitlistStore::new(pool.clone()),
     ))));
-    deps.availability = Some(Arc::new(AvailabilityService::new(Arc::new(
+    let availability = Arc::new(AvailabilityService::new(Arc::new(
         PostgresAvailabilityStore::new(pool.clone()),
-    ))));
+    )));
+    deps.host_rules = Some(Arc::new(HostRulesService::new(
+        availability.clone(),
+        host_calendars,
+    )));
+    deps.availability = Some(availability);
     deps.pricing = Some(Arc::new(pricing));
     deps.host_discounts = Some(guest_discounts);
     deps.stays = Some(stay_service);
