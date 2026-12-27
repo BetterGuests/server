@@ -85,8 +85,6 @@ pub struct CheckoutQuote {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub nights: Vec<NightPrice>,
     pub total_cents: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub booking_email: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

@@ -46,7 +46,6 @@ fn priced() -> Result<CheckoutQuote, Error> {
             amount_cents: 26460,
         }],
         total_cents: 75380,
-        booking_email: None,
     })
 }
 

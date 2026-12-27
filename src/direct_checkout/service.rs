@@ -99,16 +99,13 @@ impl CheckoutService {
         if let Some(days) = &calendar {
             follow_the_calendar(stay.listing_id, days, stay.starts_on, stay.ends_on)?;
         }
-        let mut booking_email = None;
         if purpose == Purpose::Reserve
             && let Some(emails) = &self.booking_emails
-        {
-            booking_email = emails
+            && let Some(address) = emails
                 .address_for(guest_id, linked.host_id, &stay, &guest.email)
-                .await;
-            if let Some(address) = &booking_email {
-                guest.email.clone_from(address);
-            }
+                .await
+        {
+            guest.email = address;
         }
         let request = QuoteRequest {
             property_id: linked.property_id,
@@ -138,7 +135,6 @@ impl CheckoutService {
             quote,
             (stay.ends_on - stay.starts_on).num_days(),
             nights,
-            booking_email,
         ))
     }
 
@@ -357,12 +353,7 @@ fn matching_nights(stay_cents: i64, nights: Vec<(NaiveDate, i64)>) -> Vec<NightP
         .collect()
 }
 
-fn checkout_quote(
-    quote: StayQuote,
-    nights: i64,
-    nightly: Vec<(NaiveDate, i64)>,
-    booking_email: Option<String>,
-) -> CheckoutQuote {
+fn checkout_quote(quote: StayQuote, nights: i64, nightly: Vec<(NaiveDate, i64)>) -> CheckoutQuote {
     let nightly = matching_nights(quote.stay_cents, nightly);
     let charged = |kind: LineKind| {
         move |charge: pms::Charge| Line {
@@ -389,7 +380,6 @@ fn checkout_quote(
         lines,
         nights: nightly,
         total_cents: quote.total_cents,
-        booking_email,
     }
 }
 
