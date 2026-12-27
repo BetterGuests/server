@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
+use chrono::NaiveDate;
 use reqwest::StatusCode;
-use reqwest::header::CONTENT_TYPE;
+use reqwest::header::{ACCEPT, CONTENT_TYPE};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use tokio::time::Instant;
@@ -11,7 +12,8 @@ use url::Url;
 
 use super::client::{
     FlexibleId, FlexibleNumber, Payload, complete_each, detail_address, failed, fetch_token,
-    get_json, go_order, new_api_client, post_json, sensible_nightly_cents,
+    get_json, go_order, new_api_client, post_json, sensible_nightly_cents, transport_failed,
+    within,
 };
 use super::countries::country_code;
 use super::property_types::property_type_named;
@@ -227,6 +229,38 @@ impl HospitableSource {
     pub fn with_auth_url(mut self, address: impl Into<String>) -> Self {
         self.auth_address = address.into();
         self
+    }
+
+    pub async fn raw_reservations(
+        &self,
+        access_token: &str,
+        property_id: &str,
+        arrival: NaiveDate,
+        code: &str,
+        deadline: Instant,
+    ) -> Result<(u16, Value), Error> {
+        let arrival = arrival.to_string();
+        let query = form_encode(&[
+            ("properties[]", property_id),
+            ("start_date", &arrival),
+            ("end_date", &arrival),
+            ("date_query", "checkin"),
+            ("platform_id", code),
+            ("include", "guest,financials"),
+            ("per_page", "100"),
+        ]);
+        let request = self
+            .client
+            .get(format!("{}/v2/reservations?{query}", self.address))
+            .header(ACCEPT, "application/json")
+            .bearer_auth(access_token);
+        within(deadline, async {
+            let response = request.send().await.map_err(transport_failed)?;
+            let status = response.status().as_u16();
+            let body = response.bytes().await.map_err(transport_failed)?;
+            Ok((status, serde_json::from_slice(&body).unwrap_or(Value::Null)))
+        })
+        .await
     }
 
     async fn token(

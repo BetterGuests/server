@@ -553,3 +553,22 @@ async fn a_sign_in_that_cannot_be_kept_still_lets_the_host_import() {
     );
     assert!(setup.vault.row(setup.host).is_none());
 }
+
+#[tokio::test]
+async fn reading_the_kept_token_never_renews_it() {
+    let mut setup = Setup::signed_in().await;
+    let kept = async |setup: &Setup| {
+        setup
+            .service
+            .kept_access_token(setup.host, &ProviderName::HOSPITABLE, soon())
+            .await
+            .unwrap()
+    };
+    assert_eq!(kept(&setup).await.as_deref(), Some("access-abc"));
+
+    setup.later(TimeDelta::hours(13));
+
+    assert_eq!(kept(&setup).await, None);
+    assert!(setup.authorizer.refreshed_with().is_empty());
+    assert_eq!(setup.vault.row(setup.host).unwrap().generation, 1);
+}

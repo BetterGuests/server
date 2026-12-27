@@ -556,3 +556,44 @@ async fn a_refusal_without_guest_details_or_of_another_kind_is_not_retried() {
         assert_eq!(sent_guest_details(&log), [true], "{status}");
     }
 }
+
+#[tokio::test]
+async fn reading_a_booking_is_one_get_that_keeps_empty_fields_and_the_status() {
+    let body = json!({"data": [{"platform_id": "HOST-TEST01", "guest": {"email": null}}]});
+    let (source, log) = standing_in(StatusCode::OK, body.to_string()).await;
+    let arrival = NaiveDate::from_ymd_opt(2027, 1, 10).unwrap();
+
+    let read = source
+        .raw_reservations("host-token", PROPERTY, arrival, "HOST-TEST01", soon())
+        .await
+        .unwrap();
+
+    assert_eq!(read, (200, body));
+    let seen = log.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].method, "GET");
+    assert_eq!(seen[0].path, "/v2/reservations");
+    assert_eq!(seen[0].header("authorization"), "Bearer host-token");
+    let asked: Vec<(String, String)> = url::form_urlencoded::parse(seen[0].query.as_bytes())
+        .into_owned()
+        .collect();
+    for (name, value) in [
+        ("properties[]", PROPERTY),
+        ("start_date", "2027-01-10"),
+        ("end_date", "2027-01-10"),
+        ("platform_id", "HOST-TEST01"),
+        ("include", "guest,financials"),
+    ] {
+        assert!(
+            asked.contains(&(name.to_owned(), value.to_owned())),
+            "{name}"
+        );
+    }
+
+    let (refusing, _) = standing_in(StatusCode::FORBIDDEN, "no".to_owned()).await;
+    let refused = refusing
+        .raw_reservations("host-token", PROPERTY, arrival, "HOST-TEST01", soon())
+        .await
+        .unwrap();
+    assert_eq!(refused, (403, Value::Null));
+}

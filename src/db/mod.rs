@@ -31,7 +31,20 @@ pub enum OpenError {
 }
 
 pub async fn open(config: &Config) -> Result<PgPool, OpenError> {
+    let options = config.url.parse().map_err(OpenError::InvalidUrl)?;
+    open_with(config, options).await
+}
+
+pub async fn open_read_only(config: &Config) -> Result<PgPool, OpenError> {
     let options: PgConnectOptions = config.url.parse().map_err(OpenError::InvalidUrl)?;
+    open_with(
+        config,
+        options.options([("default_transaction_read_only", "on")]),
+    )
+    .await
+}
+
+async fn open_with(config: &Config, options: PgConnectOptions) -> Result<PgPool, OpenError> {
     let options = options
         .application_name(&config.application_name)
         .log_statements(tracing::log::LevelFilter::Off)
