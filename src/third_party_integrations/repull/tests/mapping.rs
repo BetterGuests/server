@@ -175,6 +175,67 @@ async fn a_booking_is_read_with_either_name_for_its_place() {
 }
 
 #[tokio::test]
+async fn the_cleaning_fee_is_read_or_left_unknown_but_never_guessed() {
+    let line = |name: &str, kind: &str, amount: Value| json!({ "name": name, "type": kind, "amount": amount });
+    let guest = |fees: Value| json!({ "guest": { "fees": fees } });
+    let pet = line("Pet fee", "pet", json!(20));
+    for (money, cleaning, listed) in [
+        (
+            guest(json!([line("Cleaning Fee", "cleaning", json!(150))])),
+            Some(15_000),
+            false,
+        ),
+        (
+            guest(json!([line("Turnover", "cleaning", json!("150.55")), pet])),
+            Some(15_055),
+            false,
+        ),
+        (
+            guest(json!([line("Housekeeping", "custom", json!(90)), pet])),
+            Some(9_000),
+            false,
+        ),
+        (
+            json!({ "breakdown": { "cleaningFee": 150 } }),
+            Some(15_000),
+            false,
+        ),
+        (guest(json!([pet])), None, true),
+        (
+            guest(json!([line("Cleaning Fee", "cleaning", Value::Null), pet])),
+            None,
+            false,
+        ),
+        (guest(json!([])), None, false),
+        (guest(json!([{ "name": 7, "type": [] }])), None, false),
+        (json!({ "guest": "none", "breakdown": 4 }), None, false),
+        (json!({}), None, false),
+    ] {
+        let mut financials = money;
+        financials["totalPrice"] = json!(1_076.10);
+        let fake = FakeRepull::start().await;
+        fake.world().plans.push_back(answers(
+            200,
+            json!({
+                "id": "215708",
+                "listingId": "4118",
+                "checkIn": "2027-02-01",
+                "checkOut": "2027-02-08",
+                "status": "confirmed",
+                "financials": financials
+            }),
+        ));
+        let read = client_of(&fake).reservation(215_708).await.unwrap();
+        assert_eq!(read.total_cents, Some(107_610), "{financials}");
+        assert_eq!(
+            (read.cleaning_cents, read.fees_listed),
+            (cleaning, listed),
+            "{financials}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_place_connected_to_a_channel_shows_it_before_anything_is_published() {
     let fake = FakeRepull::start().await;
     let rows = json!({ "data": [

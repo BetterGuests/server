@@ -4,7 +4,10 @@ use sqlx::query::QueryScalar;
 use sqlx::{PgPool, Postgres, Row};
 use uuid::Uuid;
 
-use super::{Claimed, Dispute, Error, Match, Overview, SentBooking, SiteBooking, State};
+use super::{
+    Claimed, Dispute, Error, Kept, Match, Overview, SentBooking, SiteBooking, State, TeamView,
+    UnclearBooking,
+};
 use crate::third_party_integrations::repull::our_code;
 use crate::{db, fees};
 
@@ -18,13 +21,31 @@ fn failed(action: &'static str) -> impl FnOnce(sqlx::Error) -> Error {
     move |source| Error::Database { action, source }
 }
 
+fn expected_fee(total_cents: Option<i64>, cleaning_cents: Option<i64>) -> Option<i64> {
+    Some(fees::host_booking_fee(total_cents? - cleaning_cents?))
+}
+
+fn unclear(row: &PgRow) -> Result<UnclearBooking, sqlx::Error> {
+    Ok(UnclearBooking {
+        id: row.try_get("unclear_id")?,
+        listing_id: row.try_get("unclear_listing")?,
+        listing_title: row.try_get("listing_title")?,
+        starts_on: row.try_get("stay_from")?,
+        ends_on: row.try_get("stay_to")?,
+        confirmation_code: row.try_get("code")?,
+        pms_reservation_id: row.try_get("pms_number")?,
+        total_cents: row.try_get("stay_total")?,
+        own: row.try_get("own")?,
+    })
+}
+
 fn site_booking(row: &PgRow) -> Result<SiteBooking, sqlx::Error> {
     let status: String = row.try_get(5)?;
     let total_cents: Option<i64> = row.try_get(6)?;
     let charged: Option<i64> = row.try_get(7)?;
-    let expected = total_cents
-        .filter(|_| status == "asked")
-        .map(fees::host_booking_fee);
+    let cleaning_cents: Option<i64> = row.try_get(18)?;
+    let expected = expected_fee(total_cents, cleaning_cents)
+        .filter(|_| ["asked", "booked"].contains(&status.as_str()));
     let (disputed, settled): (bool, bool) = (row.try_get(16)?, row.try_get(17)?);
     let dispute = match (disputed, settled, status.as_str()) {
         (false, ..) => None,
@@ -40,6 +61,7 @@ fn site_booking(row: &PgRow) -> Result<SiteBooking, sqlx::Error> {
         ends_on: row.try_get(4)?,
         status,
         total_cents,
+        cleaning_cents,
         fee_cents: charged.or(expected),
         fee_status: row.try_get(8)?,
         booked_at: row.try_get(9)?,
@@ -72,7 +94,6 @@ fn sent_booking(row: &PgRow) -> Result<SentBooking, sqlx::Error> {
 }
 
 fn dispute(row: &PgRow) -> Result<Dispute, sqlx::Error> {
-    let total_cents: Option<i64> = row.try_get("stay_total")?;
     Ok(Dispute {
         id: row.try_get("dispute_id")?,
         listing_id: row.try_get("dispute_listing")?,
@@ -85,8 +106,9 @@ fn dispute(row: &PgRow) -> Result<Dispute, sqlx::Error> {
         host_agreed: row.try_get("host_agreed")?,
         confirmation_code: row.try_get("code")?,
         pms_reservation_id: row.try_get("pms_number")?,
-        total_cents,
-        fee_cents: total_cents.map(fees::host_booking_fee),
+        total_cents: row.try_get("stay_total")?,
+        cleaning_cents: row.try_get("stay_cleaning")?,
+        fee_cents: row.try_get("fee")?,
         disputed_at: row.try_get("asked_at")?,
         reason: row.try_get("reason")?,
         own: row.try_get("own")?,
@@ -141,15 +163,17 @@ impl PostgresStore {
         id: Uuid,
         found: &Match,
         made_at: Option<DateTime<Utc>>,
-    ) -> Result<Option<(State, Option<i64>)>, Error> {
+    ) -> Result<Option<Kept>, Error> {
         let there = &found.reservation;
-        let row: Option<(String, Option<i64>)> = sqlx::query_as(
-            "SELECT new_status, kept_total
-             FROM app.match_site_booking($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+        let row: Option<(String, Option<i64>, Option<i64>)> = sqlx::query_as(
+            "SELECT new_status, kept_total, kept_cleaning
+             FROM app.match_site_booking($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
         )
         .bind(id)
         .bind(there.id)
         .bind(there.total_cents.filter(|cents| *cents > 0))
+        .bind(there.cleaning_cents.filter(|cents| *cents >= 0))
+        .bind(there.fees_listed)
         .bind(found.by.as_str())
         .bind(found.sure)
         .bind(there.confirmation_code.as_deref())
@@ -160,7 +184,11 @@ impl PostgresStore {
         .fetch_optional(&self.pool)
         .await
         .map_err(failed("record site booking"))?;
-        Ok(row.map(|(status, total)| (State::from_status(&status), total)))
+        Ok(row.map(|(status, total_cents, cleaning_cents)| Kept {
+            state: State::from_status(&status),
+            total_cents,
+            cleaning_cents,
+        }))
     }
 
     pub async fn end(&self, id: Uuid) -> Result<(), Error> {
@@ -186,7 +214,8 @@ impl PostgresStore {
                         coalesce(s.stay_ends, s.ends_on), s.status, s.total_cents,
                         c.amount_cents::bigint, c.status, s.booked_at, s.first_opened_at, s.reserved_at,
                         s.matched_by, s.answered_at IS NOT NULL AND s.booked_at IS NOT NULL, s.confirmation_code,
-                        s.pms_reservation_id, s.disputed_at IS NOT NULL, s.dispute_settled_at IS NOT NULL
+                        s.pms_reservation_id, s.disputed_at IS NOT NULL, s.dispute_settled_at IS NOT NULL,
+                        s.cleaning_cents
                  FROM app.site_bookings s
                  JOIN app.listings l ON l.id = s.listing_id
                  LEFT JOIN app.host_fee_charges c ON c.booking_id = s.id
@@ -247,6 +276,19 @@ impl PostgresStore {
             .await
     }
 
+    pub async fn set_cleaning(
+        &self,
+        admin_id: Uuid,
+        id: Uuid,
+        cleaning_cents: i64,
+    ) -> Result<(), Error> {
+        let query = sqlx::query_scalar("SELECT app.set_site_booking_cleaning($1, $2)")
+            .bind(id)
+            .bind(cleaning_cents);
+        self.change(admin_id, "add the cleaning fee of a site booking", query)
+            .await
+    }
+
     async fn change(
         &self,
         account_id: Uuid,
@@ -268,7 +310,7 @@ impl PostgresStore {
         }
     }
 
-    pub async fn disputes(&self, admin_id: Uuid) -> Result<Vec<Dispute>, Error> {
+    pub async fn for_the_team(&self, admin_id: Uuid) -> Result<TeamView, Error> {
         async {
             let mut tx = db::user_tx(&self.pool, admin_id).await?;
             let admin: bool = sqlx::query_scalar("SELECT app.is_admin()")
@@ -284,8 +326,19 @@ impl PostgresStore {
                 .iter()
                 .map(dispute)
                 .collect::<Result<Vec<_>, sqlx::Error>>()?;
+            let without_cleaning =
+                sqlx::query("SELECT * FROM app.site_bookings_without_cleaning($1)")
+                    .bind(MOST_LISTED)
+                    .fetch_all(&mut *tx)
+                    .await?
+                    .iter()
+                    .map(unclear)
+                    .collect::<Result<Vec<_>, sqlx::Error>>()?;
             tx.commit().await?;
-            Ok(Some(disputes))
+            Ok(Some(TeamView {
+                disputes,
+                without_cleaning,
+            }))
         }
         .await
         .map_err(failed("list site booking disputes"))?

@@ -89,7 +89,13 @@ impl CheckoutService {
             .await
             .map_err(|error| refused(stay.listing_id, linked.host_id, error))?;
         if purpose == Purpose::Reserve {
-            remember_visit(self.listings.as_ref(), guest_id, &stay).await;
+            remember_visit(
+                self.listings.as_ref(),
+                guest_id,
+                &stay,
+                quote.cleaning_cents(),
+            )
+            .await;
         }
         Ok(checkout_quote(
             quote,
@@ -219,8 +225,16 @@ pub(super) async fn clear_guest(
     Ok(())
 }
 
-pub(super) async fn remember_visit(listings: &dyn Listings, guest_id: Uuid, stay: &Stay) {
-    if let Err(error) = listings.record_visit(guest_id, stay).await {
+pub(super) async fn remember_visit(
+    listings: &dyn Listings,
+    guest_id: Uuid,
+    stay: &Stay,
+    quoted_cleaning_cents: Option<i64>,
+) {
+    if let Err(error) = listings
+        .record_visit(guest_id, stay, quoted_cleaning_cents)
+        .await
+    {
         tracing::error!(listing_id = %stay.listing_id, %error, "A guest was sent to a host's site without being tracked");
     }
 }

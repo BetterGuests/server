@@ -139,6 +139,7 @@ pub struct World {
     pub places: BTreeMap<i64, FakePlace>,
     pub reservations: BTreeMap<i64, FakeReservation>,
     pub reservation_dollars: BTreeMap<i64, f64>,
+    pub reservation_fees: BTreeMap<i64, Value>,
     pub reservation_details: BTreeMap<i64, Value>,
     pub kept_answers: HashMap<String, (String, Value, Answer)>,
     pub connections: Vec<FakeConnection>,
@@ -163,6 +164,7 @@ impl Default for World {
             places: BTreeMap::new(),
             reservations: BTreeMap::new(),
             reservation_dollars: BTreeMap::new(),
+            reservation_fees: BTreeMap::new(),
             reservation_details: BTreeMap::new(),
             kept_answers: HashMap::new(),
             connections: Vec::new(),
@@ -714,6 +716,9 @@ impl World {
         let mut shown = reservation.shown(id);
         if let Some(dollars) = self.reservation_dollars.get(&id) {
             shown["financials"]["totalPrice"] = json!(dollars);
+        }
+        if let Some(fees) = self.reservation_fees.get(&id) {
+            shown["financials"]["guest"] = json!({ "fees": fees });
         }
         if let Some(details) = self.reservation_details.get(&id).and_then(Value::as_object) {
             for (name, detail) in details {

@@ -147,7 +147,7 @@ struct ListingsStub {
     visits: Visits,
 }
 
-type Visits = Arc<Mutex<Vec<(Uuid, Stay)>>>;
+type Visits = Arc<Mutex<Vec<(Uuid, Stay, Option<i64>)>>>;
 
 #[async_trait]
 impl Listings for ListingsStub {
@@ -159,8 +159,16 @@ impl Listings for ListingsStub {
         Ok(self.dates_taken)
     }
 
-    async fn record_visit(&self, guest_id: Uuid, stay: &Stay) -> Result<(), Error> {
-        self.visits.lock().unwrap().push((guest_id, *stay));
+    async fn record_visit(
+        &self,
+        guest_id: Uuid,
+        stay: &Stay,
+        quoted_cleaning_cents: Option<i64>,
+    ) -> Result<(), Error> {
+        self.visits
+            .lock()
+            .unwrap()
+            .push((guest_id, *stay, quoted_cleaning_cents));
         Ok(())
     }
 }

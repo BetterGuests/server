@@ -78,14 +78,20 @@ impl Listings for PostgresCheckoutStore {
         Ok(taken)
     }
 
-    async fn record_visit(&self, guest_id: Uuid, stay: &Stay) -> Result<(), Error> {
+    async fn record_visit(
+        &self,
+        guest_id: Uuid,
+        stay: &Stay,
+        quoted_cleaning_cents: Option<i64>,
+    ) -> Result<(), Error> {
         let mut tx = db::user_tx(&self.pool, guest_id)
             .await
             .map_err(failed("begin transaction"))?;
-        sqlx::query("SELECT app.open_site_booking($1, $2, $3)")
+        sqlx::query("SELECT app.open_site_booking($1, $2, $3, $4)")
             .bind(stay.listing_id)
             .bind(stay.starts_on)
             .bind(stay.ends_on)
+            .bind(quoted_cleaning_cents)
             .execute(&mut *tx)
             .await
             .map_err(failed("record visit to host site"))?;

@@ -1084,6 +1084,10 @@ fn mount_team(deps: &RouteDeps, api: &mut Mux) {
         call(site_bookings::settle_dispute, &deps.site_bookings),
     );
     api.handle(
+        "POST /api/v1/admin/site-bookings/{site_booking_id}/cleaning",
+        call(site_bookings::set_cleaning, &deps.site_bookings),
+    );
+    api.handle(
         "POST /api/v1/admin/bookings/{booking_id}/cancellation",
         call(cancellations::team_cancel, cancellations),
     );
