@@ -1,4 +1,5 @@
 mod booking_link;
+mod host_calendar;
 mod http;
 mod service;
 mod stay_link;
@@ -11,10 +12,11 @@ use uuid::Uuid;
 
 use crate::bookings::{self, BookingService};
 use crate::stays;
-use crate::third_party_integrations::pms::{self, GuestDetails, Guests};
+use crate::third_party_integrations::pms::{self, GuestDetails, Guests, StayRule};
 
 pub use booking_link::BookingLinkService;
-pub use http::{checkout_quote, open_booking_link};
+pub use host_calendar::{HostCalendars, HostRulesService, NightWord};
+pub use http::{checkout_quote, open_booking_link, stay_rules};
 pub use service::CheckoutService;
 pub use stay_link::fills_dates;
 pub use store::PostgresCheckoutStore;
@@ -52,11 +54,36 @@ pub struct Line {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NightPrice {
+    pub date: NaiveDate,
+    pub amount_cents: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StayDay {
+    pub date: NaiveDate,
+    pub night: NightWord,
+    pub minimum_nights: i64,
+    pub arrivals: bool,
+    pub departures: bool,
+    pub price_cents: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct StayRules {
+    pub connected: bool,
+    pub currency: String,
+    pub days: Vec<StayDay>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CheckoutQuote {
     pub quote_id: String,
     pub booking_url: String,
     pub currency: String,
     pub lines: Vec<Line>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub nights: Vec<NightPrice>,
     pub total_cents: i64,
 }
 
@@ -88,6 +115,8 @@ pub enum Error {
     ListingPaused,
     #[error("those dates are no longer available")]
     DatesUnavailable,
+    #[error("{0}")]
+    AgainstRule(StayRule),
     #[error("this place cannot take direct bookings right now")]
     DirectBookingUnavailable(#[source] pms::Error),
     #[error("this place has no booking link yet")]
@@ -122,6 +151,7 @@ pub trait Listings: Send + Sync {
         guest_id: Uuid,
         stay: &Stay,
         quoted_cleaning_cents: Option<i64>,
+        sent_email: Option<&str>,
     ) -> Result<(), Error>;
 }
 
@@ -169,6 +199,11 @@ pub trait Quotes: Send + Sync {
 #[async_trait]
 pub trait BookingLinks: Send + Sync {
     async fn open(&self, guest_id: Uuid, stay: Stay) -> Result<BookingPage, Error>;
+}
+
+#[async_trait]
+pub trait HostRules: Send + Sync {
+    async fn rules(&self, listing_id: Uuid) -> Result<StayRules, Error>;
 }
 
 #[cfg(test)]

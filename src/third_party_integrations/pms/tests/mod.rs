@@ -3,6 +3,7 @@ mod quotes;
 mod service;
 mod signin;
 mod sources;
+mod sync;
 mod tokens;
 mod wiring;
 

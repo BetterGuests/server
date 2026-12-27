@@ -50,7 +50,6 @@ use crate::stays::{self, StayService};
 use crate::team_events::{self, TeamEventsService};
 use crate::test_skip::{self, Shortcuts};
 use crate::third_party_integrations::pms::{self, PmsApi};
-use crate::third_party_integrations::repull;
 use crate::trust;
 use crate::verification::{self, VerificationHttp};
 use crate::waitlist::{self, WaitlistService};
@@ -80,6 +79,7 @@ pub struct RouteDeps {
     pub bookings: Option<Arc<BookingApi>>,
     pub direct_checkout: Option<Arc<dyn direct_checkout::Quotes>>,
     pub booking_links: Option<Arc<dyn direct_checkout::BookingLinks>>,
+    pub host_rules: Option<Arc<dyn direct_checkout::HostRules>>,
     pub verification: Option<Arc<VerificationHttp>>,
     pub identity: Option<Arc<identity_proxy::HttpHandler>>,
     pub trust: Option<Arc<trust::Service>>,
@@ -114,9 +114,6 @@ pub struct RouteDeps {
     pub search_assist: Option<Arc<dyn search_assist::Interpreter>>,
     pub wishlists: Option<Arc<dyn wishlists::Shelf>>,
     pub airbnb_prices: Option<Arc<airbnb_prices::Service>>,
-    pub repull: Option<Arc<repull::Link>>,
-    pub repull_events: Option<Arc<repull::EventReceiver>>,
-    pub repull_connect: Option<Arc<repull::ConnectService>>,
 }
 
 impl RouteDeps {
@@ -136,6 +133,7 @@ impl RouteDeps {
             bookings: None,
             direct_checkout: None,
             booking_links: None,
+            host_rules: None,
             verification: None,
             identity: None,
             trust: None,
@@ -170,9 +168,6 @@ impl RouteDeps {
             search_assist: None,
             wishlists: None,
             airbnb_prices: None,
-            repull: None,
-            repull_events: None,
-            repull_connect: None,
         }
     }
 
@@ -235,7 +230,6 @@ pub fn tables(deps: &RouteDeps) -> Tables {
     mount_verification(deps, &mut public);
     mount_public(deps, &mut public);
     mount_stripe_events(deps, &mut public);
-    mount_repull_events(deps, &mut public);
     let signed_in = deps.authenticate.as_ref().map(|authenticate| {
         let api = authenticated_api(deps);
         public.handle(
@@ -370,6 +364,12 @@ fn mount_public(deps: &RouteDeps, mux: &mut Mux) {
             call(availability::list_booked_dates, &deps.availability),
         );
     }
+    if deps.host_rules.is_some() {
+        mux.handle(
+            "GET /api/v1/listings/{listing_id}/stay-rules",
+            call(direct_checkout::stay_rules, &deps.host_rules),
+        );
+    }
     if deps.realtime.is_some() {
         mux.handle(
             "GET /api/v1/realtime",
@@ -434,15 +434,6 @@ fn mount_stripe_events(deps: &RouteDeps, mux: &mut Mux) {
         mux.handle(
             "POST /webhooks/stripe",
             call(host_payouts::webhook, &deps.stripe_events),
-        );
-    }
-}
-
-fn mount_repull_events(deps: &RouteDeps, mux: &mut Mux) {
-    if deps.repull_events.is_some() {
-        mux.handle(
-            "POST /webhooks/repull",
-            call(repull::webhook, &deps.repull_events),
         );
     }
 }
@@ -684,27 +675,14 @@ fn mount_property_import(deps: &RouteDeps, api: &mut Mux) {
         "POST /api/v1/hosting/pms/import",
         per_account(PMS_IMPORT, deps.adult(call(pms::import_properties, pms))),
     );
-    let connect = &deps.repull_connect;
-    if connect.is_some() {
-        api.handle(
-            "GET /api/v1/hosting/pms/repull/providers",
-            call(repull::connect_providers, connect),
-        );
-        api.handle(
-            "POST /api/v1/hosting/pms/repull/start",
-            per_account(
-                PMS_SIGN_IN,
-                deps.adult(call(repull::start_connect, connect)),
-            ),
-        );
-        api.handle(
-            "POST /api/v1/hosting/pms/repull/finish",
-            per_account(
-                PMS_IMPORT,
-                deps.adult(call(repull::finish_connect, connect)),
-            ),
-        );
-    }
+    api.handle(
+        "POST /api/v1/hosting/pms/sync/preview",
+        per_account(PMS_PREVIEW, deps.adult(call(pms::sync_preview, pms))),
+    );
+    api.handle(
+        "POST /api/v1/hosting/pms/sync",
+        per_account(PMS_IMPORT, deps.adult(call(pms::sync_places, pms))),
+    );
     api.handle(
         "DELETE /api/v1/hosting/pms/tokens/{provider}",
         per_account(PMS_SIGN_IN, call(pms::forget_token, pms)),

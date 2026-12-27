@@ -2,20 +2,21 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Days, Utc};
+use chrono::{DateTime, Days, NaiveDate, Utc};
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use super::host_calendar::{HostCalendars, follow_the_calendar};
 use super::{
     CheckoutListing, CheckoutQuote, Error, GuestContacts, GuestScreening, Line, LineKind, Listings,
-    MAX_GUESTS_OF_ONE_KIND, Purpose, Quotes, Stay,
+    MAX_GUESTS_OF_ONE_KIND, NightPrice, Purpose, Quotes, Stay,
 };
 use crate::bookings::MAX_DAYS_AHEAD;
 use crate::pricing::DirectCheckout;
 use crate::stays::{self, Clock};
 use crate::third_party_integrations::pms::{
     self, GuestDetails, HostTokens, LinkedProperty, PropertyLinks, ProviderName, QuoteRequest,
-    Quoter, StayQuote,
+    Quoter, StayQuote, nightly_prices,
 };
 
 const QUOTE_DEADLINE: Duration = Duration::from_secs(20);
@@ -27,6 +28,7 @@ pub struct CheckoutService {
     listings: Arc<dyn Listings>,
     screening: Arc<dyn GuestScreening>,
     contacts: Option<Arc<dyn GuestContacts>>,
+    calendars: Option<Arc<HostCalendars>>,
     now: Clock,
 }
 
@@ -45,12 +47,18 @@ impl CheckoutService {
             listings,
             screening,
             contacts: None,
+            calendars: None,
             now: Arc::new(Utc::now),
         }
     }
 
     pub fn with_contacts(mut self, contacts: Arc<dyn GuestContacts>) -> Self {
         self.contacts = Some(contacts);
+        self
+    }
+
+    pub fn with_calendars(mut self, calendars: Arc<HostCalendars>) -> Self {
+        self.calendars = Some(calendars);
         self
     }
 
@@ -77,6 +85,13 @@ impl CheckoutService {
             Purpose::PriceView => GuestDetails::default(),
             Purpose::Reserve => self.cleared_to_reserve(guest_id, &stay).await?,
         };
+        let calendar = match &self.calendars {
+            Some(calendars) => calendars.days(stay.listing_id).await,
+            None => None,
+        };
+        if let Some(days) = &calendar {
+            follow_the_calendar(stay.listing_id, days, stay.starts_on, stay.ends_on)?;
+        }
         let request = QuoteRequest {
             property_id: linked.property_id,
             checkin: stay.starts_on,
@@ -94,12 +109,17 @@ impl CheckoutService {
                 guest_id,
                 &stay,
                 quote.cleaning_cents(),
+                Some(request.guest.email.as_str()).filter(|email| !email.is_empty()),
             )
             .await;
         }
+        let nights = calendar
+            .and_then(|days| nightly_prices(&days, stay.starts_on, stay.ends_on, &quote.currency))
+            .unwrap_or_default();
         Ok(checkout_quote(
             quote,
             (stay.ends_on - stay.starts_on).num_days(),
+            nights,
         ))
     }
 
@@ -230,9 +250,10 @@ pub(super) async fn remember_visit(
     guest_id: Uuid,
     stay: &Stay,
     quoted_cleaning_cents: Option<i64>,
+    sent_email: Option<&str>,
 ) {
     if let Err(error) = listings
-        .record_visit(guest_id, stay, quoted_cleaning_cents)
+        .record_visit(guest_id, stay, quoted_cleaning_cents, sent_email)
         .await
     {
         tracing::error!(listing_id = %stay.listing_id, %error, "A guest was sent to a host's site without being tracked");
@@ -272,6 +293,7 @@ fn validate(stay: &Stay) -> Result<(), Error> {
 fn refused(listing_id: Uuid, host_id: Uuid, error: pms::Error) -> Error {
     match error.kind() {
         pms::Error::DatesUnavailable => Error::DatesUnavailable,
+        pms::Error::AgainstRule(rule) => Error::AgainstRule(*rule),
         pms::Error::ProviderBusy => Error::ProviderBusy,
         pms::Error::ProviderFailed(_) => Error::ProviderFailed(error),
         pms::Error::SignInExpired
@@ -298,7 +320,26 @@ fn nights_label(nights: i64) -> String {
     }
 }
 
-fn checkout_quote(quote: StayQuote, nights: i64) -> CheckoutQuote {
+fn matching_nights(stay_cents: i64, nights: Vec<(NaiveDate, i64)>) -> Vec<NightPrice> {
+    let nights_cents: i64 = nights.iter().map(|(_, cents)| cents).sum();
+    if nights_cents != stay_cents {
+        if !nights.is_empty() {
+            tracing::info!(
+                nights_cents,
+                stay_cents,
+                "Hospitable's nightly prices do not add up to its quote"
+            );
+        }
+        return Vec::new();
+    }
+    nights
+        .into_iter()
+        .map(|(date, amount_cents)| NightPrice { date, amount_cents })
+        .collect()
+}
+
+fn checkout_quote(quote: StayQuote, nights: i64, nightly: Vec<(NaiveDate, i64)>) -> CheckoutQuote {
+    let nightly = matching_nights(quote.stay_cents, nightly);
     let charged = |kind: LineKind| {
         move |charge: pms::Charge| Line {
             kind,
@@ -322,6 +363,7 @@ fn checkout_quote(quote: StayQuote, nights: i64) -> CheckoutQuote {
         booking_url: quote.booking_url,
         currency: quote.currency,
         lines,
+        nights: nightly,
         total_cents: quote.total_cents,
     }
 }

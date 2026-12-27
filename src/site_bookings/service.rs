@@ -3,16 +3,13 @@ use std::time::Duration;
 
 use chrono::{DateTime, NaiveTime, TimeDelta, Utc};
 use tokio::time::MissedTickBehavior;
-use uuid::Uuid;
 
-use super::readers::{Place, Readers};
-use super::{
-    Claimed, Error, Match, MatchedBy, PostgresStore, Reservation, ReservationId, Standing, State,
-};
+use super::{Claimed, Error, KnownEmails, Match, MatchedBy, PostgresStore, State};
 use crate::direct_checkout::GuestContacts;
 use crate::host_billing;
-use crate::third_party_integrations::pms::{self, GuestDetails};
-use crate::third_party_integrations::repull;
+use crate::third_party_integrations::pms::{
+    self, GuestDetails, HospitableBookings, SiteReservationStatus,
+};
 
 const LOOK_FOR_WORK_EVERY: Duration = Duration::from_secs(60);
 const CURRENCY: &str = "usd";
@@ -20,7 +17,7 @@ const CLOCKS_MAY_DIFFER: TimeDelta = TimeDelta::minutes(5);
 
 pub struct Service {
     store: Arc<PostgresStore>,
-    pub(super) readers: Readers,
+    hospitable: HospitableBookings,
     contacts: Arc<dyn GuestContacts>,
     fees: Arc<host_billing::Service>,
 }
@@ -30,19 +27,22 @@ fn same(one: &str, other: &str) -> bool {
     !one.is_empty() && one == other
 }
 
-pub(super) fn matched_by(ours: &GuestDetails, theirs: &GuestDetails) -> Option<MatchedBy> {
-    if same(&ours.email, &theirs.email) {
+pub(super) fn matched_by(
+    ours: &GuestDetails,
+    known: &KnownEmails,
+    theirs: &GuestDetails,
+) -> Option<MatchedBy> {
+    let one_of = |emails: &[String]| emails.iter().any(|email| same(email, &theirs.email));
+    if same(&ours.email, &theirs.email) || one_of(&known.sent) {
         Some(MatchedBy::Email)
+    } else if one_of(&known.from_before) {
+        Some(MatchedBy::EmailFromBefore)
     } else if same(&ours.first_name, &theirs.first_name) && same(&ours.last_name, &theirs.last_name)
     {
         Some(MatchedBy::Name)
     } else {
         None
     }
-}
-
-fn made_at(reservation: &Reservation) -> Option<DateTime<Utc>> {
-    reservation.booked_at.or(reservation.first_seen_at)
 }
 
 pub(super) fn was_made_before(made: DateTime<Utc>, sent: DateTime<Utc>) -> bool {
@@ -53,44 +53,28 @@ pub(super) fn was_made_before(made: DateTime<Utc>, sent: DateTime<Utc>) -> bool 
     }
 }
 
-fn stops_every_look(error: &Error) -> bool {
+pub(super) fn trying_again_soon_is_no_use(error: &Error) -> bool {
     matches!(
         error,
-        Error::Database { .. }
-            | Error::PropertySystem(
-                repull::Error::RateLimited { .. }
-                    | repull::Error::KeyRefused
-                    | repull::Error::CallCapReached { .. }
-            )
-    )
-}
-
-fn trying_again_soon_is_no_use(error: &Error) -> bool {
-    match error {
-        Error::PropertySystem(error) => matches!(
-            error,
-            repull::Error::NotFound | repull::Error::ListingInactive
-        ),
-        Error::Hospitable(error) => matches!(
+        Error::Hospitable(error) if matches!(
             error.kind(),
             pms::Error::CredentialsRefused
                 | pms::Error::SignInExpired
                 | pms::Error::UnknownProvider
-        ),
-        _ => false,
-    }
+        )
+    )
 }
 
 impl Service {
     pub fn new(
         store: Arc<PostgresStore>,
-        readers: Readers,
+        hospitable: HospitableBookings,
         contacts: Arc<dyn GuestContacts>,
         fees: Arc<host_billing::Service>,
     ) -> Self {
         Self {
             store,
-            readers,
+            hospitable,
             contacts,
             fees,
         }
@@ -108,9 +92,10 @@ impl Service {
     }
 
     pub async fn sweep(&self) -> Result<(), Error> {
+        self.store.forget_sent_emails().await?;
         while let Some(claimed) = self.store.claim().await? {
             match self.look(&claimed).await {
-                Err(error) if stops_every_look(&error) => return Err(error),
+                Err(error @ Error::Database { .. }) => return Err(error),
                 Err(error) => {
                     tracing::error!(site_booking_id = %claimed.id, %error, "Look for a booking on a host's site");
                     if trying_again_soon_is_no_use(&error) {
@@ -135,11 +120,11 @@ impl Service {
             return self.recheck(claimed, id).await;
         }
         let found = match self
-            .readers
-            .place_of(claimed.host_id, claimed.listing_id)
+            .hospitable
+            .property_of(claimed.host_id, claimed.listing_id)
             .await?
         {
-            Some(place) => self.find(claimed, &place).await?,
+            Some(property_id) => self.find(claimed, &property_id).await?,
             None => None,
         };
         match found {
@@ -155,119 +140,97 @@ impl Service {
         Ok(())
     }
 
-    async fn recheck(&self, claimed: &Claimed, id: &ReservationId) -> Result<(), Error> {
-        let Some(found) = self
-            .readers
-            .again(claimed.host_id, claimed.listing_id, id)
-            .await?
-        else {
+    async fn recheck(&self, claimed: &Claimed, id: &str) -> Result<(), Error> {
+        let Some(found) = self.hospitable.reservation(claimed.host_id, id).await? else {
             tracing::warn!(site_booking_id = %claimed.id, "A booking on a host's site can no longer be read");
             return Ok(());
         };
-        if found.standing == Standing::Cancelled {
+        if found.status == SiteReservationStatus::Cancelled {
             if claimed.before_stay || claimed.state == State::Asked {
                 self.fees.reverse(claimed.host_id, claimed.id).await?;
                 self.store.end(claimed.id).await?;
             }
             return Ok(());
         }
-        if found.standing == Standing::Booked {
+        if found.status == SiteReservationStatus::Accepted {
+            let used_email = found.guest.as_ref().map(|guest| guest.email.clone());
             let known = Match {
                 reservation: found,
                 by: MatchedBy::Name,
                 sure: false,
             };
             self.settle(claimed, &known).await?;
+            if let Some(email) = used_email {
+                self.store.remember_email(claimed.id, &email).await?;
+            }
         }
         Ok(())
     }
 
-    async fn find(&self, claimed: &Claimed, place: &Place) -> Result<Option<Match>, Error> {
+    async fn find(&self, claimed: &Claimed, property_id: &str) -> Result<Option<Match>, Error> {
         let mut there = self
-            .readers
-            .near(claimed.host_id, place, claimed.starts_on)
+            .hospitable
+            .near(claimed.host_id, property_id, claimed.starts_on)
             .await?;
         there.retain(|reservation| {
-            reservation.standing == Standing::Booked && reservation.on_the_hosts_site
+            reservation.status == SiteReservationStatus::Accepted && reservation.on_the_hosts_site
         });
         if there.is_empty() {
             return Ok(None);
         }
-        let unused = self.unused(claimed.listing_id, place, &there).await?;
+        let unused = self
+            .store
+            .unused_on_hospitable(claimed.listing_id, &there)
+            .await?;
         let guest = self
             .contacts
             .contact(claimed.guest_id)
             .await
             .map_err(Error::Contact)?;
-        let mut likely: Vec<(MatchedBy, bool, i64, &ReservationId)> = there
+        let known = self.store.known_emails(claimed.id).await?;
+        let mut likely: Vec<(MatchedBy, bool, i64, &String)> = there
             .iter()
             .filter(|reservation| unused.contains(&reservation.id))
             .filter_map(|reservation| {
-                let by = matched_by(&guest, reservation.guest.as_ref()?)?;
+                let by = matched_by(&guest, &known, reservation.guest.as_ref()?)?;
                 let moved = (reservation.check_in, reservation.check_out)
                     != (claimed.starts_on, claimed.ends_on);
                 let days_off = (reservation.check_in - claimed.starts_on).num_days().abs();
-                (by == MatchedBy::Email || !moved).then_some((by, moved, days_off, &reservation.id))
+                (by != MatchedBy::Name || !moved).then_some((by, moved, days_off, &reservation.id))
             })
             .collect();
         likely.sort_unstable();
-        for (by, _, _, reservation_id) in likely {
+        for (by, moved, _, reservation_id) in likely {
             let Some(reservation) = self
-                .readers
-                .again(claimed.host_id, claimed.listing_id, reservation_id)
+                .hospitable
+                .reservation(claimed.host_id, reservation_id)
                 .await?
             else {
                 continue;
             };
-            let made = made_at(&reservation);
-            if reservation.standing != Standing::Booked
+            let made = reservation.booked_at;
+            if reservation.status != SiteReservationStatus::Accepted
                 || made.is_some_and(|made| was_made_before(made, claimed.sent_at))
             {
                 continue;
             }
-            let after_we_sent_them =
-                reservation.booked_at.is_some() || (made.is_some() && claimed.watched);
             return Ok(Some(Match {
                 reservation,
                 by,
-                sure: by == MatchedBy::Email && after_we_sent_them,
+                sure: made.is_some()
+                    && match by {
+                        MatchedBy::Email => true,
+                        MatchedBy::EmailFromBefore => !moved,
+                        MatchedBy::Name => false,
+                    },
             }));
         }
         Ok(None)
     }
 
-    async fn unused(
-        &self,
-        listing_id: Uuid,
-        place: &Place,
-        there: &[Reservation],
-    ) -> Result<Vec<ReservationId>, Error> {
-        match place {
-            Place::Repull(link, _) => {
-                let numbers: Vec<i64> = there
-                    .iter()
-                    .filter_map(|reservation| match reservation.id {
-                        ReservationId::Repull(id) => Some(id),
-                        ReservationId::Hospitable(_) => None,
-                    })
-                    .collect();
-                let unused = link.store.unused_reservations(&numbers).await?;
-                Ok(unused.into_iter().map(ReservationId::Repull).collect())
-            }
-            Place::Hospitable(_) => {
-                let unused = self.store.unused_on_hospitable(listing_id, there).await?;
-                Ok(unused.into_iter().map(ReservationId::Hospitable).collect())
-            }
-        }
-    }
-
     async fn settle(&self, claimed: &Claimed, found: &Match) -> Result<(), Error> {
         let reservation = &found.reservation;
-        let Some(kept) = self
-            .store
-            .record_match(claimed.id, found, made_at(reservation))
-            .await?
-        else {
+        let Some(kept) = self.store.record_match(claimed.id, found).await? else {
             tracing::warn!(
                 site_booking_id = %claimed.id,
                 reservation_id = %reservation.id,

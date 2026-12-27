@@ -1,5 +1,5 @@
 mod http;
-mod readers;
+mod messages;
 mod service;
 mod store;
 
@@ -8,18 +8,15 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::host_billing;
-use crate::third_party_integrations::pms::{self, GuestDetails};
-use crate::third_party_integrations::repull;
+use crate::third_party_integrations::pms::{self, SiteReservation};
 
 pub use http::{answer, dispute, disputes, overview, set_cleaning, settle_dispute};
-pub use readers::Readers;
+pub use messages::MessageCopier;
 pub use service::Service;
 pub use store::PostgresStore;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error(transparent)]
-    PropertySystem(#[from] repull::Error),
     #[error("Hospitable: {0}")]
     Hospitable(#[from] pms::Error),
     #[error("read the guest's contact details: {0}")]
@@ -61,60 +58,28 @@ impl State {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MatchedBy {
     Email,
+    EmailFromBefore,
     Name,
 }
 
 impl MatchedBy {
     fn as_str(self) -> &'static str {
         match self {
-            Self::Email => "email",
+            Self::Email | Self::EmailFromBefore => "email",
             Self::Name => "name",
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ReservationId {
-    Repull(i64),
-    Hospitable(String),
-}
-
-impl std::fmt::Display for ReservationId {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Repull(id) => id.fmt(formatter),
-            Self::Hospitable(id) => id.fmt(formatter),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Standing {
-    Booked,
-    Cancelled,
-    Other,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Reservation {
-    pub id: ReservationId,
-    pub on_the_hosts_site: bool,
-    pub standing: Standing,
-    pub check_in: NaiveDate,
-    pub check_out: NaiveDate,
-    pub guest: Option<GuestDetails>,
-    pub total_cents: Option<i64>,
-    pub cleaning_cents: Option<i64>,
-    pub fees_listed: bool,
-    pub confirmation_code: Option<String>,
-    pub pms_reservation_id: Option<String>,
-    pub booked_at: Option<DateTime<Utc>>,
-    pub first_seen_at: Option<DateTime<Utc>>,
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KnownEmails {
+    pub sent: Vec<String>,
+    pub from_before: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Match {
-    pub reservation: Reservation,
+    pub reservation: SiteReservation,
     pub by: MatchedBy,
     pub sure: bool,
 }
@@ -124,6 +89,14 @@ pub struct Kept {
     pub state: State,
     pub total_cents: Option<i64>,
     pub cleaning_cents: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PostedMessage {
+    pub conversation_id: Uuid,
+    pub guest_id: Uuid,
+    pub host_id: Uuid,
+    pub created_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -154,12 +127,11 @@ pub struct Claimed {
     pub state: State,
     pub starts_on: NaiveDate,
     pub ends_on: NaiveDate,
-    pub reservation_id: Option<ReservationId>,
+    pub reservation_id: Option<String>,
     pub sent_at: DateTime<Utc>,
     pub held_until: DateTime<Utc>,
     pub last_look: bool,
     pub before_stay: bool,
-    pub watched: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

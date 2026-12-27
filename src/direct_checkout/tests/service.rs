@@ -48,6 +48,7 @@ async fn a_price_view_becomes_stay_fee_and_tax_lines_and_sends_no_guest_details(
                 line(LineKind::Tax, "State sales tax", 4096),
                 line(LineKind::Tax, "County sales tax", 512),
             ],
+            nights: Vec::new(),
             total_cents: 121322,
         }
     );
@@ -80,7 +81,10 @@ async fn reserving_screens_the_guest_first_and_then_sends_their_details() {
         .unwrap();
 
     assert_eq!(quote.total_cents, 121322);
-    assert_eq!(*visits.lock().unwrap(), [(guest, stay, Some(23_000))]);
+    assert_eq!(
+        *visits.lock().unwrap(),
+        [(guest, stay, Some(23_000), Some(maria().email))]
+    );
     assert_eq!(
         *screening.screened.lock().unwrap(),
         [(guest, listing, date(1, 10), date(1, 13))]

@@ -21,8 +21,6 @@ pub const APP_UPDATE_NEEDED_CODE: &str = "app_update_needed";
 const HOST_CHECKOUT_ONLY_CODE: &str = "host_checkout_only";
 const CHECKOUT_ENDED_CODE: &str = "checkout_ended";
 const PAYMENT_FAILED_CODE: &str = "payment_failed";
-const DATES_TAKEN_CODE: &str = "dates_taken";
-const BOOKING_SYSTEM_UNAVAILABLE_CODE: &str = "booking_system_unavailable";
 
 const MAX_CREATE_BODY_BYTES: usize = 1 << 20;
 const MAX_DECLINE_BODY_BYTES: usize = 4096;
@@ -306,12 +304,6 @@ fn service_failure(operation: &str, error: Error) -> Response {
         Error::PaymentFailed => {
             web::error_with_code(StatusCode::CONFLICT, &message, PAYMENT_FAILED_CODE)
         }
-        Error::DatesTaken => web::error_with_code(StatusCode::CONFLICT, &message, DATES_TAKEN_CODE),
-        Error::BookingSystemUnavailable => web::error_with_code(
-            StatusCode::CONFLICT,
-            &message,
-            BOOKING_SYSTEM_UNAVAILABLE_CODE,
-        ),
         Error::CheckoutUnavailable => failure(StatusCode::BAD_GATEWAY, &message),
         Error::NotAwaitingApproval
         | Error::NotCancellable

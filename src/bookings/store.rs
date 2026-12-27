@@ -14,7 +14,6 @@ use crate::guest_payments::{self, PaymentStatus};
 const EXCLUSION_VIOLATION_CODE: &str = "23P01";
 const RESTRICT_VIOLATION_CODE: &str = "23001";
 const TRIP_OVERLAP_SQLSTATE: &str = "BG001";
-const NOT_RESERVED_SQLSTATE: &str = "BG002";
 
 const MAX_LISTED_BOOKINGS: i64 = 100;
 
@@ -295,7 +294,6 @@ impl DetailStore for PostgresBookingStore {
         .map_err(|error| match db::error_code(&error).as_deref() {
             Some(RESTRICT_VIOLATION_CODE) => Error::ListingPaused,
             Some(EXCLUSION_VIOLATION_CODE) => Error::BookingOverlaps,
-            Some(NOT_RESERVED_SQLSTATE) => Error::BookingSystemUnavailable,
             _ => Error::Database("decide booking", error),
         })?;
         if updated.rows_affected() != 1 {

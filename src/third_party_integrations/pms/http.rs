@@ -12,7 +12,8 @@ use uuid::Uuid;
 
 use super::personal_tokens::PersonalTokens;
 use super::{
-    Answer, ConnectionBook, Credentials, Error, Importer, ProviderName, Selection, SignIns,
+    Answer, ConnectionBook, Credentials, Error, Importer, Pair, ProviderName, Selection, SignIns,
+    Syncer,
 };
 use crate::listings::HostPms;
 use crate::web::{self, MaybeUser};
@@ -25,6 +26,7 @@ pub struct PmsApi {
     linked: Option<Arc<dyn HostPms>>,
     personal: Option<Arc<PersonalTokens>>,
     book: Option<Arc<dyn ConnectionBook>>,
+    syncer: Option<Arc<dyn Syncer>>,
 }
 
 impl PmsApi {
@@ -35,6 +37,7 @@ impl PmsApi {
             linked: None,
             personal: None,
             book: None,
+            syncer: None,
         }
     }
 
@@ -57,6 +60,24 @@ impl PmsApi {
         self.book = Some(book);
         self
     }
+
+    pub fn with_sync(mut self, syncer: Arc<dyn Syncer>) -> Self {
+        self.syncer = Some(syncer);
+        self
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct SyncRequest {
+    #[serde(deserialize_with = "web::null_as_default")]
+    provider: ProviderName,
+    #[serde(deserialize_with = "web::null_as_default")]
+    account: String,
+    #[serde(deserialize_with = "web::null_as_default")]
+    secret: String,
+    #[serde(deserialize_with = "web::null_as_default")]
+    pairs: Vec<Pair>,
 }
 
 #[derive(Default, Deserialize)]
@@ -129,11 +150,12 @@ fn status_for(error: &Error) -> (StatusCode, Option<String>) {
         Error::UnknownProvider
         | Error::CredentialsRequired
         | Error::NothingSelected
-        | Error::TooManySelected => StatusCode::BAD_REQUEST,
+        | Error::TooManySelected
+        | Error::PairedTwice => StatusCode::BAD_REQUEST,
         Error::SignInExpired | Error::CredentialsRefused | Error::DirectBookingRefused => {
             StatusCode::UNPROCESSABLE_ENTITY
         }
-        Error::DatesUnavailable => StatusCode::CONFLICT,
+        Error::DatesUnavailable | Error::AgainstRule(_) => StatusCode::CONFLICT,
         Error::ProviderBusy => StatusCode::SERVICE_UNAVAILABLE,
         Error::ProviderFailed(_) => StatusCode::BAD_GATEWAY,
         Error::Context(..) | Error::Other(_) => {
@@ -342,6 +364,50 @@ pub async fn import_properties(
         Ok(outcomes) => web::json(StatusCode::OK, &HashMap::from([("results", outcomes)])),
         Err(error) => refused(&error),
     }
+}
+
+pub async fn sync_preview(
+    State(api): State<Arc<PmsApi>>,
+    MaybeUser(user): MaybeUser,
+    body: Body,
+) -> Response {
+    let (host_id, request): (_, ConnectionRequest) = match accept(user, body).await {
+        Ok(accepted) => accepted,
+        Err(response) => return response,
+    };
+    let Some(syncer) = &api.syncer else {
+        return refused(&Error::UnknownProvider);
+    };
+    let credentials = Credentials {
+        account: request.account,
+        secret: request.secret,
+    };
+    let preview = syncer
+        .sync_preview(host_id, &request.provider, &credentials)
+        .await;
+    respond(preview, |preview| serde_json::json!(preview))
+}
+
+pub async fn sync_places(
+    State(api): State<Arc<PmsApi>>,
+    MaybeUser(user): MaybeUser,
+    body: Body,
+) -> Response {
+    let (host_id, request): (_, SyncRequest) = match accept(user, body).await {
+        Ok(accepted) => accepted,
+        Err(response) => return response,
+    };
+    let Some(syncer) = &api.syncer else {
+        return refused(&Error::UnknownProvider);
+    };
+    let credentials = Credentials {
+        account: request.account,
+        secret: request.secret,
+    };
+    let results = syncer
+        .sync(host_id, &request.provider, &credentials, &request.pairs)
+        .await;
+    respond(results, |results| serde_json::json!({ "results": results }))
 }
 
 pub async fn photo_progress(

@@ -172,9 +172,8 @@ impl Store for PostgresCalendarStore {
         let blocks = read_blocks(
             &mut tx,
             "
-			SELECT CASE WHEN b.feed_id IS NULL AND b.repull_place_id IS NULL THEN b.id::text ELSE '' END,
-			       CASE WHEN b.repull_place_id IS NULL THEN coalesce(f.name, 'Blocked by you')
-			            ELSE 'Closed in your booking system' END, b.starts_on, b.ends_on
+			SELECT CASE WHEN b.feed_id IS NULL THEN b.id::text ELSE '' END,
+			       coalesce(f.name, 'Blocked by you'), b.starts_on, b.ends_on
 			FROM app.listing_calendar_blocks b
 			LEFT JOIN app.listing_calendar_feeds f ON f.id = b.feed_id
 			WHERE b.listing_id = $1 AND b.ends_on >= $2

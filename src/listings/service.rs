@@ -13,6 +13,7 @@ use super::fingerprint::fingerprint_of;
 use super::house_rules::{HOUSE_RULE_OPTIONS, validate_rules};
 use super::photo::bounded_card_version_of;
 use super::public::PHOTO_URL_LIFETIME;
+use super::sync::PlacedPhoto;
 use super::{
     Address, Amenity, BackgroundRunner, CreateListingInput, Error, HostCards, HostPms,
     HostVerifier, HouseRule, Listing, ListingCreator, ListingDeleter, ListingPhoto,
@@ -27,8 +28,8 @@ pub(super) const MAX_PHOTO_BYTES: u64 = 10 << 20;
 pub(super) const MAX_PHOTOS: usize = 20;
 pub(super) const MIN_PUBLISH_PHOTOS: i64 = 5;
 const MAX_ALT_TEXT_LENGTH: usize = 500;
-const MIN_NIGHTLY_CENTS: i64 = 100;
-const MAX_NIGHTLY_CENTS: i64 = 10_000_000;
+pub(super) const MIN_NIGHTLY_CENTS: i64 = 100;
+pub(super) const MAX_NIGHTLY_CENTS: i64 = 10_000_000;
 const PHOTO_UPLOAD_LIFETIME: Duration = Duration::from_secs(10 * 60);
 pub(super) const MAX_SCREENED_PHOTO_BYTES: u64 = 7 * 1024 * 1024;
 const PUBLISH_SCREENING_WAIT: Duration = Duration::from_secs(20);
@@ -213,7 +214,7 @@ impl ListingService {
         self
     }
 
-    fn media(&self) -> Result<&dyn MediaStore, Error> {
+    pub(super) fn media(&self) -> Result<&dyn MediaStore, Error> {
         self.media.as_deref().ok_or(Error::UploadsDisabled)
     }
 
@@ -392,6 +393,23 @@ impl ListingService {
         key: &str,
         alt_text: &str,
     ) -> Result<Setup, Error> {
+        match self
+            .place_photo(host_id, listing_id, key, alt_text, MAX_PHOTOS)
+            .await?
+        {
+            PlacedPhoto::Added(_) => self.setup(host_id, listing_id).await,
+            PlacedPhoto::AlreadyThere(_) => Err(Error::DuplicatePhoto),
+        }
+    }
+
+    pub(super) async fn place_photo(
+        &self,
+        host_id: Uuid,
+        listing_id: Uuid,
+        key: &str,
+        alt_text: &str,
+        most: usize,
+    ) -> Result<PlacedPhoto, Error> {
         let objects = self.objects()?;
         if !valid_upload_key(key, listing_id) {
             return Err(Error::InvalidPhotoKey);
@@ -412,7 +430,7 @@ impl ListingService {
         {
             return Err(Error::PhotoAlreadyAdded);
         }
-        if current.photos.len() >= MAX_PHOTOS {
+        if current.photos.len() >= most {
             return Err(Error::TooManyPhotos);
         }
         let info = objects
@@ -446,9 +464,9 @@ impl ListingService {
             data = cleaned;
         }
         let fingerprint = fingerprint(data.clone()).await;
-        if self.already_listed(fingerprint, &current.photos).await {
+        if let Some(twin) = self.already_listed(fingerprint, &current.photos).await {
             self.discard(key).await;
-            return Err(Error::DuplicatePhoto);
+            return Ok(PlacedPhoto::AlreadyThere(twin));
         }
         let mut photo = ListingPhoto {
             id: (self.new_id)(),
@@ -467,7 +485,15 @@ impl ListingService {
                 Ok(None) => {}
             }
         }
-        if let Err(error) = self.media()?.add_photo(host_id, listing_id, &photo).await {
+        let photo_id = photo.id;
+        let stored = if most == MAX_PHOTOS {
+            self.media()?.add_photo(host_id, listing_id, &photo).await
+        } else {
+            self.syncing()?
+                .add_synced_photo(host_id, listing_id, &photo, most)
+                .await
+        };
+        if let Err(error) = stored {
             if photo.object_key != key {
                 self.discard_unless_listed(host_id, listing_id, &photo.object_key)
                     .await;
@@ -501,7 +527,7 @@ impl ListingService {
                 }))
                 .await;
         }
-        self.setup(host_id, listing_id).await
+        Ok(PlacedPhoto::Added(photo_id))
     }
 
     pub async fn import_photo(
@@ -511,6 +537,23 @@ impl ListingService {
         content_type: &str,
         data: Vec<u8>,
     ) -> Result<(), Error> {
+        match self
+            .store_copy(host_id, listing_id, content_type, data, MAX_PHOTOS)
+            .await?
+        {
+            PlacedPhoto::Added(_) => Ok(()),
+            PlacedPhoto::AlreadyThere(_) => Err(Error::DuplicatePhoto),
+        }
+    }
+
+    pub(super) async fn store_copy(
+        &self,
+        host_id: Uuid,
+        listing_id: Uuid,
+        content_type: &str,
+        data: Vec<u8>,
+        most: usize,
+    ) -> Result<PlacedPhoto, Error> {
         let objects = self.objects()?;
         let extension = extension_for(content_type)
             .filter(|_| !data.is_empty() && data.len() as u64 <= MAX_PHOTO_BYTES)
@@ -525,11 +568,11 @@ impl ListingService {
             .write(&key, content_type, data)
             .await
             .map_err(|error| Error::context("store imported photo", error))?;
-        if let Err(error) = self.add_photo(host_id, listing_id, &key, "").await {
+        let placed = self.place_photo(host_id, listing_id, &key, "", most).await;
+        if placed.is_err() {
             self.discard(&key).await;
-            return Err(error);
         }
-        Ok(())
+        placed
     }
 
     pub async fn reorder_photos(
@@ -643,7 +686,7 @@ impl ListingService {
         }
     }
 
-    async fn discard(&self, key: &str) {
+    pub(super) async fn discard(&self, key: &str) {
         let Some(objects) = &self.objects else {
             return;
         };
@@ -668,9 +711,13 @@ impl ListingService {
         }
     }
 
-    async fn already_listed(&self, wanted: PhotoFingerprint, listed: &[ListingPhoto]) -> bool {
+    async fn already_listed(
+        &self,
+        wanted: PhotoFingerprint,
+        listed: &[ListingPhoto],
+    ) -> Option<Uuid> {
         if wanted == PhotoFingerprint::NONE {
-            return false;
+            return None;
         }
         let known = join_all(listed.iter().map(|photo| async {
             if photo.fingerprint != PhotoFingerprint::NONE {
@@ -685,7 +732,10 @@ impl ListingService {
             }
         }))
         .await;
-        known.into_iter().any(|other| wanted.same_image_as(other))
+        known
+            .into_iter()
+            .zip(listed)
+            .find_map(|(other, photo)| wanted.same_image_as(other).then_some(photo.id))
     }
 
     pub(super) async fn screen_photo(
@@ -813,7 +863,7 @@ async fn fingerprint(data: Vec<u8>) -> PhotoFingerprint {
         .unwrap_or_default()
 }
 
-fn keep_on_platform(shown: &[&str]) -> Result<(), Error> {
+pub(super) fn keep_on_platform(shown: &[&str]) -> Result<(), Error> {
     if shown.iter().any(|text| contact_info::found(text)) {
         return Err(Error::ListingContact);
     }
@@ -877,14 +927,19 @@ fn validate_create_input(mut input: CreateListingInput) -> Result<CreateListingI
 }
 
 fn validate_core_fields(input: &CreateListingInput) -> Result<(), Error> {
-    if !(4..=120).contains(&input.title.len()) {
-        return Err(invalid("title must be 4-120 characters"));
-    }
-    if !(20..=5000).contains(&input.description.len()) {
-        return Err(invalid("description must be 20-5000 characters"));
-    }
+    validate_words(&input.title, &input.description)?;
     if !is_listing_type(&input.listing_type) || !is_property_type(&input.property_type) {
         return Err(invalid("unsupported listing or property type"));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_words(title: &str, description: &str) -> Result<(), Error> {
+    if !(4..=120).contains(&title.len()) {
+        return Err(invalid("title must be 4-120 characters"));
+    }
+    if !(20..=5000).contains(&description.len()) {
+        return Err(invalid("description must be 20-5000 characters"));
     }
     Ok(())
 }
@@ -906,16 +961,24 @@ fn validate_address(address: &Address) -> Result<(), Error> {
 }
 
 fn validate_capacity(input: &CreateListingInput) -> Result<(), Error> {
-    if !(1..=50).contains(&input.max_guests) {
-        return Err(invalid("max_guests must be between 1 and 50"));
-    }
+    validate_guests(input.max_guests)?;
     if !(18..=99).contains(&input.minimum_age_to_book) {
         return Err(invalid("minimum_age_to_book must be between 18 and 99"));
     }
-    if !(0..=50).contains(&input.bedrooms)
-        || !(1..=100).contains(&input.beds)
-        || input.bathrooms < 0.5
-        || input.bathrooms > 50.0
+    validate_rooms(input.bedrooms, input.beds, input.bathrooms)
+}
+
+pub(super) fn validate_guests(max_guests: i64) -> Result<(), Error> {
+    if !(1..=50).contains(&max_guests) {
+        return Err(invalid("max_guests must be between 1 and 50"));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_rooms(bedrooms: i64, beds: i64, bathrooms: f64) -> Result<(), Error> {
+    if !(0..=50).contains(&bedrooms)
+        || !(1..=100).contains(&beds)
+        || !(0.5..=50.0).contains(&bathrooms)
     {
         return Err(invalid("bedroom, bed, or bathroom count is out of range"));
     }

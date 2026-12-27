@@ -1,3 +1,4 @@
+mod emails;
 mod hospitable;
 
 use std::sync::Arc;
@@ -18,17 +19,11 @@ use crate::listings::{
 use crate::testing;
 use crate::third_party_integrations::pms::{
     self, GuestDetails, Guests, HospitableBookings, HospitableSource, HostTokens,
-    PostgresConnectionStore, ProviderName,
-};
-use crate::third_party_integrations::repull::Link;
-use crate::third_party_integrations::repull::fake_repull::{
-    FakePlace, FakeRepull, FakeReservation, KEY,
+    PostgresConnectionStore, ProviderName, SiteReservation, SiteReservationStatus,
 };
 use hospitable::{FakeHospitable, PROPERTY};
 
-const TOTAL_DOLLARS: f64 = 880.50;
 const TOTAL_CENTS: i64 = 88_050;
-const CLEANING_DOLLARS: f64 = 150.0;
 const CLEANING_CENTS: i64 = 15_000;
 const FEE_CENTS: i64 = 7_305;
 
@@ -46,16 +41,12 @@ impl GuestContacts for Contacts {
     }
 }
 
-fn unused_id() -> i64 {
-    i64::from(Uuid::new_v4().as_fields().0) + 1
-}
-
 fn day(days_ahead: u64) -> NaiveDate {
     Utc::now().date_naive() + Days::new(days_ahead)
 }
 
-fn cleaning(dollars: f64) -> Value {
-    json!([{ "name": "Cleaning Fee", "type": "cleaning", "amount": dollars }])
+fn fees(label: &str, cents: i64) -> Value {
+    json!([{ "label": label, "amount": cents }])
 }
 
 struct Site {
@@ -64,8 +55,6 @@ struct Site {
     host: Uuid,
     guest: Uuid,
     listing: Uuid,
-    place_id: i64,
-    fake: FakeRepull,
     hospitable: FakeHospitable,
     gateway: Arc<FakeGateway>,
     service: Service,
@@ -73,11 +62,7 @@ struct Site {
 
 impl Site {
     async fn start() -> Option<Self> {
-        Self::open(true).await
-    }
-
-    async fn on_hospitable() -> Option<Self> {
-        let site = Self::open(false).await?;
+        let site = Self::open().await?;
         site.link_to_hospitable().await;
         Some(site)
     }
@@ -96,7 +81,7 @@ impl Site {
         .expect("link the property");
     }
 
-    async fn open(repull_on: bool) -> Option<Self> {
+    async fn open() -> Option<Self> {
         let pool = testing::pool().await?;
         let admin = testing::superuser_pool().await?;
         let host = testing::signed_up_account(&pool).await;
@@ -138,35 +123,6 @@ impl Site {
         .await
         .expect("save a card");
 
-        let fake = FakeRepull::start().await;
-        let place_id = unused_id();
-        fake.world().places.insert(
-            place_id,
-            FakePlace {
-                name: "Beach Walk".to_owned(),
-                active: true,
-                currency: "USD",
-                checks_dates: false,
-                nights: std::collections::BTreeMap::new(),
-            },
-        );
-        let url = fake.url.clone();
-        let link = Link::from_lookup(
-            |name| match name {
-                "REPULL_ENABLED" => "true".to_owned(),
-                "REPULL_API_KEY" => KEY.to_owned(),
-                "REPULL_HOSTS" => host.to_string(),
-                "REPULL_API_URL" => url.clone(),
-                _ => String::new(),
-            },
-            &pool,
-        )
-        .expect("Repull settings");
-        link.store
-            .link_place(host, listing, place_id, true)
-            .await
-            .expect("link the place");
-
         let hospitable = FakeHospitable::start().await;
         let gateway = Arc::new(FakeGateway::default());
         let fees = host_billing::Service::new(
@@ -175,14 +131,11 @@ impl Site {
         );
         let service = Service::new(
             Arc::new(PostgresStore::new(pool.clone())),
-            Readers {
-                repull: repull_on.then(|| Arc::new(link)),
-                hospitable: HospitableBookings::new(
-                    Arc::new(HospitableSource::new("", "").with_base_url(&hospitable.url)),
-                    hospitable.tokens.clone(),
-                    Arc::new(PostgresConnectionStore::new(pool.clone())),
-                ),
-            },
+            HospitableBookings::new(
+                Arc::new(HospitableSource::new("", "").with_base_url(&hospitable.url)),
+                hospitable.tokens.clone(),
+                Arc::new(PostgresConnectionStore::new(pool.clone())),
+            ),
             Arc::new(Contacts),
             Arc::new(fees),
         );
@@ -192,8 +145,6 @@ impl Site {
             host,
             guest,
             listing,
-            place_id,
-            fake,
             hospitable,
             gateway,
             service,
@@ -212,51 +163,39 @@ impl Site {
             guests: Guests::default(),
         };
         PostgresCheckoutStore::new(self.pool.clone())
-            .record_visit(self.guest, &stay, quoted_cleaning)
+            .record_visit(self.guest, &stay, quoted_cleaning, None)
             .await
             .expect("record the visit");
     }
 
-    fn reserved_at_the_host(&self, from: u64, to: u64, source: &'static str, guest: Value) -> i64 {
-        let id = unused_id();
-        let mut world = self.fake.world();
-        world.reservations.insert(
-            id,
-            FakeReservation {
-                place_id: self.place_id,
-                check_in: day(from),
-                check_out: day(to),
-                status: "confirmed",
-                source,
-                guest,
-            },
-        );
-        world.reservation_dollars.insert(id, TOTAL_DOLLARS);
-        world
-            .reservation_fees
-            .insert(id, cleaning(CLEANING_DOLLARS));
-        world.reservation_details.insert(
-            id,
-            json!({ "bookedAt": Utc::now(), "pmsReservationId": format!("HOST-{id}") }),
-        );
+    fn reserved_at_the_host(&self, from: u64, to: u64, source: &str, guest: Value) -> String {
+        let id = self.booked_on_hospitable(from, to, guest);
+        self.hospitable.change(&id, "/platform", json!(source));
+        self.priced(&id, json!(TOTAL_CENTS));
         id
     }
 
-    fn details(&self, reservation_id: i64, details: Value) {
-        self.fake
-            .world()
-            .reservation_details
-            .insert(reservation_id, details);
+    fn priced(&self, id: &str, cents: Value) {
+        self.hospitable
+            .change(id, "/financials/guest/total_price/amount", cents);
     }
 
-    fn cancelled_at_the_host(&self, reservation_id: i64) {
-        if let Some(reservation) = self.fake.world().reservations.get_mut(&reservation_id) {
-            reservation.status = "cancelled";
-        }
+    fn listed_fees(&self, id: &str, fees: Value) {
+        self.hospitable.change(id, "/financials/guest/fees", fees);
+        self.hospitable
+            .change(id, "/financials/host/guest_fees", json!([]));
+    }
+
+    fn cancelled_at_the_host(&self, id: &str) {
+        self.hospitable.change(
+            id,
+            "/reservation_status/current/category",
+            json!("cancelled"),
+        );
     }
 
     fn same_name(&self) -> Value {
-        json!({ "firstName": "maria", "lastName": "STONE", "email": "other@example.com" })
+        json!({ "first_name": "maria", "last_name": "STONE", "email": "other@example.com" })
     }
 
     async fn the_booking(&self) -> SiteBooking {
@@ -299,7 +238,7 @@ impl Site {
     }
 
     fn our_guest(&self) -> Value {
-        json!({ "firstName": "M", "lastName": "S", "email": format!("{}@EXAMPLE.com", self.guest) })
+        json!({ "first_name": "M", "last_name": null, "email": format!("{}@EXAMPLE.com", self.guest) })
     }
 
     async fn change(&self, statement: &'static str) {
@@ -366,10 +305,8 @@ async fn a_booking_on_the_hosts_site_is_found_and_charged_once() {
     assert_eq!(booking.fee_cents, Some(FEE_CENTS));
     assert_eq!(booking.fee_status.as_deref(), Some("charged"));
     assert_eq!(booking.matched_by.as_deref(), Some("email"));
-    let code = format!("DIR-{id}");
+    let code = format!("HOST-{}", &id[..8]);
     assert_eq!(booking.confirmation_code.as_deref(), Some(code.as_str()));
-    let theirs = format!("HOST-{id}");
-    assert_eq!(booking.pms_reservation_id.as_deref(), Some(theirs.as_str()));
     assert!(
         booking
             .reserved_at
@@ -390,11 +327,12 @@ async fn bookings_that_did_not_come_from_our_guest_are_never_charged() {
     site.reserved_at_the_host(50, 53, "direct", site.our_guest());
     site.reserved_at_the_host(31, 33, "direct", site.same_name());
     let earlier = site.reserved_at_the_host(30, 33, "direct", site.our_guest());
-    site.details(
-        earlier,
-        json!({ "bookedAt": Utc::now() - TimeDelta::hours(1) }),
+    site.hospitable.change(
+        &earlier,
+        "/booking_date",
+        json!(Utc::now() - TimeDelta::hours(1)),
     );
-    let stranger = json!({ "firstName": "Maria", "lastName": "Lopez", "email": "m@example.com" });
+    let stranger = json!({ "first_name": "Maria", "last_name": "Lopez", "email": "m@example.com" });
     site.reserved_at_the_host(30, 33, "direct", stranger);
     site.look_a_day_later().await;
     assert_eq!(site.status().await, "opened");
@@ -411,7 +349,7 @@ async fn a_booking_cancelled_before_check_in_gives_the_fee_back() {
     site.look_a_day_later().await;
     assert_eq!(site.status().await, "booked");
 
-    site.cancelled_at_the_host(id);
+    site.cancelled_at_the_host(&id);
     site.look_a_day_later().await;
     assert_eq!(site.status().await, "cancelled");
     assert_eq!(site.gateway.state().refunded.len(), 1);
@@ -436,7 +374,7 @@ async fn a_booking_cancelled_after_check_in_keeps_the_fee() {
         "UPDATE app.site_bookings SET stay_starts = current_date - 1 WHERE listing_id = $1",
     )
     .await;
-    site.cancelled_at_the_host(id);
+    site.cancelled_at_the_host(&id);
     site.look_a_day_later().await;
     assert_eq!(site.status().await, "booked");
     assert!(site.gateway.state().refunded.is_empty());
@@ -449,15 +387,12 @@ async fn a_booking_without_a_price_waits_for_one() {
     };
     site.guest_opens_the_page(30, 33).await;
     let id = site.reserved_at_the_host(30, 33, "direct", site.our_guest());
-    site.fake.world().reservation_dollars.clear();
+    site.priced(&id, Value::Null);
     site.look_a_day_later().await;
     assert_eq!(site.status().await, "booked");
     assert!(site.gateway.state().amounts.is_empty());
 
-    site.fake
-        .world()
-        .reservation_dollars
-        .insert(id, TOTAL_DOLLARS);
+    site.priced(&id, json!(TOTAL_CENTS));
     site.look_a_day_later().await;
     assert_eq!(site.gateway.state().amounts, [FEE_CENTS]);
 }
@@ -590,7 +525,7 @@ async fn a_question_goes_away_when_the_booking_is_cancelled() {
     site.guest_opens_the_page(30, 33).await;
     let id = site.reserved_at_the_host(30, 33, "direct", site.same_name());
     site.look_a_day_later().await;
-    site.cancelled_at_the_host(id);
+    site.cancelled_at_the_host(&id);
     site.look_a_day_later().await;
     assert_eq!(site.status().await, "missed");
     assert!(site.seen_by(site.host).await.bookings.is_empty());
@@ -603,65 +538,10 @@ async fn a_booking_with_no_known_time_is_asked_about() {
     };
     site.guest_opens_the_page(30, 33).await;
     let id = site.reserved_at_the_host(30, 33, "direct", site.our_guest());
-    site.details(id, json!({}));
+    site.hospitable.change(&id, "/booking_date", Value::Null);
     site.look_a_day_later().await;
     assert_eq!(site.status().await, "asked");
     assert!(site.gateway.state().amounts.is_empty());
-}
-
-#[tokio::test]
-async fn a_first_seen_time_counts_only_when_the_place_was_already_linked() {
-    for (linked_first, expected) in [(true, "booked"), (false, "asked")] {
-        let Some(site) = Site::start().await else {
-            return;
-        };
-        site.guest_opens_the_page(30, 33).await;
-        if !linked_first {
-            site.change(
-                "UPDATE app.repull_places SET linked_at = now() + interval '1 minute' WHERE listing_id = $1",
-            )
-            .await;
-        }
-        let id = site.reserved_at_the_host(30, 33, "direct", site.our_guest());
-        site.details(id, json!({ "createdAt": Utc::now() }));
-        site.look_a_day_later().await;
-        assert_eq!(site.status().await, expected);
-    }
-}
-
-#[tokio::test]
-async fn a_message_from_the_host_system_brings_the_look_forward() {
-    let Some(site) = Site::start().await else {
-        return;
-    };
-    let store = &site.service.readers.repull.as_ref().unwrap().store;
-    site.guest_opens_the_page(30, 33).await;
-    let id = site.reserved_at_the_host(32, 35, "direct", site.our_guest());
-    site.look_now().await;
-    assert_eq!(site.status().await, "opened");
-    store
-        .ask_site_looks(site.place_id, Some(id), Some(day(60)))
-        .await
-        .unwrap();
-    site.look_now().await;
-    assert_eq!(site.status().await, "opened");
-    store
-        .ask_site_looks(site.place_id, Some(id), Some(day(32)))
-        .await
-        .unwrap();
-    site.look_now().await;
-    assert_eq!(site.gateway.state().amounts, [FEE_CENTS]);
-
-    site.cancelled_at_the_host(id);
-    site.look_now().await;
-    assert_eq!(site.status().await, "booked");
-    store
-        .ask_site_looks(site.place_id, Some(id), Some(day(32)))
-        .await
-        .unwrap();
-    site.look_now().await;
-    assert_eq!(site.status().await, "cancelled");
-    assert_eq!(site.gateway.state().refunded.len(), 1);
 }
 
 #[tokio::test]
@@ -723,19 +603,19 @@ async fn the_fee_leaves_out_the_cleaning_fee() {
     };
     site.guest_opens_the_page(30, 37).await;
     let id = site.reserved_at_the_host(30, 37, "direct", site.our_guest());
-    site.fake.world().reservation_dollars.insert(id, 1_076.10);
+    site.priced(&id, json!(107_610));
     site.look_a_day_later().await;
     assert_eq!(site.gateway.state().amounts, [9_261]);
 }
 
 #[tokio::test]
 async fn the_quoted_cleaning_fee_is_used_when_the_host_system_names_none() {
-    let service_only = json!([{ "name": "Pet fee", "type": "pet", "amount": 20 }]);
+    let service_only = fees("Pet fee", 2_000);
     for (quoted, listed, expected) in [
         (Some(CLEANING_CENTS), None, Some(FEE_CENTS)),
         (
             Some(10_000),
-            Some(cleaning(CLEANING_DOLLARS)),
+            Some(fees("Cleaning Fee", CLEANING_CENTS)),
             Some(FEE_CENTS),
         ),
         (Some(0), None, Some(8_805)),
@@ -745,10 +625,9 @@ async fn the_quoted_cleaning_fee_is_used_when_the_host_system_names_none() {
             Some(FEE_CENTS),
         ),
         (None, Some(service_only), Some(8_805)),
-        (None, Some(cleaning(0.0)), Some(8_805)),
-        (None, Some(json!([])), None),
-        (None, Some(cleaning(900.0)), None),
+        (None, Some(fees("Cleaning Fee", 0)), Some(8_805)),
         (None, None, None),
+        (None, Some(fees("Cleaning Fee", 90_000)), None),
     ] {
         let Some(site) = Site::start().await else {
             return;
@@ -756,13 +635,7 @@ async fn the_quoted_cleaning_fee_is_used_when_the_host_system_names_none() {
         site.guest_opens_a_page_quoting(30, 33, quoted).await;
         site.guest_opens_the_page(30, 33).await;
         let id = site.reserved_at_the_host(30, 33, "direct", site.our_guest());
-        site.fake.world().reservation_fees.remove(&id);
-        if let Some(listed) = &listed {
-            site.fake
-                .world()
-                .reservation_fees
-                .insert(id, listed.clone());
-        }
+        site.listed_fees(&id, listed.clone().unwrap_or(json!([])));
         site.look_a_day_later().await;
         let charged: Vec<i64> = expected.into_iter().collect();
         assert_eq!(
@@ -782,7 +655,7 @@ async fn the_team_adds_a_cleaning_fee_we_could_not_see() {
     let (store, admin) = (site.store(), site.admin().await);
     site.guest_opens_the_page(30, 33).await;
     let reservation = site.reserved_at_the_host(30, 33, "direct", site.our_guest());
-    site.fake.world().reservation_fees.remove(&reservation);
+    site.listed_fees(&reservation, json!([]));
     site.look_a_day_later().await;
     site.look_a_day_later().await;
     assert!(site.gateway.state().amounts.is_empty());
@@ -843,7 +716,20 @@ fn a_guest_is_known_by_email_or_by_full_name() {
         (details("Maria", "Lopez", "other@example.com"), None),
         (details("", "", ""), None),
     ] {
-        assert_eq!(matched_by(&maria, &theirs), expected);
+        assert_eq!(
+            matched_by(&maria, &KnownEmails::default(), &theirs),
+            expected
+        );
     }
-    assert_eq!(matched_by(&details("", "", ""), &details("", "", "")), None);
+    assert_eq!(
+        matched_by(
+            &details("", "", ""),
+            &KnownEmails {
+                sent: vec![String::new()],
+                from_before: vec![String::new()]
+            },
+            &details("", "", "")
+        ),
+        None
+    );
 }

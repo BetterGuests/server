@@ -133,6 +133,8 @@ POST /api/v1/hosting/pms/authorize
 POST /api/v1/hosting/pms/connect
 POST /api/v1/hosting/pms/import
 POST /api/v1/hosting/pms/preview
+POST /api/v1/hosting/pms/sync
+POST /api/v1/hosting/pms/sync/preview
 POST /api/v1/hosting/site-bookings/{site_booking_id}/answer
 POST /api/v1/hosting/site-bookings/{site_booking_id}/dispute
 POST /api/v1/identity/manual-check

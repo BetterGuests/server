@@ -35,7 +35,7 @@ async fn a_cleared_guest_is_given_the_hosts_own_page() {
         HOST_PAGE
     );
     assert_eq!(screening.screened(), 1);
-    assert_eq!(*visits.lock().unwrap(), [(guest, stay, None)]);
+    assert_eq!(*visits.lock().unwrap(), [(guest, stay, None, None)]);
 }
 
 #[tokio::test]

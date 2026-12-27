@@ -7,11 +7,10 @@ use tracing::Instrument;
 use uuid::Uuid;
 
 use super::{
-    Admission, BOOKING_EVENT_KIND, BanChecker, Booking, BookingEvent, BookingStore, BookingSystem,
-    CalendarSyncer, CreateBookingInput, Detail, DetailStore, Error, GuestDiscounts, GuestGate,
-    GuestPayments, GuestTierResolver, HostFees, LinkChecker, MAX_DAYS_AHEAD,
-    MAX_DECLINE_REASON_LENGTH, MAX_OPEN_REQUESTS, PaymentState, Publisher, Reserved, Role, Status,
-    VerificationChecker,
+    Admission, BOOKING_EVENT_KIND, BanChecker, Booking, BookingEvent, BookingStore, CalendarSyncer,
+    CreateBookingInput, Detail, DetailStore, Error, GuestDiscounts, GuestGate, GuestPayments,
+    GuestTierResolver, HostFees, LinkChecker, MAX_DAYS_AHEAD, MAX_DECLINE_REASON_LENGTH,
+    MAX_OPEN_REQUESTS, PaymentState, Publisher, Role, Status, VerificationChecker,
 };
 use crate::listings::HostPms;
 use crate::{contact_info, stays};
@@ -33,7 +32,6 @@ pub struct BookingService {
     tiers: Option<Arc<dyn GuestTierResolver>>,
     host_fees: Option<Arc<dyn HostFees>>,
     guest_payments: Option<Arc<dyn GuestPayments>>,
-    booking_system: Option<Arc<dyn BookingSystem>>,
     property_systems: Option<Arc<dyn HostPms>>,
     pub(super) now: Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>,
     pub(super) new_id: Arc<dyn Fn() -> Uuid + Send + Sync>,
@@ -54,7 +52,6 @@ impl BookingService {
             tiers: None,
             host_fees: None,
             guest_payments: None,
-            booking_system: None,
             property_systems: None,
             now: Arc::new(Utc::now),
             new_id: Arc::new(Uuid::new_v4),
@@ -108,11 +105,6 @@ impl BookingService {
 
     pub fn with_guest_payments(mut self, payments: Arc<dyn GuestPayments>) -> Self {
         self.guest_payments = Some(payments);
-        self
-    }
-
-    pub fn with_booking_system(mut self, booking_system: Arc<dyn BookingSystem>) -> Self {
-        self.booking_system = Some(booking_system);
         self
     }
 
@@ -458,15 +450,9 @@ impl BookingService {
             return Err(Error::NotAwaitingApproval);
         }
         self.refuse_while_payments_are_paused(&detail).await?;
-        self.reserve_at_the_booking_system(&detail).await?;
-        if let Err(error) = self
-            .details()
+        self.details()
             .decide(host_id, booking_id, Status::Confirmed, "", (self.now)())
-            .await
-        {
-            self.take_back_reservation(booking_id);
-            return Err(error);
-        }
+            .await?;
         if detail.booking.pays_here {
             if let Some(payments) = self.payments_behind(&detail) {
                 payments.charge_or_release(booking_id).await;
@@ -478,33 +464,9 @@ impl BookingService {
             .finish(host_id, booking_id, detail.booking.guest_id)
             .await?;
         if approved.payment == Some(PaymentState::Failed) {
-            self.take_back_reservation(booking_id);
             return Err(Error::PaymentFailed);
         }
         Ok(approved)
-    }
-
-    async fn reserve_at_the_booking_system(&self, detail: &Detail) -> Result<(), Error> {
-        let Some(system) = &self.booking_system else {
-            return Ok(());
-        };
-        if system.reserve(detail).await? != Reserved::DatesTaken {
-            return Ok(());
-        }
-        self.release_hold(detail);
-        let ended = self
-            .details()
-            .get(detail.host_id, detail.booking.id)
-            .await?;
-        self.publish(detail.booking.guest_id, &ended);
-        self.publish(detail.host_id, &ended);
-        Err(Error::DatesTaken)
-    }
-
-    fn take_back_reservation(&self, booking_id: Uuid) {
-        if let Some(system) = &self.booking_system {
-            system.take_back_soon(vec![booking_id]);
-        }
     }
 
     async fn refuse_while_payments_are_paused(&self, detail: &Detail) -> Result<(), Error> {
@@ -591,7 +553,6 @@ impl BookingService {
             .await?;
         let detail = self.details().get(host_id, booking_id).await?;
         self.release_hold(&detail);
-        self.take_back_reservation(booking_id);
         self.publish(detail.booking.guest_id, &detail);
         Ok(detail)
     }
@@ -627,7 +588,6 @@ impl BookingService {
         self.details().cancel_by_guest(guest_id, booking_id).await?;
         let detail = self.details().get(guest_id, booking_id).await?;
         self.release_hold(&detail);
-        self.take_back_reservation(booking_id);
         self.publish(detail.host_id, &detail);
         Ok(detail)
     }

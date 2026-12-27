@@ -1,5 +1,6 @@
 mod booking_link;
 mod database;
+mod host_calendar;
 mod http;
 mod service;
 mod stay_link;
@@ -136,6 +137,14 @@ impl PropertyLinks for LinksStub {
         Ok(())
     }
 
+    async fn relink(&self, _: Uuid, _: &ProviderName, _: &[Link]) -> Result<(), pms::Error> {
+        Ok(())
+    }
+
+    async fn linked(&self, _: Uuid, _: &ProviderName) -> Result<Vec<Link>, pms::Error> {
+        Ok(Vec::new())
+    }
+
     async fn property_for(&self, listing_id: Uuid) -> Result<Option<LinkedProperty>, pms::Error> {
         Ok(self.0.get(&listing_id).cloned())
     }
@@ -147,7 +156,7 @@ struct ListingsStub {
     visits: Visits,
 }
 
-type Visits = Arc<Mutex<Vec<(Uuid, Stay, Option<i64>)>>>;
+type Visits = Arc<Mutex<Vec<(Uuid, Stay, Option<i64>, Option<String>)>>>;
 
 #[async_trait]
 impl Listings for ListingsStub {
@@ -164,11 +173,14 @@ impl Listings for ListingsStub {
         guest_id: Uuid,
         stay: &Stay,
         quoted_cleaning_cents: Option<i64>,
+        sent_email: Option<&str>,
     ) -> Result<(), Error> {
-        self.visits
-            .lock()
-            .unwrap()
-            .push((guest_id, *stay, quoted_cleaning_cents));
+        self.visits.lock().unwrap().push((
+            guest_id,
+            *stay,
+            quoted_cleaning_cents,
+            sent_email.map(str::to_owned),
+        ));
         Ok(())
     }
 }

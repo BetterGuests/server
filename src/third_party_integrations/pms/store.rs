@@ -234,6 +234,75 @@ impl PropertyLinks for PostgresConnectionStore {
         tx.commit().await.map_err(unavailable)
     }
 
+    async fn relink(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+        links: &[Link],
+    ) -> Result<(), Error> {
+        let listing_ids: Vec<Uuid> = links.iter().map(|link| link.listing_id).collect();
+        let property_ids: Vec<&str> = links.iter().map(|link| link.property_id.as_str()).collect();
+        let mut tx = db::user_tx(&self.pool, host_id)
+            .await
+            .map_err(unavailable)?;
+        sqlx::query(
+            "
+			DELETE FROM app.listing_pms_properties
+			WHERE host_id = $1
+			  AND (listing_id = ANY($3) OR (provider = $2 AND property_id = ANY($4)))",
+        )
+        .bind(host_id)
+        .bind(provider.as_str())
+        .bind(&listing_ids)
+        .bind(&property_ids)
+        .execute(&mut *tx)
+        .await
+        .map_err(failed("drop earlier property system links"))?;
+        let linked = sqlx::query(
+            "
+			INSERT INTO app.listing_pms_properties (listing_id, host_id, provider, property_id)
+			SELECT l.id, l.host_id, $2, wanted.property_id
+			FROM unnest($3::uuid[], $4::text[]) AS wanted (listing_id, property_id)
+			JOIN app.listings l ON l.id = wanted.listing_id AND l.host_id = $1",
+        )
+        .bind(host_id)
+        .bind(provider.as_str())
+        .bind(&listing_ids)
+        .bind(&property_ids)
+        .execute(&mut *tx)
+        .await
+        .map_err(failed("match listings to their property system"))?
+        .rows_affected();
+        if linked != links.len() as u64 {
+            return Err(Error::Other("a matched listing is not the host's".into()));
+        }
+        tx.commit().await.map_err(unavailable)
+    }
+
+    async fn linked(&self, host_id: Uuid, provider: &ProviderName) -> Result<Vec<Link>, Error> {
+        let mut tx = db::user_tx(&self.pool, host_id)
+            .await
+            .map_err(unavailable)?;
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            "
+			SELECT listing_id, property_id FROM app.listing_pms_properties
+			WHERE host_id = $1 AND provider = $2",
+        )
+        .bind(host_id)
+        .bind(provider.as_str())
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(failed("list property system links"))?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(rows
+            .into_iter()
+            .map(|(listing_id, property_id)| Link {
+                listing_id,
+                property_id,
+            })
+            .collect())
+    }
+
     async fn property_for(&self, listing_id: Uuid) -> Result<Option<LinkedProperty>, Error> {
         let mut tx = db::public_tx(&self.pool).await.map_err(unavailable)?;
         let row: Option<(Uuid, String, String)> = sqlx::query_as(
@@ -331,11 +400,12 @@ impl HostPms for PostgresConnectionStore {
     async fn has_checkout_page(&self, listing_id: Uuid) -> Result<bool, BoxError> {
         let has_link = async {
             let mut tx = db::public_tx(&self.pool).await?;
-            let found: Option<bool> =
-                sqlx::query_scalar("SELECT booking_url IS NOT NULL FROM app.listings WHERE id = $1")
-                    .bind(listing_id)
-                    .fetch_optional(&mut *tx)
-                    .await?;
+            let found: Option<bool> = sqlx::query_scalar(
+                "SELECT booking_url IS NOT NULL FROM app.listings WHERE id = $1",
+            )
+            .bind(listing_id)
+            .fetch_optional(&mut *tx)
+            .await?;
             tx.commit().await?;
             Ok::<_, sqlx::Error>(found.unwrap_or_default())
         };
