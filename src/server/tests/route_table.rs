@@ -7,7 +7,7 @@ use super::*;
 use crate::server::routes::tables;
 use crate::server::{RouteJobs, route_deps, routes};
 
-const PUBLIC: [&str; 33] = [
+const PUBLIC: [&str; 34] = [
     "/mcp",
     "GET /.well-known/oauth-authorization-server",
     "GET /.well-known/oauth-protected-resource",
@@ -40,6 +40,7 @@ const PUBLIC: [&str; 33] = [
     "POST /api/v1/waitlist",
     "POST /oauth/register",
     "POST /oauth/token",
+    "POST /webhooks/resend",
     "POST /webhooks/stripe",
 ];
 
@@ -62,6 +63,10 @@ fn setting(name: &str) -> String {
         "SMART_SEARCH_ENABLED" => "true",
         "ANTHROPIC_API_KEY" => "route-table",
         "STRIPE_SECRET_KEY" => "sk_test_route_table",
+        "RESEND_API_KEY" => "re_route_table",
+        "EMAIL_FROM" => "Better Guests <hello@example.com>",
+        "GUEST_MAIL_DOMAIN" => "stays.example.com",
+        "RESEND_WEBHOOK_SECRET" => "whsec_cm91dGUtdGFibGU=",
         "TEST_TIME_SKIP" => "true",
         "TEST_SKIP_ACCOUNTS" => "all",
         "HOSPITABLE_CLIENT_ID" => "route-table-hospitable",

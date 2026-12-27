@@ -185,13 +185,14 @@ impl PostgresStore {
         &self,
         id: Uuid,
         fingerprint: &[u8],
+        text_key: &[u8],
         there: &SiteMessage,
         body: &str,
         message_id: Uuid,
     ) -> Result<Option<PostedMessage>, Error> {
         let row: Option<(Uuid, Uuid, Uuid, DateTime<Utc>)> = sqlx::query_as(
             "SELECT thread, guest, host, posted_at
-             FROM app.post_site_booking_message($1, $2, $3, $4, $5, $6, $7)",
+             FROM app.post_site_booking_message($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(id)
         .bind(fingerprint)
@@ -200,6 +201,7 @@ impl PostgresStore {
         .bind(body)
         .bind(message_id)
         .bind(Uuid::new_v4())
+        .bind(text_key)
         .fetch_optional(&self.pool)
         .await
         .map_err(failed("post a message of a site booking"))?;
@@ -283,6 +285,16 @@ impl PostgresStore {
             .execute(&self.pool)
             .await
             .map_err(failed("remember the email a guest booked with"))?;
+        Ok(())
+    }
+
+    pub async fn note_booking_email(&self, id: Uuid, email: &str) -> Result<(), Error> {
+        sqlx::query("SELECT app.note_booking_email($1, $2)")
+            .bind(id)
+            .bind(email)
+            .execute(&self.pool)
+            .await
+            .map_err(failed("note the email of a site booking"))?;
         Ok(())
     }
 

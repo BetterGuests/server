@@ -24,6 +24,7 @@ pub mod email;
 pub mod face_match;
 pub mod feedback;
 pub mod fees;
+pub mod guest_mail;
 pub mod guest_payments;
 pub mod guest_tier;
 pub mod host_billing;

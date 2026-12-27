@@ -85,6 +85,8 @@ pub struct CheckoutQuote {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub nights: Vec<NightPrice>,
     pub total_cents: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub booking_email: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -184,6 +186,17 @@ impl GuestScreening for BookingService {
 #[async_trait]
 pub trait GuestContacts: Send + Sync {
     async fn contact(&self, account_id: Uuid) -> anyhow::Result<GuestDetails>;
+}
+
+#[async_trait]
+pub trait BookingEmails: Send + Sync {
+    async fn address_for(
+        &self,
+        guest_id: Uuid,
+        host_id: Uuid,
+        stay: &Stay,
+        own_email: &str,
+    ) -> Option<String>;
 }
 
 #[async_trait]

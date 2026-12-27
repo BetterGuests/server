@@ -27,6 +27,7 @@ use crate::compliance::{self, ComplianceService};
 use crate::destinations::{self, DestinationService};
 use crate::direct_checkout;
 use crate::feedback::{self, FeedbackService};
+use crate::guest_mail;
 use crate::host_billing;
 use crate::host_discounts;
 use crate::host_payouts;
@@ -109,6 +110,7 @@ pub struct RouteDeps {
     pub stay_payouts: Option<Arc<stay_payouts::Service>>,
     pub site_bookings: Option<Arc<site_bookings::PostgresStore>>,
     pub stripe_events: Option<Arc<host_payouts::EventReceiver>>,
+    pub guest_mail: Option<Arc<guest_mail::Receiver>>,
     pub boosts: Option<Arc<boosts::Service>>,
     pub calendars: Option<Arc<dyn calendars::Manager>>,
     pub search_assist: Option<Arc<dyn search_assist::Interpreter>>,
@@ -163,6 +165,7 @@ impl RouteDeps {
             stay_payouts: None,
             site_bookings: None,
             stripe_events: None,
+            guest_mail: None,
             boosts: None,
             calendars: None,
             search_assist: None,
@@ -230,6 +233,7 @@ pub fn tables(deps: &RouteDeps) -> Tables {
     mount_verification(deps, &mut public);
     mount_public(deps, &mut public);
     mount_stripe_events(deps, &mut public);
+    mount_guest_mail(deps, &mut public);
     let signed_in = deps.authenticate.as_ref().map(|authenticate| {
         let api = authenticated_api(deps);
         public.handle(
@@ -425,6 +429,15 @@ fn mount_public(deps: &RouteDeps, mux: &mut Mux) {
         mux.handle(
             "POST /api/v1/email/unsubscribe",
             call(notifications::unsubscribe, &deps.inbox),
+        );
+    }
+}
+
+fn mount_guest_mail(deps: &RouteDeps, mux: &mut Mux) {
+    if deps.guest_mail.is_some() {
+        mux.handle(
+            "POST /webhooks/resend",
+            call(guest_mail::webhook, &deps.guest_mail),
         );
     }
 }

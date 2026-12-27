@@ -31,6 +31,7 @@ use crate::direct_checkout::{
 };
 use crate::email::{self, ResendClient};
 use crate::feedback::{FeedbackService, PostgresFeedbackStore};
+use crate::guest_mail;
 use crate::guest_payments;
 use crate::guest_tier::{GuestTierService, PostgresGuestTierStore};
 use crate::host_billing;
@@ -97,6 +98,7 @@ pub struct RouteJobs {
     pub calendar_sync: Arc<CalendarService>,
     pub site_bookings: Arc<site_bookings::Service>,
     pub site_messages: Arc<site_bookings::MessageCopier>,
+    pub guest_mail: Option<Arc<guest_mail::Relay>>,
     pub account_deletion: Arc<AccountDeletionService>,
     pub listing_purge: Arc<PurgeJob>,
     pub photo_models: Arc<PhotoModels>,
@@ -289,6 +291,7 @@ fn direct_checkout(
     calendars: Arc<HostCalendars>,
     contacts: AccountContacts,
     screening: Arc<BookingService>,
+    booking_emails: Option<Arc<dyn direct_checkout::BookingEmails>>,
 ) -> Option<Arc<CheckoutService>> {
     let Some(quoter) = systems.hospitable_quotes.clone() else {
         tracing::warn!(
@@ -296,17 +299,19 @@ fn direct_checkout(
         );
         return None;
     };
-    Some(Arc::new(
-        CheckoutService::new(
-            links,
-            systems.host_tokens.clone(),
-            quoter,
-            Arc::new(PostgresCheckoutStore::new(pool.clone())),
-            screening,
-        )
-        .with_contacts(Arc::new(contacts))
-        .with_calendars(calendars),
-    ))
+    let mut service = CheckoutService::new(
+        links,
+        systems.host_tokens.clone(),
+        quoter,
+        Arc::new(PostgresCheckoutStore::new(pool.clone())),
+        screening,
+    )
+    .with_contacts(Arc::new(contacts))
+    .with_calendars(calendars);
+    if let Some(booking_emails) = booking_emails {
+        service = service.with_booking_emails(booking_emails);
+    }
+    Some(Arc::new(service))
 }
 
 fn destination_service(pool: &PgPool) -> anyhow::Result<Arc<DestinationService>> {
@@ -469,13 +474,18 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     .map_err(|error| anyhow!("time skip configuration: {error}"))?;
 
     journey.with_team_alerts(notification_store.clone());
-    match email::config_from_env().map_err(|error| anyhow!("email configuration: {error:#}"))? {
+    let mut resend = None;
+    match email::config_from_lookup(lookup)
+        .map_err(|error| anyhow!("email configuration: {error:#}"))?
+    {
         Some(config) => {
             let web_url = config.web_url.clone();
             let api_url = config.api_url.clone();
+            let client = Arc::new(ResendClient::new(config));
+            resend = Some(client.clone());
             let mail = MailService::new(
                 notification_store.clone(),
-                Arc::new(ResendClient::new(config)),
+                client,
                 Arc::new(AccountEmails::new(account_store.clone(), clerk.clone())),
                 &web_url,
             )
@@ -617,6 +627,40 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         ),
         realtime.clone(),
     ));
+    let guest_mail_settings = guest_mail::Settings::from_lookup(lookup);
+    if guest_mail_settings.is_some() && resend.is_none() {
+        tracing::error!("Booking emails are off: RESEND_API_KEY is not set");
+    }
+    let guest_mail = guest_mail_settings.zip(resend);
+    let booking_emails = guest_mail.as_ref().map(|(settings, _)| {
+        Arc::new(guest_mail::BookingAddresses::new(
+            guest_mail::PostgresStore::new(pool.clone()),
+            settings.clone(),
+        )) as Arc<dyn direct_checkout::BookingEmails>
+    });
+    let mail_receiver = guest_mail.as_ref().map(|(settings, _)| {
+        Arc::new(guest_mail::Receiver::new(
+            guest_mail::PostgresStore::new(pool.clone()),
+            settings.clone(),
+        ))
+    });
+    let guest_mail = guest_mail.map(|(settings, resend)| {
+        Arc::new(guest_mail::Relay::new(
+            guest_mail::PostgresStore::new(pool.clone()),
+            settings,
+            resend,
+            Arc::new(AccountContacts {
+                accounts: account_store.clone(),
+                clerk: clerk.clone(),
+            }),
+            pms::HospitableBookings::new(
+                Arc::new(pms::HospitableSource::new("", "")),
+                property_systems.host_tokens.clone(),
+                Arc::new(pms::PostgresConnectionStore::new(pool.clone())),
+            ),
+            realtime.clone(),
+        ))
+    });
 
     let calendar_service = Arc::new(CalendarService::new(
         Arc::new(PostgresCalendarStore::new(pool.clone())),
@@ -669,6 +713,7 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
             clerk: clerk.clone(),
         },
         booking_service.clone(),
+        booking_emails,
     );
 
     let proof_store = Arc::new(PostgresProofStore::new(pool.clone()));
@@ -811,6 +856,7 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     deps.host_payouts = Some(host_payouts.clone());
     deps.stay_payouts = Some(stay_payouts.clone());
     deps.site_bookings = Some(site_booking_store);
+    deps.guest_mail = mail_receiver;
     deps.stripe_events = Some(Arc::new(stripe_events));
     deps.boosts = Some(boosts.clone());
     deps.feedback = Some(feedback);
@@ -852,6 +898,7 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         calendar_sync: calendar_service,
         site_bookings,
         site_messages,
+        guest_mail,
         account_deletion,
         listing_purge,
         photo_models,

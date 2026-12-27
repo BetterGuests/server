@@ -12,6 +12,7 @@ use super::{
     Reply, Role, Stay, Store, Summary,
 };
 use crate::db;
+use crate::guest_mail;
 use crate::stays::STARTED_STAY_CONDITION;
 
 macro_rules! booking_still_open {
@@ -114,7 +115,8 @@ static SUMMARY_COLUMNS: LazyLock<String> = LazyLock::new(|| {
 	  WHERE l.host_id = c.host_id AND b.guest_id = c.guest_id AND ",
         STARTED_STAY_CONDITION,
         "now()),
-	stay.id, to_char(stay.starts_on, 'YYYY-MM-DD'), to_char(stay.ends_on, 'YYYY-MM-DD'), stay.status",
+	stay.id, to_char(stay.starts_on, 'YYYY-MM-DD'), to_char(stay.ends_on, 'YYYY-MM-DD'), stay.status,
+	c.guest_id = $1 AND app.booking_email_changed(c.id)",
     ]
     .concat()
 });
@@ -399,6 +401,7 @@ fn scan_summary(row: &PgRow) -> Result<Summary, sqlx::Error> {
         stay_ended: row.try_get(13)?,
         stay,
         damage_reportable: row.try_get(14)?,
+        booking_email_changed: row.try_get(19)?,
         participants,
     })
 }
@@ -556,6 +559,12 @@ impl Store for PostgresMessageStore {
                 .execute(&mut *tx)
                 .await
                 .map_err(failed("update conversation"))?;
+            sqlx::query("SELECT app.queue_relay_message($1, $2)")
+                .bind(draft.id)
+                .bind(guest_mail::key(&draft.body))
+                .execute(&mut *tx)
+                .await
+                .map_err(failed("queue the message for Hospitable"))?;
         }
         let taken = || Error::InvalidMessage("that message id is already taken".to_owned());
         let message = match select_message(&mut tx, conversation_id, draft.id).await {

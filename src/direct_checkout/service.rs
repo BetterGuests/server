@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 use super::host_calendar::{HostCalendars, follow_the_calendar};
 use super::{
-    CheckoutListing, CheckoutQuote, Error, GuestContacts, GuestScreening, Line, LineKind, Listings,
-    MAX_GUESTS_OF_ONE_KIND, NightPrice, Purpose, Quotes, Stay,
+    BookingEmails, CheckoutListing, CheckoutQuote, Error, GuestContacts, GuestScreening, Line,
+    LineKind, Listings, MAX_GUESTS_OF_ONE_KIND, NightPrice, Purpose, Quotes, Stay,
 };
 use crate::bookings::MAX_DAYS_AHEAD;
 use crate::pricing::DirectCheckout;
@@ -28,6 +28,7 @@ pub struct CheckoutService {
     listings: Arc<dyn Listings>,
     screening: Arc<dyn GuestScreening>,
     contacts: Option<Arc<dyn GuestContacts>>,
+    booking_emails: Option<Arc<dyn BookingEmails>>,
     calendars: Option<Arc<HostCalendars>>,
     now: Clock,
 }
@@ -47,6 +48,7 @@ impl CheckoutService {
             listings,
             screening,
             contacts: None,
+            booking_emails: None,
             calendars: None,
             now: Arc::new(Utc::now),
         }
@@ -54,6 +56,11 @@ impl CheckoutService {
 
     pub fn with_contacts(mut self, contacts: Arc<dyn GuestContacts>) -> Self {
         self.contacts = Some(contacts);
+        self
+    }
+
+    pub fn with_booking_emails(mut self, booking_emails: Arc<dyn BookingEmails>) -> Self {
+        self.booking_emails = Some(booking_emails);
         self
     }
 
@@ -81,7 +88,7 @@ impl CheckoutService {
             .filter(|linked| linked.host_id == listing.host_id)
             .ok_or(Error::ListingNotFound)?;
         refuse_unbookable_dates(&stay, &listing.time_zone, (self.now)())?;
-        let guest = match purpose {
+        let mut guest = match purpose {
             Purpose::PriceView => GuestDetails::default(),
             Purpose::Reserve => self.cleared_to_reserve(guest_id, &stay).await?,
         };
@@ -91,6 +98,17 @@ impl CheckoutService {
         };
         if let Some(days) = &calendar {
             follow_the_calendar(stay.listing_id, days, stay.starts_on, stay.ends_on)?;
+        }
+        let mut booking_email = None;
+        if purpose == Purpose::Reserve
+            && let Some(emails) = &self.booking_emails
+        {
+            booking_email = emails
+                .address_for(guest_id, linked.host_id, &stay, &guest.email)
+                .await;
+            if let Some(address) = &booking_email {
+                guest.email.clone_from(address);
+            }
         }
         let request = QuoteRequest {
             property_id: linked.property_id,
@@ -120,6 +138,7 @@ impl CheckoutService {
             quote,
             (stay.ends_on - stay.starts_on).num_days(),
             nights,
+            booking_email,
         ))
     }
 
@@ -338,7 +357,12 @@ fn matching_nights(stay_cents: i64, nights: Vec<(NaiveDate, i64)>) -> Vec<NightP
         .collect()
 }
 
-fn checkout_quote(quote: StayQuote, nights: i64, nightly: Vec<(NaiveDate, i64)>) -> CheckoutQuote {
+fn checkout_quote(
+    quote: StayQuote,
+    nights: i64,
+    nightly: Vec<(NaiveDate, i64)>,
+    booking_email: Option<String>,
+) -> CheckoutQuote {
     let nightly = matching_nights(quote.stay_cents, nightly);
     let charged = |kind: LineKind| {
         move |charge: pms::Charge| Line {
@@ -365,6 +389,7 @@ fn checkout_quote(quote: StayQuote, nights: i64, nightly: Vec<(NaiveDate, i64)>)
         lines,
         nights: nightly,
         total_cents: quote.total_cents,
+        booking_email,
     }
 }
 

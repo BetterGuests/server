@@ -50,6 +50,7 @@ async fn a_price_view_becomes_stay_fee_and_tax_lines_and_sends_no_guest_details(
             ],
             nights: Vec::new(),
             total_cents: 121322,
+            booking_email: None,
         }
     );
     let seen = log.lock().unwrap()[0].clone();

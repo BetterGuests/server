@@ -475,3 +475,34 @@ async fn photos_and_stickers_are_stored_without_words() {
         .expect("delete photo");
     assert_eq!(removed, key);
 }
+
+#[tokio::test]
+async fn a_guest_with_a_booking_can_message_the_host_and_get_an_answer() {
+    let Some(fixture) = Fixture::new().await else {
+        return;
+    };
+    let booking_id = fixture.request_stay(10).await;
+    let target = OpenTarget {
+        booking_id,
+        ..OpenTarget::default()
+    };
+    let opened = fixture
+        .store
+        .open(fixture.guest, Uuid::new_v4(), target, Utc::now())
+        .await
+        .expect("open by booking");
+    assert_eq!(opened, fixture.conversation);
+    fixture.say(fixture.guest, "Is there parking?", 1).await;
+    let summary = fixture.summary(fixture.host).await;
+    assert_eq!(summary.unread_count, 1);
+    assert_eq!(summary.last_message_preview, "Is there parking?");
+    fixture.say(fixture.host, "Yes, two spots.", 2).await;
+    let bodies: Vec<String> = fixture
+        .page(fixture.guest)
+        .await
+        .into_iter()
+        .map(|message| message.body)
+        .collect();
+    assert_eq!(bodies.len(), 2);
+    assert!(bodies.contains(&"Yes, two spots.".to_owned()));
+}

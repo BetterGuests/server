@@ -85,6 +85,7 @@ async fn run() -> anyhow::Result<()> {
             calendar_sync,
             site_bookings,
             site_messages,
+            guest_mail,
             account_deletion,
             listing_purge,
             photo_models: _,
@@ -105,6 +106,9 @@ async fn run() -> anyhow::Result<()> {
         supervised!(jobs, "calendar sync", calendar_sync);
         supervised!(jobs, "bookings on host sites", site_bookings);
         supervised!(jobs, "messages from host sites", site_messages);
+        if let Some(guest_mail) = guest_mail {
+            supervised!(jobs, "booking emails", guest_mail);
+        }
         supervised!(jobs, "account deletion", account_deletion);
         supervised!(jobs, "removed listing cleanup", listing_purge);
     } else {

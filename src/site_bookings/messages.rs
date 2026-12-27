@@ -6,8 +6,9 @@ use tokio::time::MissedTickBehavior;
 use uuid::Uuid;
 
 use super::service::trying_again_soon_is_no_use;
-use super::{Error, PostgresStore};
+use super::{Error, PostedMessage, PostgresStore};
 use crate::contact_info;
+use crate::guest_mail;
 use crate::messages::{
     Event, MAX_BODY_RUNES, MESSAGE_EVENT_KIND, Message, MessageEvent, Publisher, Role,
 };
@@ -22,7 +23,7 @@ pub struct MessageCopier {
     publisher: Arc<dyn Publisher>,
 }
 
-pub(super) fn without_contact_details(body: &str) -> String {
+pub(crate) fn without_contact_details(body: &str) -> String {
     if !contact_info::found(body) {
         return body.chars().take(MAX_BODY_RUNES).collect();
     }
@@ -39,6 +40,31 @@ pub(super) fn without_contact_details(body: &str) -> String {
         return LEFT_OUT.to_owned();
     }
     kept.chars().take(MAX_BODY_RUNES).collect()
+}
+
+pub(crate) fn announce(
+    publisher: &dyn Publisher,
+    posted: PostedMessage,
+    message_id: Uuid,
+    from_host: bool,
+    automatic: bool,
+    body: String,
+) {
+    let event = Event::Message(Box::new(MessageEvent {
+        conversation_id: posted.conversation_id,
+        message: Message {
+            id: message_id,
+            conversation_id: posted.conversation_id,
+            sender_role: if from_host { Role::Host } else { Role::Guest },
+            body,
+            created_at: posted.created_at,
+            automatic,
+            ..Message::default()
+        },
+    }));
+    for account in [posted.guest_id, posted.host_id] {
+        publisher.publish(account, MESSAGE_EVENT_KIND, &event);
+    }
 }
 
 fn fingerprint(message: &SiteMessage) -> Vec<u8> {
@@ -95,30 +121,26 @@ impl MessageCopier {
             let message_id = Uuid::new_v4();
             let posted = self
                 .store
-                .post_message(id, &fingerprint(&there), &there, &body, message_id)
+                .post_message(
+                    id,
+                    &fingerprint(&there),
+                    &guest_mail::key(&there.body),
+                    &there,
+                    &body,
+                    message_id,
+                )
                 .await?;
             let Some(posted) = posted else {
                 continue;
             };
-            let event = Event::Message(Box::new(MessageEvent {
-                conversation_id: posted.conversation_id,
-                message: Message {
-                    id: message_id,
-                    conversation_id: posted.conversation_id,
-                    sender_role: if there.from_host {
-                        Role::Host
-                    } else {
-                        Role::Guest
-                    },
-                    body,
-                    created_at: posted.created_at,
-                    automatic: there.automatic,
-                    ..Message::default()
-                },
-            }));
-            for account in [posted.guest_id, posted.host_id] {
-                self.publisher.publish(account, MESSAGE_EVENT_KIND, &event);
-            }
+            announce(
+                self.publisher.as_ref(),
+                posted,
+                message_id,
+                there.from_host,
+                there.automatic,
+                body,
+            );
         }
         Ok(())
     }
