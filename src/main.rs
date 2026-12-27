@@ -83,8 +83,6 @@ async fn run() -> anyhow::Result<()> {
             boosts,
             trip_updates,
             calendar_sync,
-            repull_sync,
-            repull_sends,
             site_bookings,
             site_messages,
             account_deletion,
@@ -105,12 +103,6 @@ async fn run() -> anyhow::Result<()> {
         supervised!(jobs, "boost renewals", boosts);
         supervised!(jobs, "trip updates", trip_updates);
         supervised!(jobs, "calendar sync", calendar_sync);
-        if let Some(repull_sync) = repull_sync {
-            supervised!(jobs, "Repull sync", repull_sync);
-        }
-        if let Some(repull_sends) = repull_sends {
-            supervised!(jobs, "Repull sends", repull_sends);
-        }
         supervised!(jobs, "bookings on host sites", site_bookings);
         supervised!(jobs, "messages from host sites", site_messages);
         supervised!(jobs, "account deletion", account_deletion);

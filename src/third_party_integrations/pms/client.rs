@@ -21,7 +21,7 @@ const PARALLEL_DETAIL_LOOKUPS: usize = 5;
 const LONGEST_RETRY_WAIT: Duration = Duration::from_secs(3);
 const PREVIOUS_USER_AGENT: &str = "Go-http-client/1.1";
 
-pub(in crate::third_party_integrations) fn new_api_client() -> reqwest::Client {
+pub(super) fn new_api_client() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(API_REQUEST_DEADLINE)
         .redirect(Policy::none())
@@ -30,9 +30,7 @@ pub(in crate::third_party_integrations) fn new_api_client() -> reqwest::Client {
         .expect("property system HTTP client")
 }
 
-pub(in crate::third_party_integrations) trait Payload:
-    DeserializeOwned + Default
-{
+pub(super) trait Payload: DeserializeOwned + Default {
     fn accepts(value: &Value) -> bool {
         value.is_object()
     }
@@ -238,7 +236,7 @@ pub(super) async fn post_json<T: Payload>(
     send_json(client, request, deadline, refusal).await
 }
 
-pub(in crate::third_party_integrations) fn with_json(
+pub(super) fn with_json(
     request: RequestBuilder,
     body: &impl Serialize,
 ) -> Result<RequestBuilder, Error> {
@@ -246,7 +244,7 @@ pub(in crate::third_party_integrations) fn with_json(
     Ok(request.header(CONTENT_TYPE, "application/json").body(body))
 }
 
-pub(in crate::third_party_integrations) async fn send_json<T: Payload>(
+pub(super) async fn send_json<T: Payload>(
     client: &reqwest::Client,
     request: RequestBuilder,
     deadline: Instant,
@@ -328,9 +326,7 @@ where
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, PartialOrd)]
-pub(in crate::third_party_integrations) struct FlexibleNumber(
-    pub(in crate::third_party_integrations) f64,
-);
+pub(super) struct FlexibleNumber(pub(super) f64);
 
 impl<'de> Deserialize<'de> for FlexibleNumber {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -346,9 +342,7 @@ impl<'de> Deserialize<'de> for FlexibleNumber {
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
-pub(in crate::third_party_integrations) struct FlexibleId(
-    pub(in crate::third_party_integrations) String,
-);
+pub(super) struct FlexibleId(pub(super) String);
 
 impl<'de> Deserialize<'de> for FlexibleId {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

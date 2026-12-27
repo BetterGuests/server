@@ -262,14 +262,6 @@ pub enum Error {
     PaymentsPaused,
     #[error("the payment did not go through, so this booking is off")]
     PaymentFailed,
-    #[error(
-        "those dates were just booked somewhere else, so this request is closed and the guest was not charged"
-    )]
-    DatesTaken,
-    #[error(
-        "your booking system did not confirm the dates, so nothing is approved and the guest was not charged; try again in a few minutes"
-    )]
-    BookingSystemUnavailable,
     #[error("context deadline exceeded")]
     ApprovalTimedOut,
     #[error(transparent)]
@@ -405,19 +397,6 @@ pub trait GuestPayments: Send + Sync {
     async fn charge_or_release(&self, booking_id: Uuid);
     async fn look_again(&self, guest_id: Uuid, booking_id: Uuid);
     fn release_soon(&self, booking_id: Uuid);
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Reserved {
-    NotLinked,
-    Held,
-    DatesTaken,
-}
-
-#[async_trait]
-pub trait BookingSystem: Send + Sync {
-    async fn reserve(&self, detail: &Detail) -> Result<Reserved, Error>;
-    fn take_back_soon(&self, booking_ids: Vec<Uuid>);
 }
 
 #[cfg(test)]

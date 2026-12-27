@@ -71,7 +71,6 @@ use crate::stripe_api;
 use crate::team_events::{PostgresTeamEventsStore, TeamEventsService};
 use crate::test_skip::Shortcuts;
 use crate::third_party_integrations::pms::{self, PmsApi};
-use crate::third_party_integrations::repull;
 use crate::time_zones::TimeZoneService;
 use crate::trust;
 use crate::user_map::{ClerkDirectory, UserMapService};
@@ -96,8 +95,6 @@ pub struct RouteJobs {
     pub boosts: Arc<boosts::Service>,
     pub trip_updates: Arc<JourneyService>,
     pub calendar_sync: Arc<CalendarService>,
-    pub repull_sync: Option<Arc<repull::Syncer>>,
-    pub repull_sends: Option<Arc<repull::Sender>>,
     pub site_bookings: Arc<site_bookings::Service>,
     pub site_messages: Arc<site_bookings::MessageCopier>,
     pub account_deletion: Arc<AccountDeletionService>,
@@ -214,7 +211,6 @@ fn agent_sign_in(lookup: Lookup<'_>, pool: &PgPool) -> anyhow::Result<Option<Age
 
 struct PropertySystems {
     api: PmsApi,
-    importer: Arc<pms::ImportService>,
     host_tokens: Arc<dyn pms::HostTokens>,
     hospitable_quotes: Option<Arc<dyn pms::Quoter>>,
 }
@@ -266,7 +262,7 @@ fn property_import(
         importer = importer.with_personal_tokens(personal.clone());
     }
     let importer = Arc::new(importer);
-    let mut api = PmsApi::new(importer.clone())
+    let mut api = PmsApi::new(importer)
         .with_sign_ins(sign_ins.clone())
         .with_connection_check(connections.clone())
         .with_connection_book(connections);
@@ -275,7 +271,6 @@ fn property_import(
     }
     Ok(PropertySystems {
         api,
-        importer,
         host_tokens: Arc::new(pms::EitherTokens { personal, sign_ins }),
         hospitable_quotes,
     })
@@ -559,27 +554,7 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     let listing_photos = storage.clone().map(listings::listing_objects_from);
     let reviewed_photos = listing_photos.clone();
 
-    let repull = repull::Link::from_lookup(lookup, pool).map(Arc::new);
-    let repull_sync = repull.clone().map(|link| {
-        let prices = Arc::new(PostgresPricingStore::new(pool.clone()));
-        Arc::new(repull::Syncer::new(link, prices))
-    });
-    let repull_sends = repull
-        .clone()
-        .zip(repull_sync.clone())
-        .map(|(link, syncer)| {
-            let contacts = AccountContacts {
-                accounts: account_store.clone(),
-                clerk: clerk.clone(),
-            };
-            Arc::new(repull::Sender::new(link, syncer, Arc::new(contacts)))
-        });
     let site_booking_store = Arc::new(site_bookings::PostgresStore::new(pool.clone()));
-    let repull_events = repull
-        .clone()
-        .zip(repull_sync.clone())
-        .and_then(|(link, syncer)| repull::EventReceiver::new(link, syncer))
-        .map(Arc::new);
 
     let mut cancellations = CancellationService::new(
         Arc::new(PostgresCancellationStore::new(pool.clone())),
@@ -589,9 +564,6 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     .with_guest_payments(guest_payments.clone());
     if let Some(photos) = &listing_photos {
         cancellations = cancellations.with_listing_photos(photos.clone());
-    }
-    if let Some(sends) = &repull_sends {
-        cancellations = cancellations.with_booking_system(sends.clone());
     }
     let cancellations = Arc::new(cancellations);
     journey.with_upkeep(cancellations.clone());
@@ -619,14 +591,11 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     .map_err(|error| anyhow!("property system configuration: {error:#}"))?;
     let site_bookings = Arc::new(site_bookings::Service::new(
         site_booking_store.clone(),
-        site_bookings::Readers {
-            repull: repull.clone(),
-            hospitable: pms::HospitableBookings::new(
-                Arc::new(pms::HospitableSource::new("", "")),
-                property_systems.host_tokens.clone(),
-                Arc::new(pms::PostgresConnectionStore::new(pool.clone())),
-            ),
-        },
+        pms::HospitableBookings::new(
+            Arc::new(pms::HospitableSource::new("", "")),
+            property_systems.host_tokens.clone(),
+            Arc::new(pms::PostgresConnectionStore::new(pool.clone())),
+        ),
         Arc::new(AccountContacts {
             accounts: account_store.clone(),
             clerk: clerk.clone(),
@@ -642,18 +611,6 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         ),
         realtime.clone(),
     ));
-    let repull_connect = repull
-        .clone()
-        .zip(repull_sync.clone())
-        .and_then(|(link, syncer)| {
-            repull::ConnectService::new(
-                link,
-                syncer,
-                property_systems.importer.clone(),
-                &lookup("APP_WEB_URL"),
-            )
-        })
-        .map(Arc::new);
 
     let calendar_service = Arc::new(CalendarService::new(
         Arc::new(PostgresCalendarStore::new(pool.clone())),
@@ -679,9 +636,6 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         booking_service = booking_service
             .with_gate(trust.clone())
             .with_link_check(trust.clone());
-    }
-    if let Some(sends) = &repull_sends {
-        booking_service = booking_service.with_booking_system(sends.clone());
     }
     let booking_service = Arc::new(booking_service);
     let host_calendars = Arc::new(HostCalendars::new(
@@ -860,9 +814,6 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     deps.airbnb_prices = Some(Arc::new(airbnb_prices::Service::new(Arc::new(
         airbnb_prices::PostgresStore::new(pool.clone()),
     ))));
-    deps.repull = repull;
-    deps.repull_events = repull_events;
-    deps.repull_connect = repull_connect;
     deps.shortcuts = shortcuts;
     deps.bans = Some(Arc::new(BanService::new(
         ban_store,
@@ -893,8 +844,6 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         boosts,
         trip_updates: journey,
         calendar_sync: calendar_service,
-        repull_sync,
-        repull_sends,
         site_bookings,
         site_messages,
         account_deletion,

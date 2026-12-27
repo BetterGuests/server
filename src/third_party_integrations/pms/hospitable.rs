@@ -583,7 +583,7 @@ impl QuoteData {
     }
 }
 
-pub(in crate::third_party_integrations) fn room_type(name: &str) -> ListingType {
+pub(super) fn room_type(name: &str) -> ListingType {
     match name {
         "entire_home" => ListingType::ENTIRE_PLACE,
         "private_room" => ListingType::PRIVATE_ROOM,

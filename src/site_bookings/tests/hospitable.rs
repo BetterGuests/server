@@ -23,7 +23,7 @@ const RENEWED: &str = "renewed-token";
 pub(super) struct World {
     bookings: HashMap<String, Value>,
     queries: Vec<HashMap<String, String>>,
-    calls: usize,
+
     messages: HashMap<String, Vec<Value>>,
     answer: Option<StatusCode>,
     accepts: Option<&'static str>,
@@ -84,7 +84,7 @@ async fn list(
     RawQuery(query): RawQuery,
 ) -> Response {
     let mut world = world.lock().unwrap();
-    world.calls += 1;
+
     if let Some(refusal) = refusal(&world, &headers) {
         return refusal;
     }
@@ -116,8 +116,8 @@ async fn list(
 }
 
 async fn one(Shared(world): Shared<Kept>, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    let mut world = world.lock().unwrap();
-    world.calls += 1;
+    let world = world.lock().unwrap();
+
     if let Some(refusal) = refusal(&world, &headers) {
         return refusal;
     }
@@ -132,8 +132,8 @@ async fn thread(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    let mut world = world.lock().unwrap();
-    world.calls += 1;
+    let world = world.lock().unwrap();
+
     if let Some(refusal) = refusal(&world, &headers) {
         return refusal;
     }
@@ -165,7 +165,7 @@ impl FakeHospitable {
         self.world.lock().unwrap()
     }
 
-    fn change(&self, id: &str, path: &str, value: Value) {
+    pub(super) fn change(&self, id: &str, path: &str, value: Value) {
         *self
             .world()
             .bookings
@@ -174,14 +174,10 @@ impl FakeHospitable {
             .pointer_mut(path)
             .unwrap() = value;
     }
-
-    fn calls(&self) -> usize {
-        self.world().calls
-    }
 }
 
 impl Site {
-    fn booked_on_hospitable(&self, from: u64, to: u64, guest: Value) -> String {
+    pub(super) fn booked_on_hospitable(&self, from: u64, to: u64, guest: Value) -> String {
         let id = Uuid::new_v4().to_string();
         let booking = json!({
             "id": id,
@@ -207,10 +203,6 @@ impl Site {
         id
     }
 
-    fn our_hospitable_guest(&self) -> Value {
-        json!({ "first_name": "M", "last_name": null, "email": format!("{}@EXAMPLE.com", self.guest) })
-    }
-
     async fn stuck_row_looks_now(&self) {
         self.change(
             "UPDATE app.site_bookings SET look_at = now() - interval '1 minute' WHERE listing_id = $1",
@@ -221,12 +213,12 @@ impl Site {
 }
 
 #[tokio::test]
-async fn a_hospitable_booking_is_charged_without_repull() {
-    let Some(site) = Site::on_hospitable().await else {
+async fn a_hospitable_booking_is_charged() {
+    let Some(site) = Site::start().await else {
         return;
     };
     site.guest_opens_the_page(14, 17).await;
-    let id = site.booked_on_hospitable(14, 17, site.our_hospitable_guest());
+    let id = site.booked_on_hospitable(14, 17, site.our_guest());
     site.stuck_row_looks_now().await;
     site.look_a_day_later().await;
 
@@ -249,7 +241,7 @@ async fn a_hospitable_booking_is_charged_without_repull() {
 
 #[tokio::test]
 async fn hospitable_bookings_from_elsewhere_are_never_charged() {
-    let Some(site) = Site::on_hospitable().await else {
+    let Some(site) = Site::start().await else {
         return;
     };
     site.guest_opens_the_page(30, 33).await;
@@ -269,7 +261,7 @@ async fn hospitable_bookings_from_elsewhere_are_never_charged() {
         ("/reservation_status/current/category", json!("request")),
         ("/arrival_date", json!("not a date")),
     ] {
-        let id = site.booked_on_hospitable(30, 33, site.our_hospitable_guest());
+        let id = site.booked_on_hospitable(30, 33, site.our_guest());
         site.hospitable.change(&id, path, value);
     }
     site.look_a_day_later().await;
@@ -279,11 +271,11 @@ async fn hospitable_bookings_from_elsewhere_are_never_charged() {
 
 #[tokio::test]
 async fn a_cancelled_hospitable_booking_gives_the_fee_back() {
-    let Some(site) = Site::on_hospitable().await else {
+    let Some(site) = Site::start().await else {
         return;
     };
     site.guest_opens_the_page(30, 33).await;
-    let id = site.booked_on_hospitable(30, 33, site.our_hospitable_guest());
+    let id = site.booked_on_hospitable(30, 33, site.our_guest());
     site.look_a_day_later().await;
     assert_eq!(site.gateway.state().amounts, [FEE_CENTS]);
     site.hospitable.change(
@@ -298,7 +290,7 @@ async fn a_cancelled_hospitable_booking_gives_the_fee_back() {
 
 #[tokio::test]
 async fn a_hospitable_booking_with_only_the_name_waits_for_the_host() {
-    let Some(site) = Site::on_hospitable().await else {
+    let Some(site) = Site::start().await else {
         return;
     };
     site.guest_opens_the_page(30, 33).await;
@@ -318,28 +310,28 @@ async fn a_hospitable_booking_with_only_the_name_waits_for_the_host() {
 
 #[tokio::test]
 async fn one_hospitable_booking_counts_once() {
-    let Some(site) = Site::on_hospitable().await else {
+    let Some(site) = Site::start().await else {
         return;
     };
     site.guest_opens_the_page(30, 33).await;
     site.guest_opens_the_page(31, 34).await;
-    site.booked_on_hospitable(30, 33, site.our_hospitable_guest());
+    site.booked_on_hospitable(30, 33, site.our_guest());
     site.look_a_day_later().await;
     site.look_a_day_later().await;
     assert_eq!(site.gateway.state().amounts, [FEE_CENTS]);
 }
 
 #[tokio::test]
-async fn a_booking_already_counted_through_repull_is_not_counted_again() {
-    let Some(site) = Site::on_hospitable().await else {
+async fn a_booking_counted_under_an_older_number_is_not_counted_again() {
+    let Some(site) = Site::start().await else {
         return;
     };
-    let id = site.booked_on_hospitable(30, 33, site.our_hospitable_guest());
+    let id = site.booked_on_hospitable(30, 33, site.our_guest());
     let store = site.store();
-    let mut there = Reservation {
-        id: ReservationId::Hospitable(id.clone()),
+    let mut there = SiteReservation {
+        id: id.clone(),
         on_the_hosts_site: true,
-        standing: Standing::Booked,
+        status: SiteReservationStatus::Accepted,
         check_in: day(30),
         check_out: day(33),
         guest: None,
@@ -347,11 +339,9 @@ async fn a_booking_already_counted_through_repull_is_not_counted_again() {
         cleaning_cents: Some(CLEANING_CENTS),
         fees_listed: false,
         confirmation_code: Some(format!("HOST-{}", &id[..8])),
-        pms_reservation_id: None,
         booked_at: Some(Utc::now()),
-        first_seen_at: None,
     };
-    let unused = async |there: &Reservation| {
+    let unused = async |there: &SiteReservation| {
         store
             .unused_on_hospitable(site.listing, std::slice::from_ref(there))
             .await
@@ -377,21 +367,8 @@ async fn a_booking_already_counted_through_repull_is_not_counted_again() {
 }
 
 #[tokio::test]
-async fn a_listing_on_repull_is_not_also_read_from_hospitable() {
-    let Some(site) = Site::start().await else {
-        return;
-    };
-    site.link_to_hospitable().await;
-    site.guest_opens_the_page(30, 33).await;
-    site.booked_on_hospitable(30, 33, site.our_hospitable_guest());
-    site.look_a_day_later().await;
-    assert_eq!(site.hospitable.calls(), 0);
-    assert_eq!(site.status().await, "opened");
-}
-
-#[tokio::test]
 async fn a_refused_hospitable_token_is_renewed_once() {
-    let Some(site) = Site::on_hospitable().await else {
+    let Some(site) = Site::start().await else {
         return;
     };
     site.hospitable.world().accepts = Some(RENEWED);
@@ -410,8 +387,7 @@ async fn a_host_who_lost_the_connection_does_not_stop_the_others() {
         (false, Some(StatusCode::TOO_MANY_REQUESTS)),
         (false, Some(StatusCode::BAD_GATEWAY)),
     ] {
-        let (Some(broken), Some(fine)) = (Site::on_hospitable().await, Site::on_hospitable().await)
-        else {
+        let (Some(broken), Some(fine)) = (Site::start().await, Site::start().await) else {
             return;
         };
         *broken.hospitable.tokens.gone.lock().unwrap() = gone;
@@ -430,7 +406,7 @@ async fn a_host_who_lost_the_connection_does_not_stop_the_others() {
         assert_eq!(broken.status().await, "opened");
 
         fine.guest_opens_the_page(30, 33).await;
-        fine.booked_on_hospitable(30, 33, fine.our_hospitable_guest());
+        fine.booked_on_hospitable(30, 33, fine.our_guest());
         fine.look_a_day_later().await;
         assert_eq!(fine.gateway.state().amounts, [FEE_CENTS]);
     }
@@ -454,11 +430,11 @@ async fn hospitable_money_is_read_with_care() {
         (vec![("/financials/guest/total_price", Value::Null)], None),
         (vec![("/financials", Value::Null)], None),
     ] {
-        let Some(site) = Site::on_hospitable().await else {
+        let Some(site) = Site::start().await else {
             return;
         };
         site.guest_opens_the_page(30, 33).await;
-        let id = site.booked_on_hospitable(30, 33, site.our_hospitable_guest());
+        let id = site.booked_on_hospitable(30, 33, site.our_guest());
         for (path, value) in changes.clone() {
             site.hospitable.change(&id, path, value);
         }
@@ -471,7 +447,7 @@ async fn hospitable_money_is_read_with_care() {
 
 #[tokio::test]
 async fn every_page_of_hospitable_bookings_is_read() {
-    let Some(site) = Site::on_hospitable().await else {
+    let Some(site) = Site::start().await else {
         return;
     };
     site.guest_opens_the_page(30, 33).await;
@@ -479,7 +455,7 @@ async fn every_page_of_hospitable_bookings_is_read() {
     for _ in 0..100 {
         site.booked_on_hospitable(30, 33, stranger.clone());
     }
-    let id = site.booked_on_hospitable(30, 33, site.our_hospitable_guest());
+    let id = site.booked_on_hospitable(30, 33, site.our_guest());
     let last = "ffffffff-ffff-4fff-8fff-ffffffffffff".to_owned();
     let mut booking = site.hospitable.world().bookings.remove(&id).unwrap();
     let last = format!("{}{}", &last[..24], &id[24..]);
@@ -550,7 +526,7 @@ impl Site {
 
     async fn booked_with_messages(&self, messages: Vec<Value>) -> String {
         self.guest_opens_the_page(30, 33).await;
-        let id = self.booked_on_hospitable(30, 33, self.our_hospitable_guest());
+        let id = self.booked_on_hospitable(30, 33, self.our_guest());
         self.look_a_day_later().await;
         assert_eq!(self.status().await, "booked");
         self.hospitable
@@ -563,7 +539,7 @@ impl Site {
 
 #[tokio::test]
 async fn hospitable_messages_land_once_in_our_chat_in_order() {
-    let Some(site) = Site::on_hospitable().await else {
+    let Some(site) = Site::start().await else {
         return;
     };
     let mut rule = said("host", "Thanks for booking!", 30);
@@ -608,7 +584,7 @@ async fn hospitable_messages_land_once_in_our_chat_in_order() {
 
 #[tokio::test]
 async fn messages_wait_until_the_booking_is_surely_ours() {
-    let Some(site) = Site::on_hospitable().await else {
+    let Some(site) = Site::start().await else {
         return;
     };
     site.guest_opens_the_page(30, 33).await;
@@ -626,7 +602,7 @@ async fn messages_wait_until_the_booking_is_surely_ours() {
 
 #[tokio::test]
 async fn a_refused_token_pauses_the_messages_for_a_day() {
-    let Some(site) = Site::on_hospitable().await else {
+    let Some(site) = Site::start().await else {
         return;
     };
     site.booked_with_messages(vec![said("host", "Hello", 5)])
