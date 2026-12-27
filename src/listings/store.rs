@@ -10,10 +10,10 @@ use super::service::{MAX_PHOTOS, MIN_PUBLISH_PHOTOS};
 use super::{
     Amenity, CardBackfillStore, Error, FeaturedReader, HostListing, HostListingReader, HouseRule,
     Listing, ListingArchiveStore, ListingDeleteStore, ListingPhoto, ListingPrice,
-    ListingPublishStore, ListingPurgeStore, ListingRating, ListingStatus, ListingStore, MediaStore,
-    PhotoFingerprint, PhotoRefusal, PhotoScreening, PhotoToResize, PublicListing, PublicLocation,
-    PublishedListingReader, PublishedListingSearcher, ScreeningVerdict, SearchBox, SearchFilter,
-    SearchPoint, SearchResult, Setup,
+    ListingPublishStore, ListingPurgeStore, ListingRating, ListingStatus, ListingStore,
+    ListingSyncStore, MediaStore, PhotoFingerprint, PhotoRefusal, PhotoScreening, PhotoToResize,
+    PublicListing, PublicLocation, PublishedListingReader, PublishedListingSearcher,
+    ScreeningVerdict, SearchBox, SearchFilter, SearchPoint, SearchResult, Setup,
 };
 use crate::airbnb_prices::AirbnbPrice;
 use crate::db;
@@ -23,8 +23,8 @@ const FOREIGN_KEY_VIOLATION: &str = "23503";
 const RESTRICT_VIOLATION: &str = "23001";
 const UNIQUE_VIOLATION: &str = "23505";
 const CONVERSATIONS_TABLE: &str = "conversations";
-const MAX_HOST_LISTINGS: i64 = 100;
-const POSITION_SHIFT_DURING_REORDER: i64 = 1000;
+pub(super) const MAX_HOST_LISTINGS: i64 = 100;
+pub(super) const POSITION_SHIFT_DURING_REORDER: i64 = 1000;
 const MAX_SEARCH_RESULTS: i64 = 200;
 const RANKING_MIN_REVIEWS: i32 = 3;
 const RANKING_MIN_RATED_LISTINGS: i64 = 20;
@@ -53,9 +53,44 @@ impl PostgresListingStore {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+
+    pub(super) async fn add_photo_within(
+        &self,
+        user_id: Uuid,
+        listing_id: Uuid,
+        photo: &ListingPhoto,
+        most: usize,
+    ) -> Result<(), Error> {
+        let mut tx = db::user_tx(&self.pool, user_id).await?;
+        lock_owned_listing(&mut tx, user_id, listing_id).await?;
+        let (count, next, duplicate): (i64, i32, bool) = sqlx::query_as(
+            "
+			SELECT count(*), coalesce(max(position) + 1, 0), coalesce(bool_or(object_key = $2), false)
+			FROM app.listing_photos WHERE listing_id = $1",
+        )
+        .bind(listing_id)
+        .bind(&photo.object_key)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(failed("count listing photos"))?;
+        if duplicate {
+            return Err(Error::PhotoAlreadyAdded);
+        }
+        if count >= most as i64 {
+            return Err(Error::TooManyPhotos);
+        }
+        refuse_listed_lookalike(&mut tx, listing_id, photo.fingerprint).await?;
+        let placed = ListingPhoto {
+            position: next.into(),
+            ..photo.clone()
+        };
+        insert_listing_photos(&mut tx, listing_id, &[placed]).await?;
+        tx.commit().await?;
+        Ok(())
+    }
 }
 
-fn failed(context: &'static str) -> impl FnOnce(sqlx::Error) -> Error {
+pub(super) fn failed(context: &'static str) -> impl FnOnce(sqlx::Error) -> Error {
     move |error| Error::context(context, error)
 }
 
@@ -667,6 +702,10 @@ impl ListingStore for PostgresListingStore {
     fn archiver(&self) -> Option<&dyn ListingArchiveStore> {
         Some(self)
     }
+
+    fn syncer(&self) -> Option<&dyn ListingSyncStore> {
+        Some(self)
+    }
 }
 
 #[async_trait]
@@ -856,32 +895,8 @@ impl MediaStore for PostgresListingStore {
         listing_id: Uuid,
         photo: &ListingPhoto,
     ) -> Result<(), Error> {
-        let mut tx = db::user_tx(&self.pool, user_id).await?;
-        lock_owned_listing(&mut tx, user_id, listing_id).await?;
-        let (count, next, duplicate): (i64, i32, bool) = sqlx::query_as(
-            "
-			SELECT count(*), coalesce(max(position) + 1, 0), coalesce(bool_or(object_key = $2), false)
-			FROM app.listing_photos WHERE listing_id = $1",
-        )
-        .bind(listing_id)
-        .bind(&photo.object_key)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(failed("count listing photos"))?;
-        if duplicate {
-            return Err(Error::PhotoAlreadyAdded);
-        }
-        if count >= MAX_PHOTOS as i64 {
-            return Err(Error::TooManyPhotos);
-        }
-        refuse_listed_lookalike(&mut tx, listing_id, photo.fingerprint).await?;
-        let placed = ListingPhoto {
-            position: next.into(),
-            ..photo.clone()
-        };
-        insert_listing_photos(&mut tx, listing_id, &[placed]).await?;
-        tx.commit().await?;
-        Ok(())
+        self.add_photo_within(user_id, listing_id, photo, MAX_PHOTOS)
+            .await
     }
 
     async fn remove_photo(

@@ -253,16 +253,22 @@ fn property_import(
             .or_insert(token_source);
     }
     let photos = pms::WebPhotoFetcher::new(public_web::Client::new(pms::PHOTO_DOWNLOAD_DEADLINE)?);
-    let mut importer =
-        pms::ImportService::new(sources, listing_store, listing_service, Arc::new(photos))
-            .with_sign_ins(sign_ins.clone())
-            .with_connections(connections.clone())
-            .with_links(connections.clone());
+    let mut importer = pms::ImportService::new(
+        sources,
+        listing_store,
+        listing_service.clone(),
+        Arc::new(photos),
+    )
+    .with_sync(listing_service)
+    .with_sign_ins(sign_ins.clone())
+    .with_connections(connections.clone())
+    .with_links(connections.clone());
     if let Some(personal) = &personal {
         importer = importer.with_personal_tokens(personal.clone());
     }
     let importer = Arc::new(importer);
-    let mut api = PmsApi::new(importer)
+    let mut api = PmsApi::new(importer.clone())
+        .with_sync(importer)
         .with_sign_ins(sign_ins.clone())
         .with_connection_check(connections.clone())
         .with_connection_book(connections);

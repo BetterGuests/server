@@ -13,6 +13,7 @@ mod public;
 mod purge;
 mod service;
 mod store;
+mod sync;
 
 pub use amenities::Amenity;
 pub use backfill::CardBackfillService;
@@ -35,6 +36,11 @@ pub use purge::{PurgeJob, purge_days_from};
 pub use service::{ListingService, is_property_type};
 pub use store::{
     PostgresListingStore, insert_listing_amenities, insert_listing_photos, insert_listing_rules,
+};
+
+pub use sync::{
+    HostListingDetails, ListingDetails, ListingSyncStore, MIN_SYNCED_PHOTOS, PhotoSettlement,
+    PlacedPhoto, is_nightly_price,
 };
 
 #[cfg(test)]

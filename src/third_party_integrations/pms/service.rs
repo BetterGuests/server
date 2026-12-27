@@ -12,11 +12,12 @@ use super::personal_tokens::PersonalTokens;
 use super::text::{go_lower, go_upper, with_scheme};
 use super::{
     Answer, Candidate, ConnectionRecorder, Credentials, Draft, DraftWriter, Error, HostTokens,
-    Importer, Link, MAX_CREDENTIAL_LENGTH, MAX_HOST_LISTINGS, MAX_PHOTOS_PER_LISTING,
-    MAX_PROPERTIES, MAX_PROPERTIES_PER_BATCH, MINIMUM_BOOKING_AGE, MISSING_BATHROOMS, MISSING_BEDS,
-    MISSING_PROPERTY_TYPE, Outcome, PARALLEL_PHOTO_JOBS, PHOTO_JOB_DEADLINE, PHOTO_PROGRESS_KEPT,
-    PHOTO_RETRY_DELAYS, PLATFORM_CURRENCY, PROVIDER_DEADLINE, PassOpener, PhotoError, PhotoFetcher,
-    PhotoProgress, Property, PropertyLinks, ProviderName, Selection, Source, State,
+    Importer, Link, ListingRefresher, MAX_CREDENTIAL_LENGTH, MAX_HOST_LISTINGS,
+    MAX_PHOTOS_PER_LISTING, MAX_PROPERTIES, MAX_PROPERTIES_PER_BATCH, MINIMUM_BOOKING_AGE,
+    MISSING_BATHROOMS, MISSING_BEDS, MISSING_PROPERTY_TYPE, Outcome, PARALLEL_PHOTO_JOBS,
+    PHOTO_JOB_DEADLINE, PHOTO_PROGRESS_KEPT, PHOTO_RETRY_DELAYS, PLATFORM_CURRENCY,
+    PROVIDER_DEADLINE, PassOpener, PhotoError, PhotoFetcher, PhotoProgress, Property,
+    PropertyLinks, ProviderName, Selection, Source, State,
 };
 use crate::contact_info;
 use crate::listings::{
@@ -25,37 +26,43 @@ use crate::listings::{
 };
 
 type BackgroundSpawner = Box<dyn Fn(BoxFuture<'static, ()>) + Send + Sync>;
-type Taken = HashMap<String, Option<Uuid>>;
-type Filling = Arc<Mutex<HashMap<Uuid, Fill>>>;
+pub(super) type Taken = HashMap<String, Option<Uuid>>;
+pub(super) type Filling = Arc<Mutex<HashMap<Uuid, Fill>>>;
 
 pub struct ImportService {
     sources: HashMap<ProviderName, Arc<dyn Source>>,
     existing: Arc<dyn HostListingReader>,
     writer: Arc<dyn DraftWriter>,
-    photos: Arc<dyn PhotoFetcher>,
+    pub(super) photos: Arc<dyn PhotoFetcher>,
     passes: Option<Arc<dyn PassOpener>>,
     personal: Option<Arc<PersonalTokens>>,
-    connections: Option<Arc<dyn ConnectionRecorder>>,
-    links: Option<Arc<dyn PropertyLinks>>,
-    photo_slots: Arc<Semaphore>,
-    filling: Filling,
-    in_background: BackgroundSpawner,
+    pub(super) connections: Option<Arc<dyn ConnectionRecorder>>,
+    pub(super) links: Option<Arc<dyn PropertyLinks>>,
+    pub(super) refresher: Option<Arc<dyn ListingRefresher>>,
+    pub(super) photo_slots: Arc<Semaphore>,
+    pub(super) filling: Filling,
+    pub(super) in_background: BackgroundSpawner,
 }
 
-struct Fill {
+pub(super) struct Fill {
     host_id: Uuid,
     total: usize,
-    saved: usize,
+    pub(super) saved: usize,
     settled_at: Option<Instant>,
 }
 
-struct Claim {
-    listing_id: Uuid,
+pub(super) struct Claim {
+    pub(super) listing_id: Uuid,
     filling: Filling,
 }
 
 impl Claim {
-    fn take(host_id: Uuid, listing_id: Uuid, total: usize, filling: &Filling) -> Option<Self> {
+    pub(super) fn take(
+        host_id: Uuid,
+        listing_id: Uuid,
+        total: usize,
+        filling: &Filling,
+    ) -> Option<Self> {
         let mut fills = filling.lock().unwrap_or_else(PoisonError::into_inner);
         fills.retain(|_, fill| {
             fill.settled_at
@@ -82,7 +89,7 @@ impl Claim {
         })
     }
 
-    fn update(&self, change: impl FnOnce(&mut Fill)) {
+    pub(super) fn update(&self, change: impl FnOnce(&mut Fill)) {
         if let Some(fill) = self
             .filling
             .lock()
@@ -108,6 +115,7 @@ struct PhotoJob {
 
 struct Owned {
     taken: Taken,
+    linked: HashMap<String, Uuid>,
     count: usize,
     drafts_without_photos: HashSet<Uuid>,
 }
@@ -147,6 +155,7 @@ impl ImportService {
             personal: None,
             connections: None,
             links: None,
+            refresher: None,
             photo_slots: Arc::new(Semaphore::new(PARALLEL_PHOTO_JOBS)),
             filling: Filling::default(),
             in_background: Box::new(|work| {
@@ -175,6 +184,11 @@ impl ImportService {
         self
     }
 
+    pub fn with_sync(mut self, refresher: Arc<dyn ListingRefresher>) -> Self {
+        self.refresher = Some(refresher);
+        self
+    }
+
     pub fn with_background(
         mut self,
         spawn: impl Fn(BoxFuture<'static, ()>) + Send + Sync + 'static,
@@ -183,7 +197,7 @@ impl ImportService {
         self
     }
 
-    async fn read(
+    pub(super) async fn read(
         &self,
         host_id: Uuid,
         provider: &ProviderName,
@@ -296,6 +310,7 @@ impl ImportService {
     ) -> Result<Brought<'a>, Error> {
         let Owned {
             mut taken,
+            linked,
             count: mut owned,
             drafts_without_photos,
         } = self.owned(host_id).await?;
@@ -310,7 +325,7 @@ impl ImportService {
         for property in properties.iter().filter(|property| wanted(property)) {
             let answer = answers.get(&property.id).cloned();
             let completed = answered(property.clone(), answer.unwrap_or_default());
-            let candidate = candidate_for(&completed, &taken);
+            let candidate = candidate_for(&completed, &taken, &linked);
             let mut outcome = Outcome {
                 id: property.id.clone(),
                 title: candidate.draft.title.clone(),
@@ -323,7 +338,7 @@ impl ImportService {
             };
             match candidate.state {
                 State::AlreadyAdded => {
-                    if let Some(link) = already_added(&candidate, &taken, &shared) {
+                    if let Some(link) = already_added(&candidate, &taken, &linked, &shared) {
                         if drafts_without_photos.contains(&link.listing_id)
                             && let Some(mut job) =
                                 self.photo_job(host_id, link.listing_id, property)
@@ -381,6 +396,10 @@ impl ImportService {
     }
 
     async fn owned(&self, host_id: Uuid) -> Result<Owned, Error> {
+        let linked = match &self.links {
+            Some(links) => links.linked(host_id, &ProviderName::HOSPITABLE).await?,
+            None => Vec::new(),
+        };
         let owned = self
             .existing
             .list_for_host(host_id)
@@ -395,6 +414,11 @@ impl ImportService {
         }
         Ok(Owned {
             taken,
+            linked: linked
+                .into_iter()
+                .filter(|link| owned.iter().any(|listing| listing.id == link.listing_id))
+                .map(|link| (link.property_id, link.listing_id))
+                .collect(),
             count: owned.len(),
             drafts_without_photos: owned
                 .iter()
@@ -533,7 +557,7 @@ async fn copy_photo(
     Ok(())
 }
 
-fn worth_another_try(error: &listings::BoxError) -> bool {
+pub(super) fn worth_another_try(error: &listings::BoxError) -> bool {
     error
         .downcast_ref::<PhotoError>()
         .is_some_and(PhotoError::is_temporary)
@@ -596,13 +620,13 @@ impl Importer for ImportService {
         let owned = self.owned(host_id).await?;
         let candidates: Vec<Candidate> = properties
             .iter()
-            .map(|property| candidate_for(property, &owned.taken))
+            .map(|property| candidate_for(property, &owned.taken, &owned.linked))
             .collect();
         let shared = shared_keys(&properties);
         let mut links = Vec::new();
         let mut jobs = Vec::new();
         for (property, candidate) in properties.iter().zip(&candidates) {
-            let Some(link) = already_added(candidate, &owned.taken, &shared) else {
+            let Some(link) = already_added(candidate, &owned.taken, &owned.linked, &shared) else {
                 continue;
             };
             if owned.drafts_without_photos.contains(&link.listing_id) {
@@ -702,8 +726,19 @@ fn collapsed(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn listing_key(title: &str, city: &str) -> String {
+pub(super) fn listing_key(title: &str, city: &str) -> String {
     go_lower(&format!("{}\0{}", collapsed(title), collapsed(city)))
+}
+
+pub(super) fn street_key(line1: &str, city: &str) -> String {
+    let words = |text: &str| {
+        go_lower(text)
+            .split(|letter: char| !letter.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    format!("{}\0{}", words(line1), words(city))
 }
 
 fn draft_key(property: &Property) -> String {
@@ -720,7 +755,18 @@ fn shared_keys(properties: &[Property]) -> HashSet<String> {
         .collect()
 }
 
-fn already_added(candidate: &Candidate, taken: &Taken, shared: &HashSet<String>) -> Option<Link> {
+fn already_added(
+    candidate: &Candidate,
+    taken: &Taken,
+    linked: &HashMap<String, Uuid>,
+    shared: &HashSet<String>,
+) -> Option<Link> {
+    if let Some(listing_id) = linked.get(&candidate.id) {
+        return Some(Link {
+            listing_id: *listing_id,
+            property_id: candidate.id.clone(),
+        });
+    }
     let key = listing_key(&candidate.draft.title, &candidate.draft.address.city);
     if candidate.state != State::AlreadyAdded || shared.contains(&key) {
         return None;
@@ -731,7 +777,7 @@ fn already_added(candidate: &Candidate, taken: &Taken, shared: &HashSet<String>)
     })
 }
 
-fn candidate_for(property: &Property, taken: &Taken) -> Candidate {
+fn candidate_for(property: &Property, taken: &Taken, linked: &HashMap<String, Uuid>) -> Candidate {
     let draft = draft_from(property);
     let missing = missing_from(&draft);
     let mut state = State::Ready;
@@ -742,7 +788,9 @@ fn candidate_for(property: &Property, taken: &Taken) -> Candidate {
             .iter()
             .all(|name| [MISSING_PROPERTY_TYPE, MISSING_BEDS, MISSING_BATHROOMS].contains(name));
     }
-    if taken.contains_key(&listing_key(&draft.title, &draft.address.city)) {
+    if linked.contains_key(&property.id)
+        || taken.contains_key(&listing_key(&draft.title, &draft.address.city))
+    {
         state = State::AlreadyAdded;
     }
     Candidate {
@@ -782,7 +830,7 @@ fn clean(value: &str, limit: usize) -> String {
     clip(&plain_text(value), limit)
 }
 
-fn draft_from(property: &Property) -> Draft {
+pub(super) fn draft_from(property: &Property) -> Draft {
     let address = &property.address;
     let address = Address {
         line1: clean(&address.line1, 300),
