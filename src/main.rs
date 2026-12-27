@@ -86,6 +86,7 @@ async fn run() -> anyhow::Result<()> {
             repull_sync,
             repull_sends,
             site_bookings,
+            site_messages,
             account_deletion,
             listing_purge,
             photo_models: _,
@@ -111,6 +112,7 @@ async fn run() -> anyhow::Result<()> {
             supervised!(jobs, "Repull sends", repull_sends);
         }
         supervised!(jobs, "bookings on host sites", site_bookings);
+        supervised!(jobs, "messages from host sites", site_messages);
         supervised!(jobs, "account deletion", account_deletion);
         supervised!(jobs, "removed listing cleanup", listing_purge);
     } else {

@@ -1,4 +1,5 @@
 mod http;
+mod messages;
 mod readers;
 mod service;
 mod store;
@@ -12,6 +13,7 @@ use crate::third_party_integrations::pms::{self, GuestDetails};
 use crate::third_party_integrations::repull;
 
 pub use http::{answer, dispute, disputes, overview, set_cleaning, settle_dispute};
+pub use messages::MessageCopier;
 pub use readers::Readers;
 pub use service::Service;
 pub use store::PostgresStore;
@@ -124,6 +126,14 @@ pub struct Kept {
     pub state: State,
     pub total_cents: Option<i64>,
     pub cleaning_cents: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PostedMessage {
+    pub conversation_id: Uuid,
+    pub guest_id: Uuid,
+    pub host_id: Uuid,
+    pub created_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

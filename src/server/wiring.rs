@@ -99,6 +99,7 @@ pub struct RouteJobs {
     pub repull_sync: Option<Arc<repull::Syncer>>,
     pub repull_sends: Option<Arc<repull::Sender>>,
     pub site_bookings: Arc<site_bookings::Service>,
+    pub site_messages: Arc<site_bookings::MessageCopier>,
     pub account_deletion: Arc<AccountDeletionService>,
     pub listing_purge: Arc<PurgeJob>,
     pub photo_models: Arc<PhotoModels>,
@@ -632,6 +633,15 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         }),
         host_billing.clone(),
     ));
+    let site_messages = Arc::new(site_bookings::MessageCopier::new(
+        site_booking_store.clone(),
+        pms::HospitableBookings::new(
+            Arc::new(pms::HospitableSource::new("", "")),
+            property_systems.host_tokens.clone(),
+            Arc::new(pms::PostgresConnectionStore::new(pool.clone())),
+        ),
+        realtime.clone(),
+    ));
     let repull_connect = repull
         .clone()
         .zip(repull_sync.clone())
@@ -886,6 +896,7 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         repull_sync,
         repull_sends,
         site_bookings,
+        site_messages,
         account_deletion,
         listing_purge,
         photo_models,

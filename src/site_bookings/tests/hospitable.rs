@@ -9,6 +9,8 @@ use axum::routing::get;
 use tokio::time::Instant;
 
 use super::*;
+use crate::messages::{Event, MESSAGE_EVENT_KIND, Publisher, Role};
+use crate::site_bookings::messages::{LEFT_OUT, without_contact_details};
 
 pub(super) const PROPERTY: &str = "c8c9f4d0-adf7-4562-8672-29f047a02b8b";
 const TOTAL_CENTS: i64 = 62_900;
@@ -22,6 +24,7 @@ pub(super) struct World {
     bookings: HashMap<String, Value>,
     queries: Vec<HashMap<String, String>>,
     calls: usize,
+    messages: HashMap<String, Vec<Value>>,
     answer: Option<StatusCode>,
     accepts: Option<&'static str>,
 }
@@ -124,12 +127,29 @@ async fn one(Shared(world): Shared<Kept>, headers: HeaderMap, Path(id): Path<Str
     }
 }
 
+async fn thread(
+    Shared(world): Shared<Kept>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let mut world = world.lock().unwrap();
+    world.calls += 1;
+    if let Some(refusal) = refusal(&world, &headers) {
+        return refusal;
+    }
+    match world.messages.get(&id) {
+        Some(messages) => Json(json!({ "data": messages })).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 impl FakeHospitable {
     pub(super) async fn start() -> Self {
         let world = Kept::default();
         let routes = axum::Router::new()
             .route("/v2/reservations", get(list))
             .route("/v2/reservations/{id}", get(one))
+            .route("/v2/reservations/{id}/messages", get(thread))
             .with_state(world.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -467,4 +487,178 @@ async fn every_page_of_hospitable_bookings_is_read() {
     site.hospitable.world().bookings.insert(last, booking);
     site.look_a_day_later().await;
     assert_eq!(site.gateway.state().amounts, [FEE_CENTS]);
+}
+
+#[derive(Default)]
+struct Published(Mutex<Vec<(Uuid, Role, String, bool)>>);
+
+impl Publisher for Published {
+    fn publish(&self, user_id: Uuid, kind: &str, event: &Event) {
+        assert_eq!(kind, MESSAGE_EVENT_KIND);
+        let Event::Message(event) = event else {
+            panic!("a message event");
+        };
+        self.0.lock().unwrap().push((
+            user_id,
+            event.message.sender_role,
+            event.message.body.clone(),
+            event.message.automatic,
+        ));
+    }
+}
+
+fn said(sender: &str, body: &str, minutes_ago: i64) -> Value {
+    json!({
+        "platform": "direct", "platform_id": 0, "content_type": "text/plain",
+        "body": body, "attachments": [], "sender_type": sender, "sender_role": null,
+        "sender": { "first_name": "Jane", "full_name": "Jane Doe" },
+        "created_at": (Utc::now() - TimeDelta::minutes(minutes_ago)).to_rfc3339(),
+        "source": "hospitable", "integration": null, "sent_reference_id": null, "reactions": [],
+    })
+}
+
+impl Site {
+    async fn copy_messages(&self) -> Arc<Published> {
+        let published = Arc::new(Published::default());
+        let copier = MessageCopier::new(
+            Arc::new(self.store()),
+            HospitableBookings::new(
+                Arc::new(HospitableSource::new("", "").with_base_url(&self.hospitable.url)),
+                self.hospitable.tokens.clone(),
+                Arc::new(PostgresConnectionStore::new(self.pool.clone())),
+            ),
+            published.clone(),
+        );
+        self.change("UPDATE app.site_bookings SET messages_look_at = NULL WHERE listing_id = $1")
+            .await;
+        copier.sweep().await.expect("copy messages");
+        published
+    }
+
+    async fn chat(&self) -> Vec<(bool, String, bool)> {
+        sqlx::query_as(
+            "SELECT m.sender_id = c.host_id, m.body, m.automatic
+             FROM app.messages m JOIN app.conversations c ON c.id = m.conversation_id
+             WHERE c.listing_id = $1 AND c.guest_id = $2 ORDER BY m.created_at",
+        )
+        .bind(self.listing)
+        .bind(self.guest)
+        .fetch_all(&self.admin)
+        .await
+        .unwrap()
+    }
+
+    async fn booked_with_messages(&self, messages: Vec<Value>) -> String {
+        self.guest_opens_the_page(30, 33).await;
+        let id = self.booked_on_hospitable(30, 33, self.our_hospitable_guest());
+        self.look_a_day_later().await;
+        assert_eq!(self.status().await, "booked");
+        self.hospitable
+            .world()
+            .messages
+            .insert(id.clone(), messages);
+        id
+    }
+}
+
+#[tokio::test]
+async fn hospitable_messages_land_once_in_our_chat_in_order() {
+    let Some(site) = Site::on_hospitable().await else {
+        return;
+    };
+    let mut rule = said("host", "Thanks for booking!", 30);
+    rule["source"] = json!("automated");
+    let mut photo = said("host", "", 5);
+    photo["attachments"] = json!([{ "type": "image", "url": "https://example.com/a.jpg" }]);
+    let id = site
+        .booked_with_messages(vec![
+            photo,
+            said("guest", "Is there parking?", 20),
+            rule,
+            said("robot", "nobody knows me", 10),
+        ])
+        .await;
+    let published = site.copy_messages().await;
+    let expected = [
+        (true, "Thanks for booking!".to_owned(), true),
+        (false, "Is there parking?".to_owned(), false),
+        (true, "[Photo]".to_owned(), false),
+    ];
+    assert_eq!(site.chat().await, expected);
+    let sent = published.0.lock().unwrap().clone();
+    assert_eq!(sent.len(), 6);
+    assert!(sent.contains(&(site.guest, Role::Host, "[Photo]".to_owned(), false)));
+    assert!(sent.contains(&(
+        site.host,
+        Role::Guest,
+        "Is there parking?".to_owned(),
+        false
+    )));
+
+    assert!(site.copy_messages().await.0.lock().unwrap().is_empty());
+    site.hospitable
+        .world()
+        .messages
+        .get_mut(&id)
+        .unwrap()
+        .push(said("host", "Yes, two spots.", 1));
+    assert_eq!(site.copy_messages().await.0.lock().unwrap().len(), 2);
+    assert_eq!(site.chat().await.len(), 4);
+}
+
+#[tokio::test]
+async fn messages_wait_until_the_booking_is_surely_ours() {
+    let Some(site) = Site::on_hospitable().await else {
+        return;
+    };
+    site.guest_opens_the_page(30, 33).await;
+    let guest = json!({ "first_name": "maria", "last_name": "STONE", "email": null });
+    let id = site.booked_on_hospitable(30, 33, guest);
+    site.hospitable
+        .world()
+        .messages
+        .insert(id, vec![said("guest", "Private to someone", 5)]);
+    site.look_a_day_later().await;
+    assert_eq!(site.status().await, "asked");
+    site.copy_messages().await;
+    assert!(site.chat().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_refused_token_pauses_the_messages_for_a_day() {
+    let Some(site) = Site::on_hospitable().await else {
+        return;
+    };
+    site.booked_with_messages(vec![said("host", "Hello", 5)])
+        .await;
+    for (answer, paused) in [
+        (StatusCode::TOO_MANY_REQUESTS, false),
+        (StatusCode::FORBIDDEN, true),
+    ] {
+        site.hospitable.world().answer = Some(answer);
+        site.copy_messages().await;
+        let waits_long: bool = sqlx::query_scalar(
+            "SELECT messages_look_at > now() + interval '1 hour' FROM app.site_bookings WHERE listing_id = $1",
+        )
+        .bind(site.listing)
+        .fetch_one(&site.admin)
+        .await
+        .unwrap();
+        assert_eq!(waits_long, paused, "{answer}");
+    }
+    assert!(site.chat().await.is_empty());
+}
+
+#[test]
+fn copied_messages_leave_out_contact_details() {
+    assert_eq!(
+        without_contact_details("Door is blue.\nBye"),
+        "Door is blue.\nBye"
+    );
+    assert_eq!(
+        without_contact_details("Welcome!\nCall 415 555 0132\nor jane@example.com\nSee you"),
+        format!("Welcome!\n{LEFT_OUT}\nSee you")
+    );
+    assert_eq!(without_contact_details("415 555\n0132 77"), LEFT_OUT);
+    assert_eq!(without_contact_details(&"a".repeat(5000)).len(), 4000);
 }

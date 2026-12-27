@@ -5,9 +5,10 @@ use sqlx::{PgPool, Postgres, Row};
 use uuid::Uuid;
 
 use super::{
-    Claimed, Dispute, Error, Kept, Match, Overview, Reservation, ReservationId, SentBooking,
-    SiteBooking, State, TeamView, UnclearBooking,
+    Claimed, Dispute, Error, Kept, Match, Overview, PostedMessage, Reservation, ReservationId,
+    SentBooking, SiteBooking, State, TeamView, UnclearBooking,
 };
+use crate::third_party_integrations::pms::SiteMessage;
 use crate::third_party_integrations::repull::our_code;
 use crate::{db, fees};
 
@@ -161,6 +162,56 @@ impl PostgresStore {
             .await
             .map_err(failed("finish looking for a site booking"))?;
         Ok(())
+    }
+
+    pub async fn claim_messages(&self) -> Result<Option<(Uuid, Uuid, String)>, Error> {
+        sqlx::query_as(
+            "SELECT claimed_id, claimed_host, claimed_reservation FROM app.claim_site_booking_messages()",
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(failed("claim messages of a site booking"))
+    }
+
+    pub async fn pause_messages(&self, id: Uuid) -> Result<(), Error> {
+        sqlx::query("SELECT app.pause_site_booking_messages($1)")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(failed("pause messages of a site booking"))?;
+        Ok(())
+    }
+
+    pub async fn post_message(
+        &self,
+        id: Uuid,
+        fingerprint: &[u8],
+        there: &SiteMessage,
+        body: &str,
+        message_id: Uuid,
+    ) -> Result<Option<PostedMessage>, Error> {
+        let row: Option<(Uuid, Uuid, Uuid, DateTime<Utc>)> = sqlx::query_as(
+            "SELECT thread, guest, host, posted_at
+             FROM app.post_site_booking_message($1, $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(id)
+        .bind(fingerprint)
+        .bind(there.from_host)
+        .bind(there.automatic)
+        .bind(body)
+        .bind(message_id)
+        .bind(Uuid::new_v4())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(failed("post a message of a site booking"))?;
+        Ok(row.map(
+            |(conversation_id, guest_id, host_id, created_at)| PostedMessage {
+                conversation_id,
+                guest_id,
+                host_id,
+                created_at,
+            },
+        ))
     }
 
     pub async fn record_match(

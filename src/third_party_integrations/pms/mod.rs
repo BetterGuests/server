@@ -5,6 +5,7 @@ mod guesty;
 mod hospitable;
 mod hospitable_bookings;
 mod hospitable_calendar;
+mod hospitable_messages;
 mod hostaway;
 mod http;
 mod lodgify;
@@ -40,6 +41,7 @@ pub use guesty::GuestySource;
 pub use hospitable::HospitableSource;
 pub use hospitable_bookings::{HospitableBookings, SiteReservation, SiteReservationStatus};
 pub use hospitable_calendar::{CalendarDay, NightState, check_stay, nightly_prices};
+pub use hospitable_messages::SiteMessage;
 pub use hostaway::HostawaySource;
 pub use http::{
     PmsApi, authorize, connect, connections, disconnect, forget_token, import_properties,

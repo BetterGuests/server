@@ -65,7 +65,7 @@ fn stops_every_look(error: &Error) -> bool {
     )
 }
 
-fn trying_again_soon_is_no_use(error: &Error) -> bool {
+pub(super) fn trying_again_soon_is_no_use(error: &Error) -> bool {
     match error {
         Error::PropertySystem(error) => matches!(
             error,
