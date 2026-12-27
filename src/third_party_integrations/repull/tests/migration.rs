@@ -36,6 +36,8 @@ const SITE_BOOKING_PROOF: &str =
     include_str!("../../../../db/migrations/00136_site_booking_proof.sql");
 const FEE_WITHOUT_CLEANING: &str =
     include_str!("../../../../db/migrations/00137_fee_without_cleaning.sql");
+const HOSPITABLE_SITE_BOOKINGS: &str =
+    include_str!("../../../../db/migrations/00138_hospitable_site_bookings.sql");
 
 fn halves(migration: &str) -> (String, String) {
     let migration = migration
@@ -91,9 +93,14 @@ async fn the_repull_migration_goes_down_and_up_again_cleanly() {
     let (up, down) = halves(PLACES_AND_SENDS);
     let (proof_up, proof_down) = halves(SITE_BOOKING_PROOF);
     let (cleaning_up, cleaning_down) = halves(FEE_WITHOUT_CLEANING);
+    let (hospitable_up, hospitable_down) = halves(HOSPITABLE_SITE_BOOKINGS);
     let mut tx = migrator.begin().await.unwrap();
     run(&mut tx, "TRUNCATE app.repull_sends").await.unwrap();
     let newest = schema(&mut tx).await;
+    run(&mut tx, &hospitable_down)
+        .await
+        .expect("Hospitable down");
+    let before_hospitable = schema(&mut tx).await;
     run(&mut tx, &cleaning_down).await.expect("cleaning down");
     let before_cleaning = schema(&mut tx).await;
     run(&mut tx, &proof_down).await.expect("proof down");
@@ -123,7 +130,14 @@ async fn the_repull_migration_goes_down_and_up_again_cleanly() {
     run(&mut tx, &proof_up).await.expect("proof up again");
     assert_eq!(schema(&mut tx).await, before_cleaning);
     run(&mut tx, &cleaning_up).await.expect("cleaning up again");
+    assert_eq!(schema(&mut tx).await, before_hospitable);
+    run(&mut tx, &hospitable_up)
+        .await
+        .expect("Hospitable up again");
     assert_eq!(schema(&mut tx).await, newest);
+    run(&mut tx, &hospitable_down)
+        .await
+        .expect("Hospitable down again");
     run(&mut tx, &cleaning_down)
         .await
         .expect("cleaning down again");
