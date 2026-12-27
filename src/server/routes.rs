@@ -775,6 +775,20 @@ fn mount_hosting(deps: &RouteDeps, api: &mut Mux) {
         "GET /api/v1/hosting/site-bookings",
         call(site_bookings::overview, &deps.site_bookings),
     );
+    api.handle(
+        "POST /api/v1/hosting/site-bookings/{site_booking_id}/answer",
+        per_account(
+            ACCOUNT_WRITES,
+            call(site_bookings::answer, &deps.site_bookings),
+        ),
+    );
+    api.handle(
+        "POST /api/v1/hosting/site-bookings/{site_booking_id}/dispute",
+        per_account(
+            ACCOUNT_WRITES,
+            call(site_bookings::dispute, &deps.site_bookings),
+        ),
+    );
     let boosts = &deps.boosts;
     api.handle("GET /api/v1/hosting/boosts", call(boosts::overview, boosts));
     api.handle(
@@ -1060,6 +1074,14 @@ fn mount_team(deps: &RouteDeps, api: &mut Mux) {
     api.handle(
         "POST /api/v1/admin/listing-photos/{photo_id}/decision",
         call(photo_reviews::decide_photo, &deps.photo_reviews),
+    );
+    api.handle(
+        "GET /api/v1/admin/site-booking-disputes",
+        call(site_bookings::disputes, &deps.site_bookings),
+    );
+    api.handle(
+        "POST /api/v1/admin/site-booking-disputes/{site_booking_id}/decision",
+        call(site_bookings::settle_dispute, &deps.site_bookings),
     );
     api.handle(
         "POST /api/v1/admin/bookings/{booking_id}/cancellation",

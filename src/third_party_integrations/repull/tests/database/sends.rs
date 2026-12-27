@@ -15,6 +15,7 @@ use crate::guest_payments::tests::fakes::{CaptureAnswer, STAY_CENTS, Setup};
 use crate::logging::captured::Captured;
 use crate::notifications::{self, JourneyService, PostgresNotificationStore};
 use crate::pricing::PostgresPricingStore;
+use crate::site_bookings;
 use crate::third_party_integrations::pms::GuestDetails;
 use crate::third_party_integrations::repull::fake_repull::{FakePlace, FakeReservation};
 
@@ -529,12 +530,25 @@ async fn a_connected_place_gets_a_note_and_no_email_from_repull() {
     let Some(desk) = Desk::open_connected().await else {
         return;
     };
-    desk.booked(20).await;
+    let booking_id = desk.booked(20).await;
+    let seen = site_bookings::PostgresStore::new(desk.setup.pool.clone())
+        .overview(desk.setup.host_id)
+        .await
+        .unwrap();
+    let [listed] = seen.sent.as_slice() else {
+        panic!("one sent booking: {seen:?}");
+    };
+    assert_eq!(listed.id, booking_id);
     let world = desk.fake.world();
     let (_, sent) = world.calls.iter().find(|(call, _)| call == ASK).unwrap();
     assert_eq!(sent["sendConfirmationEmail"], json!(false));
-    assert!(sent["notes"].is_string());
+    let note = sent["notes"].as_str().unwrap();
+    assert!(note.contains(&listed.code), "{note}");
     assert!(sent.get("totalPrice").is_none());
+    let there = world.reservations.keys().next_back().unwrap();
+    let numbers = (format!("DIR-{there}"), format!("PMS-{there}"));
+    assert_eq!(listed.confirmation_code.as_ref(), Some(&numbers.0));
+    assert_eq!(listed.pms_reservation_id.as_ref(), Some(&numbers.1));
 }
 
 #[tokio::test]

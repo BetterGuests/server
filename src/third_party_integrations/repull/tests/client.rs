@@ -237,11 +237,29 @@ async fn only_a_connected_place_gets_the_note_and_no_email_wish() {
         .create_reservation(&connected, "key-2")
         .await
         .unwrap();
-    let world = fake.world();
-    let (_, sent) = world.calls.last().unwrap();
+    let sent = fake.world().calls.last().unwrap().1.clone();
     assert_eq!(sent["sendConfirmationEmail"], json!(false));
-    assert!(sent["notes"].as_str().unwrap().contains("Better Guests"));
+    let told = |pays_here: bool| {
+        let payment = if pays_here {
+            "Better Guests takes the guest's payment. Please do not charge the guest."
+        } else {
+            "The guest pays you directly. Better Guests has not charged the guest."
+        };
+        format!("Booked on Better Guests. Our booking code: BG-1A2B3C4D. {payment}")
+    };
+    assert_eq!(sent["notes"], told(false));
     assert!(sent.get("totalPrice").is_none(), "{sent}");
+    let paid_here = NewReservation {
+        connected: true,
+        pays_here: true,
+        ..stay(place_id, 15, 17)
+    };
+    client
+        .create_reservation(&paid_here, "key-3")
+        .await
+        .unwrap();
+    let world = fake.world();
+    assert_eq!(world.calls.last().unwrap().1["notes"], told(true));
 }
 
 #[tokio::test]

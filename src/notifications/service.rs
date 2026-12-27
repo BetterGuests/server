@@ -494,8 +494,10 @@ pub(super) fn email_path(item: &PendingEmail) -> String {
         "id_expiring" | "identity_in_review" | "native_id_result" => "/verify",
         "identity_review" => "/admin/identity-reviews",
         "native_id_review" => "/admin/identity",
+        "site_booking_disputed" => "/admin/site-bookings",
         "booking_requested" => "/hosting/requests",
         "payout_sent" | "payout_setup_needed" | "payout_on_hold" => "/hosting/payments",
+        "site_booking_question" => "/hosting/site-bookings",
         "review_invite" => return format!("/reviews/{}", item.booking_id),
         "new_message" if item.as_host => {
             return format!("/hosting/messages/{}", item.conversation_id);

@@ -68,6 +68,8 @@ fn stay(place_id: i64, from: u64, to: u64) -> NewReservation {
             email: "guest@example.com".to_owned(),
             phone: None,
         },
+        our_code: "BG-1A2B3C4D".to_owned(),
+        pays_here: false,
     }
 }
 

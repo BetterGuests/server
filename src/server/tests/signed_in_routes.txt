@@ -31,6 +31,7 @@ GET /api/v1/admin/listings
 GET /api/v1/admin/listings/popular
 GET /api/v1/admin/me
 GET /api/v1/admin/property-proofs
+GET /api/v1/admin/site-booking-disputes
 GET /api/v1/admin/stay-reports
 GET /api/v1/admin/user-map
 GET /api/v1/admin/user-reports
@@ -99,15 +100,16 @@ POST /api/v1/admin/property-proofs/{proof_id}/decision
 POST /api/v1/admin/property-proofs/{proof_id}/erase
 POST /api/v1/admin/property-proofs/{proof_id}/overturn
 POST /api/v1/admin/property-proofs/{proof_id}/revoke
+POST /api/v1/admin/site-booking-disputes/{site_booking_id}/decision
 POST /api/v1/admin/stay-reports/{booking_id}/decision
 POST /api/v1/admin/user-reports/{report_id}/decision
 POST /api/v1/auto-messages
 POST /api/v1/bookings
 POST /api/v1/bookings/{booking_id}/cancel
-POST /api/v1/bookings/{booking_id}/checkout
 POST /api/v1/bookings/{booking_id}/cancellation
 POST /api/v1/bookings/{booking_id}/check-in
 POST /api/v1/bookings/{booking_id}/check-out
+POST /api/v1/bookings/{booking_id}/checkout
 POST /api/v1/bookings/{booking_id}/report
 POST /api/v1/compliance/age
 POST /api/v1/compliance/consents
@@ -130,6 +132,8 @@ POST /api/v1/hosting/pms/authorize
 POST /api/v1/hosting/pms/connect
 POST /api/v1/hosting/pms/import
 POST /api/v1/hosting/pms/preview
+POST /api/v1/hosting/site-bookings/{site_booking_id}/answer
+POST /api/v1/hosting/site-bookings/{site_booking_id}/dispute
 POST /api/v1/identity/manual-check
 POST /api/v1/identity/sessions
 POST /api/v1/identity/sessions/claim

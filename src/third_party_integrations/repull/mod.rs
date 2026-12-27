@@ -28,7 +28,7 @@ pub use connect::{
 };
 pub use events::{EventReceiver, webhook};
 pub use sender::Sender;
-pub(crate) use sender::came_from_a_channel;
+pub(crate) use sender::{came_from_a_channel, our_code};
 pub use service::{Synced, Syncer};
 pub use settings::{ApiKey, Settings, WebhookSecret};
 pub use signature::{BadSignature, SIGNATURE_HEADER, verify_signature};

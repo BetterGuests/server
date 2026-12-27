@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{Days, NaiveDate, Utc};
+use chrono::{DateTime, Days, NaiveDate, TimeDelta, Utc};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::service::is_same_guest;
+use super::service::{matched_by, was_made_before};
 use super::*;
 use crate::direct_checkout::{GuestContacts, Listings, PostgresCheckoutStore, Stay};
 use crate::host_billing::tests::fakes::FakeGateway;
@@ -182,7 +182,67 @@ impl Site {
             },
         );
         world.reservation_dollars.insert(id, TOTAL_DOLLARS);
+        world.reservation_details.insert(
+            id,
+            json!({ "bookedAt": Utc::now(), "pmsReservationId": format!("HOST-{id}") }),
+        );
         id
+    }
+
+    fn details(&self, reservation_id: i64, details: Value) {
+        self.fake
+            .world()
+            .reservation_details
+            .insert(reservation_id, details);
+    }
+
+    fn cancelled_at_the_host(&self, reservation_id: i64) {
+        if let Some(reservation) = self.fake.world().reservations.get_mut(&reservation_id) {
+            reservation.status = "cancelled";
+        }
+    }
+
+    fn same_name(&self) -> Value {
+        json!({ "firstName": "maria", "lastName": "STONE", "email": "other@example.com" })
+    }
+
+    async fn the_booking(&self) -> SiteBooking {
+        let seen = self.seen_by(self.host).await;
+        let [booking] = seen.bookings.as_slice() else {
+            panic!("one booking: {seen:?}");
+        };
+        booking.clone()
+    }
+
+    async fn look_now(&self) {
+        self.service.sweep().await.expect("look for bookings");
+    }
+
+    fn store(&self) -> PostgresStore {
+        PostgresStore::new(self.pool.clone())
+    }
+
+    async fn admin(&self) -> Uuid {
+        let admin = testing::signed_up_account(&self.pool).await;
+        sqlx::query("INSERT INTO app.admin_accounts (account_id, email) VALUES ($1, $2)")
+            .bind(admin)
+            .bind(format!("{admin}@example.com"))
+            .execute(&self.admin)
+            .await
+            .expect("add admin");
+        admin
+    }
+
+    async fn notices(&self, account: Uuid, kind: &str) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM app.notifications WHERE account_id = $1 AND kind = $2 AND listing_id = $3",
+        )
+        .bind(account)
+        .bind(kind)
+        .bind(self.listing)
+        .fetch_one(&self.admin)
+        .await
+        .expect("count notifications")
     }
 
     fn our_guest(&self) -> Value {
@@ -235,7 +295,7 @@ async fn a_booking_on_the_hosts_site_is_found_and_charged_once() {
     assert_eq!(site.status().await, "opened");
     assert!(site.gateway.state().amounts.is_empty());
 
-    site.reserved_at_the_host(30, 33, "direct", site.our_guest());
+    let id = site.reserved_at_the_host(30, 33, "direct", site.our_guest());
     site.look_a_day_later().await;
     site.look_a_day_later().await;
     assert_eq!(site.gateway.state().amounts, [FEE_CENTS]);
@@ -251,6 +311,16 @@ async fn a_booking_on_the_hosts_site_is_found_and_charged_once() {
     assert_eq!(booking.total_cents, Some(TOTAL_CENTS));
     assert_eq!(booking.fee_cents, Some(FEE_CENTS));
     assert_eq!(booking.fee_status.as_deref(), Some("charged"));
+    assert_eq!(booking.matched_by.as_deref(), Some("email"));
+    let code = format!("DIR-{id}");
+    assert_eq!(booking.confirmation_code.as_deref(), Some(code.as_str()));
+    let theirs = format!("HOST-{id}");
+    assert_eq!(booking.pms_reservation_id.as_deref(), Some(theirs.as_str()));
+    assert!(
+        booking
+            .reserved_at
+            .is_some_and(|made| made >= booking.sent_at)
+    );
 
     let theirs = site.seen_by(site.guest).await;
     assert_eq!((theirs.guests_sent, theirs.bookings.len()), (0, 0));
@@ -263,7 +333,13 @@ async fn bookings_that_did_not_come_from_our_guest_are_never_charged() {
     };
     site.guest_opens_the_page(30, 33).await;
     site.reserved_at_the_host(30, 33, "airbnb", site.our_guest());
-    site.reserved_at_the_host(31, 33, "direct", site.our_guest());
+    site.reserved_at_the_host(50, 53, "direct", site.our_guest());
+    site.reserved_at_the_host(31, 33, "direct", site.same_name());
+    let earlier = site.reserved_at_the_host(30, 33, "direct", site.our_guest());
+    site.details(
+        earlier,
+        json!({ "bookedAt": Utc::now() - TimeDelta::hours(1) }),
+    );
     let stranger = json!({ "firstName": "Maria", "lastName": "Lopez", "email": "m@example.com" });
     site.reserved_at_the_host(30, 33, "direct", stranger);
     site.look_a_day_later().await;
@@ -281,9 +357,7 @@ async fn a_booking_cancelled_before_check_in_gives_the_fee_back() {
     site.look_a_day_later().await;
     assert_eq!(site.status().await, "booked");
 
-    if let Some(reservation) = site.fake.world().reservations.get_mut(&id) {
-        reservation.status = "cancelled";
-    }
+    site.cancelled_at_the_host(id);
     site.look_a_day_later().await;
     assert_eq!(site.status().await, "cancelled");
     assert_eq!(site.gateway.state().refunded.len(), 1);
@@ -304,11 +378,11 @@ async fn a_booking_cancelled_after_check_in_keeps_the_fee() {
     site.guest_opens_the_page(30, 33).await;
     let id = site.reserved_at_the_host(30, 33, "direct", site.our_guest());
     site.look_a_day_later().await;
-    site.change("UPDATE app.site_bookings SET starts_on = current_date - 1 WHERE listing_id = $1")
-        .await;
-    if let Some(reservation) = site.fake.world().reservations.get_mut(&id) {
-        reservation.status = "cancelled";
-    }
+    site.change(
+        "UPDATE app.site_bookings SET stay_starts = current_date - 1 WHERE listing_id = $1",
+    )
+    .await;
+    site.cancelled_at_the_host(id);
     site.look_a_day_later().await;
     assert_eq!(site.status().await, "booked");
     assert!(site.gateway.state().refunded.is_empty());
@@ -387,6 +461,218 @@ async fn a_host_fee_still_needs_a_real_booking() {
     assert_eq!(code.as_deref(), Some("23503"));
 }
 
+#[tokio::test]
+async fn a_guest_who_changed_the_dates_still_counts() {
+    let Some(site) = Site::start().await else {
+        return;
+    };
+    site.guest_opens_the_page(30, 33).await;
+    site.reserved_at_the_host(35, 39, "direct", site.our_guest());
+    site.look_a_day_later().await;
+    let booking = site.the_booking().await;
+    assert_eq!(booking.status, "booked");
+    assert_eq!((booking.starts_on, booking.ends_on), (day(35), day(39)));
+    assert_eq!(site.gateway.state().amounts, [FEE_CENTS]);
+}
+
+#[tokio::test]
+async fn a_same_name_booking_waits_for_the_host_to_say_yes() {
+    let Some(site) = Site::start().await else {
+        return;
+    };
+    site.guest_opens_the_page(30, 33).await;
+    site.reserved_at_the_host(30, 33, "direct", site.same_name());
+    site.look_a_day_later().await;
+    site.look_a_day_later().await;
+    let asked = site.the_booking().await;
+    assert_eq!(
+        (asked.status.as_str(), asked.fee_cents),
+        ("asked", Some(FEE_CENTS))
+    );
+    assert_eq!(asked.matched_by.as_deref(), Some("name"));
+    assert_eq!(site.notices(site.host, "site_booking_question").await, 1);
+    assert!(site.gateway.state().amounts.is_empty());
+
+    let store = site.store();
+    let refused = store.answer(site.guest, asked.id, true).await;
+    assert!(matches!(refused, Err(Error::NotFound)));
+    store.answer(site.host, asked.id, true).await.unwrap();
+    site.look_now().await;
+    assert_eq!(site.gateway.state().amounts, [FEE_CENTS]);
+    let booking = site.the_booking().await;
+    assert_eq!(
+        (booking.status.as_str(), booking.host_agreed),
+        ("booked", true)
+    );
+    let again = store.answer(site.host, asked.id, false).await;
+    assert!(matches!(again, Err(Error::NotFound)));
+}
+
+#[tokio::test]
+async fn a_host_who_says_no_is_not_charged_or_asked_again() {
+    let Some(site) = Site::start().await else {
+        return;
+    };
+    site.guest_opens_the_page(30, 33).await;
+    site.reserved_at_the_host(30, 33, "direct", site.same_name());
+    site.look_a_day_later().await;
+    let asked = site.the_booking().await;
+    site.store()
+        .answer(site.host, asked.id, false)
+        .await
+        .unwrap();
+    site.guest_opens_the_page(30, 33).await;
+    site.look_a_day_later().await;
+    assert_eq!(site.status().await, "opened");
+    assert_eq!(site.the_booking().await.status, "denied");
+    assert!(site.gateway.state().amounts.is_empty());
+}
+
+#[tokio::test]
+async fn a_question_goes_away_when_the_booking_is_cancelled() {
+    let Some(site) = Site::start().await else {
+        return;
+    };
+    site.guest_opens_the_page(30, 33).await;
+    let id = site.reserved_at_the_host(30, 33, "direct", site.same_name());
+    site.look_a_day_later().await;
+    site.cancelled_at_the_host(id);
+    site.look_a_day_later().await;
+    assert_eq!(site.status().await, "missed");
+    assert!(site.seen_by(site.host).await.bookings.is_empty());
+}
+
+#[tokio::test]
+async fn a_booking_with_no_known_time_is_asked_about() {
+    let Some(site) = Site::start().await else {
+        return;
+    };
+    site.guest_opens_the_page(30, 33).await;
+    let id = site.reserved_at_the_host(30, 33, "direct", site.our_guest());
+    site.details(id, json!({}));
+    site.look_a_day_later().await;
+    assert_eq!(site.status().await, "asked");
+    assert!(site.gateway.state().amounts.is_empty());
+}
+
+#[tokio::test]
+async fn a_first_seen_time_counts_only_when_the_place_was_already_linked() {
+    for (linked_first, expected) in [(true, "booked"), (false, "asked")] {
+        let Some(site) = Site::start().await else {
+            return;
+        };
+        site.guest_opens_the_page(30, 33).await;
+        if !linked_first {
+            site.change(
+                "UPDATE app.repull_places SET linked_at = now() + interval '1 minute' WHERE listing_id = $1",
+            )
+            .await;
+        }
+        let id = site.reserved_at_the_host(30, 33, "direct", site.our_guest());
+        site.details(id, json!({ "createdAt": Utc::now() }));
+        site.look_a_day_later().await;
+        assert_eq!(site.status().await, expected);
+    }
+}
+
+#[tokio::test]
+async fn a_message_from_the_host_system_brings_the_look_forward() {
+    let Some(site) = Site::start().await else {
+        return;
+    };
+    let store = &site.service.link.store;
+    site.guest_opens_the_page(30, 33).await;
+    let id = site.reserved_at_the_host(32, 35, "direct", site.our_guest());
+    site.look_now().await;
+    assert_eq!(site.status().await, "opened");
+    store
+        .ask_site_looks(site.place_id, Some(id), Some(day(60)))
+        .await
+        .unwrap();
+    site.look_now().await;
+    assert_eq!(site.status().await, "opened");
+    store
+        .ask_site_looks(site.place_id, Some(id), Some(day(32)))
+        .await
+        .unwrap();
+    site.look_now().await;
+    assert_eq!(site.gateway.state().amounts, [FEE_CENTS]);
+
+    site.cancelled_at_the_host(id);
+    site.look_now().await;
+    assert_eq!(site.status().await, "booked");
+    store
+        .ask_site_looks(site.place_id, Some(id), Some(day(32)))
+        .await
+        .unwrap();
+    site.look_now().await;
+    assert_eq!(site.status().await, "cancelled");
+    assert_eq!(site.gateway.state().refunded.len(), 1);
+}
+
+#[tokio::test]
+async fn the_team_settles_a_dispute() {
+    for refund in [true, false] {
+        let Some(site) = Site::start().await else {
+            return;
+        };
+        site.guest_opens_the_page(30, 33).await;
+        site.reserved_at_the_host(30, 33, "direct", site.our_guest());
+        site.look_a_day_later().await;
+        let id = site.the_booking().await.id;
+        let (store, admin) = (site.store(), site.admin().await);
+        let not_theirs = store.dispute(site.guest, id, "No").await;
+        assert!(matches!(not_theirs, Err(Error::NotFound)));
+        store
+            .dispute(site.host, id, "They booked last year")
+            .await
+            .unwrap();
+        assert_eq!(site.the_booking().await.dispute, Some("open"));
+        assert_eq!(site.notices(admin, "site_booking_disputed").await, 1);
+
+        assert!(matches!(
+            store.disputes(site.host).await,
+            Err(Error::NotFound)
+        ));
+        let settled_by_host = store.settle_dispute(site.host, id, true).await;
+        assert!(matches!(settled_by_host, Err(Error::NotFound)));
+        let waiting = store.disputes(admin).await.unwrap();
+        let dispute = waiting.iter().find(|dispute| dispute.id == id).unwrap();
+        assert_eq!(dispute.reason, "They booked last year");
+        assert_eq!(dispute.fee_cents, Some(FEE_CENTS));
+
+        store.settle_dispute(admin, id, refund).await.unwrap();
+        site.look_now().await;
+        let booking = site.the_booking().await;
+        let (status, outcome, fee) = if refund {
+            ("denied", "refunded", "reversed")
+        } else {
+            ("booked", "kept", "charged")
+        };
+        assert_eq!(booking.status, status);
+        assert_eq!(booking.dispute, Some(outcome));
+        assert_eq!(booking.fee_status.as_deref(), Some(fee));
+        assert_eq!(site.gateway.state().refunded.len(), usize::from(refund));
+        let again = store.dispute(site.host, id, "Again").await;
+        assert!(matches!(again, Err(Error::NotFound)));
+    }
+}
+
+#[test]
+fn bookings_made_before_we_sent_the_guest_are_told_apart() {
+    let at = |time: &str| time.parse::<DateTime<Utc>>().unwrap();
+    let sent = at("2026-05-10T12:00:00Z");
+    for (made, before) in [
+        ("2026-05-10T12:00:01Z", false),
+        ("2026-05-10T11:57:00Z", false),
+        ("2026-05-10T11:30:00Z", true),
+        ("2026-05-10T00:00:00Z", false),
+        ("2026-05-09T00:00:00Z", true),
+    ] {
+        assert_eq!(was_made_before(at(made), sent), before, "{made}");
+    }
+}
+
 #[test]
 fn a_guest_is_known_by_email_or_by_full_name() {
     let details = |first: &str, last: &str, email: &str| GuestDetails {
@@ -403,13 +689,19 @@ fn a_guest_is_known_by_email_or_by_full_name() {
     };
     let maria = details("Maria", "Stone", "maria@example.com");
     for (theirs, expected) in [
-        (guest("M", "", " MARIA@example.com "), true),
-        (guest("maria", "STONE", "other@example.com"), true),
-        (guest("Maria", "", ""), false),
-        (guest("Maria", "Lopez", "other@example.com"), false),
-        (guest("", "", ""), false),
+        (
+            guest("M", "", " MARIA@example.com "),
+            Some(MatchedBy::Email),
+        ),
+        (
+            guest("maria", "STONE", "other@example.com"),
+            Some(MatchedBy::Name),
+        ),
+        (guest("Maria", "", ""), None),
+        (guest("Maria", "Lopez", "other@example.com"), None),
+        (guest("", "", ""), None),
     ] {
-        assert_eq!(is_same_guest(&maria, &theirs), expected);
+        assert_eq!(matched_by(&maria, &theirs), expected);
     }
-    assert!(!is_same_guest(&details("", "", ""), &guest("", "", "")));
+    assert_eq!(matched_by(&details("", "", ""), &guest("", "", "")), None);
 }

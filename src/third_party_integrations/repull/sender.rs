@@ -20,6 +20,7 @@ const LONGEST_SEND: Duration = Duration::from_secs(40);
 const LOOK_AGAIN_AFTER: Duration = Duration::from_millis(200);
 const STEPS_TO_TAKE_BACK: usize = 2;
 const BATCH_SIZE: i32 = 100;
+const CODE_LENGTH: usize = 8;
 const NAMELESS_GUEST: &str = "Guest";
 const CANCEL_REASON: &str = "Cancelled on Better Guests";
 const NIGHTS_CLOSED: &str = "a night was closed at Repull just before sending";
@@ -46,6 +47,11 @@ pub struct Sender {
     link: Arc<Link>,
     syncer: Arc<Syncer>,
     contacts: Arc<dyn GuestContacts>,
+}
+
+pub(crate) fn our_code(booking_id: Uuid) -> String {
+    let id = booking_id.simple().to_string().to_uppercase();
+    format!("BG-{}", &id[..CODE_LENGTH])
 }
 
 fn unclear(what: &str) -> Error {
@@ -175,14 +181,23 @@ impl Sender {
         ) {
             return Err(unclear("the booking is not marked as held at Repull"));
         }
-        store.record_sent(send, reservation_id).await?;
+        self.record_sent(send, &there).await?;
         Ok(Some(Outcome::Held))
+    }
+
+    async fn record_sent(&self, send: &ClaimedSend, there: &Reservation) -> Result<(), Error> {
+        let store = &self.link.store;
+        store.record_sent(send, there.id).await?;
+        if let Err(error) = store.save_numbers(send.booking_id, there).await {
+            tracing::error!(booking_id = %send.booking_id, %error, "Save the booking numbers of a Repull booking");
+        }
+        Ok(())
     }
 
     async fn place(&self, send: &ClaimedSend) -> Result<Option<Outcome>, Error> {
         let Link { client, store, .. } = self.link.as_ref();
-        if let Some(reservation_id) = self.find(send).await? {
-            store.record_sent(send, reservation_id).await?;
+        if let Some(there) = self.find(send).await? {
+            self.record_sent(send, &there).await?;
             return Ok(Some(Outcome::Held));
         }
         if send.surely_made {
@@ -223,11 +238,13 @@ impl Sender {
             check_in: send.dates.starts_on,
             check_out: send.dates.ends_on,
             guest: self.guest(send.guest_id).await?,
+            our_code: our_code(send.booking_id),
+            pays_here: store.pays_here(send.booking_id).await?,
         };
         store.mark_asked(send).await?;
         match client.create_reservation(&wanted, &send_key).await {
             Ok(made) => {
-                if let Err(error) = store.record_sent(send, made.id).await {
+                if let Err(error) = self.record_sent(send, &made).await {
                     tracing::error!(
                         booking_id = %send.booking_id,
                         reservation_id = made.id,
@@ -304,7 +321,7 @@ impl Sender {
         })
     }
 
-    async fn find(&self, send: &ClaimedSend) -> Result<Option<i64>, Error> {
+    async fn find(&self, send: &ClaimedSend) -> Result<Option<Reservation>, Error> {
         if send.asked_at.is_none() {
             return Ok(None);
         }
@@ -336,7 +353,7 @@ impl Sender {
                     .is_some_and(|theirs| is_same_guest(&guest, theirs))
             });
         match ours.as_slice() {
-            [found] => Ok(Some(found.id)),
+            [found] => Ok(Some(found.clone())),
             [] if others.is_empty() => Ok(None),
             _ => Err(unclear(
                 "Repull has bookings on those dates and we cannot tell which is ours",
@@ -369,8 +386,8 @@ impl Sender {
             store.record_cancelled(send).await?;
             return Ok(true);
         }
-        if let Some(reservation_id) = self.find(send).await? {
-            store.record_sent(send, reservation_id).await?;
+        if let Some(there) = self.find(send).await? {
+            self.record_sent(send, &there).await?;
             return Ok(false);
         }
         if send.surely_made {

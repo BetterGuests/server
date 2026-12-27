@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::host_billing;
 use crate::third_party_integrations::repull;
 
-pub use http::overview;
+pub use http::{answer, dispute, disputes, overview, settle_dispute};
 pub use service::Service;
 pub use store::PostgresStore;
 
@@ -21,11 +21,58 @@ pub enum Error {
     Contact(anyhow::Error),
     #[error("host fee: {0}")]
     Fee(#[from] host_billing::Error),
+    #[error("not found")]
+    NotFound,
+    #[error("say why in 1 to 1000 characters")]
+    InvalidReason,
     #[error("{action}: {source}")]
     Database {
         action: &'static str,
         source: sqlx::Error,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Opened,
+    Asked,
+    Booked,
+    Denied,
+    Over,
+}
+
+impl State {
+    fn from_status(status: &str) -> Self {
+        match status {
+            "opened" => Self::Opened,
+            "asked" => Self::Asked,
+            "booked" => Self::Booked,
+            "denied" => Self::Denied,
+            _ => Self::Over,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MatchedBy {
+    Email,
+    Name,
+}
+
+impl MatchedBy {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Email => "email",
+            Self::Name => "name",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Match {
+    pub reservation: repull::Reservation,
+    pub by: MatchedBy,
+    pub sure: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,11 +81,15 @@ pub struct Claimed {
     pub listing_id: Uuid,
     pub host_id: Uuid,
     pub guest_id: Uuid,
+    pub state: State,
     pub starts_on: NaiveDate,
     pub ends_on: NaiveDate,
     pub reservation_id: Option<i64>,
+    pub sent_at: DateTime<Utc>,
+    pub held_until: DateTime<Utc>,
     pub last_look: bool,
     pub before_stay: bool,
+    pub watched: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -52,13 +103,57 @@ pub struct SiteBooking {
     pub total_cents: Option<i64>,
     pub fee_cents: Option<i64>,
     pub fee_status: Option<String>,
-    pub booked_at: DateTime<Utc>,
+    pub booked_at: Option<DateTime<Utc>>,
+    pub sent_at: DateTime<Utc>,
+    pub reserved_at: Option<DateTime<Utc>>,
+    pub matched_by: Option<String>,
+    pub host_agreed: bool,
+    pub confirmation_code: Option<String>,
+    pub pms_reservation_id: Option<String>,
+    pub dispute: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SentBooking {
+    pub id: Uuid,
+    pub code: String,
+    pub listing_id: Uuid,
+    pub listing_title: String,
+    pub starts_on: NaiveDate,
+    pub ends_on: NaiveDate,
+    pub status: String,
+    pub confirmation_code: Option<String>,
+    pub pms_reservation_id: Option<String>,
+    pub sent_at: DateTime<Utc>,
+    pub fee_cents: Option<i64>,
+    pub fee_status: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Dispute {
+    pub id: Uuid,
+    pub listing_id: Uuid,
+    pub listing_title: String,
+    pub starts_on: NaiveDate,
+    pub ends_on: NaiveDate,
+    pub sent_at: DateTime<Utc>,
+    pub reserved_at: Option<DateTime<Utc>>,
+    pub matched_by: Option<String>,
+    pub host_agreed: bool,
+    pub confirmation_code: Option<String>,
+    pub pms_reservation_id: Option<String>,
+    pub total_cents: Option<i64>,
+    pub fee_cents: Option<i64>,
+    pub disputed_at: DateTime<Utc>,
+    pub reason: String,
+    pub own: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Overview {
     pub guests_sent: i64,
     pub bookings: Vec<SiteBooking>,
+    pub sent: Vec<SentBooking>,
 }
 
 #[cfg(test)]

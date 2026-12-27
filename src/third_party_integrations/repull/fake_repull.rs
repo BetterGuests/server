@@ -86,6 +86,7 @@ impl FakeReservation {
             "status": self.status,
             "source": self.source,
             "confirmationCode": format!("DIR-{id}"),
+            "pmsReservationId": format!("PMS-{id}"),
             "primaryGuest": self.guest,
             "totalPrice": "0.00",
             "financials": { "totalPrice": 0, "currency": "USD" }
@@ -100,6 +101,8 @@ impl FakeReservation {
             "checkOut": self.check_out,
             "status": self.status.to_uppercase(),
             "source": self.source.to_uppercase(),
+            "confirmationCode": format!("DIR-{id}"),
+            "pmsReservationId": format!("PMS-{id}"),
             "primaryGuest": self.guest
         })
     }
@@ -136,6 +139,7 @@ pub struct World {
     pub places: BTreeMap<i64, FakePlace>,
     pub reservations: BTreeMap<i64, FakeReservation>,
     pub reservation_dollars: BTreeMap<i64, f64>,
+    pub reservation_details: BTreeMap<i64, Value>,
     pub kept_answers: HashMap<String, (String, Value, Answer)>,
     pub connections: Vec<FakeConnection>,
     pub open_sessions: Vec<String>,
@@ -159,6 +163,7 @@ impl Default for World {
             places: BTreeMap::new(),
             reservations: BTreeMap::new(),
             reservation_dollars: BTreeMap::new(),
+            reservation_details: BTreeMap::new(),
             kept_answers: HashMap::new(),
             connections: Vec::new(),
             open_sessions: Vec::new(),
@@ -690,6 +695,7 @@ impl World {
                 "checkIn": check_in,
                 "checkOut": check_out,
                 "guestId": null,
+                "pms": { "reservationId": format!("PMS-{id}") },
                 "totalPrice": 0,
                 "currency": "USD"
             }),
@@ -708,6 +714,11 @@ impl World {
         let mut shown = reservation.shown(id);
         if let Some(dollars) = self.reservation_dollars.get(&id) {
             shown["financials"]["totalPrice"] = json!(dollars);
+        }
+        if let Some(details) = self.reservation_details.get(&id).and_then(Value::as_object) {
+            for (name, detail) in details {
+                shown[name] = detail.clone();
+            }
         }
         Ok((200, shown))
     }
