@@ -189,6 +189,17 @@ pub trait GuestContacts: Send + Sync {
 }
 
 #[async_trait]
+pub trait BookingEmails: Send + Sync {
+    async fn address_for(
+        &self,
+        guest_id: Uuid,
+        host_id: Uuid,
+        stay: &Stay,
+        own_email: &str,
+    ) -> Option<String>;
+}
+
+#[async_trait]
 pub trait Quotes: Send + Sync {
     async fn quote(
         &self,

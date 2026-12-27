@@ -1,5 +1,6 @@
 mod emails;
 mod hospitable;
+mod relay;
 
 use std::sync::Arc;
 

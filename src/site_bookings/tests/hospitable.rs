@@ -165,6 +165,10 @@ impl FakeHospitable {
         self.world.lock().unwrap()
     }
 
+    pub(super) fn has_messages(&self, id: &str, messages: Vec<Value>) {
+        self.world().messages.insert(id.to_owned(), messages);
+    }
+
     pub(super) fn change(&self, id: &str, path: &str, value: Value) {
         *self
             .world()
@@ -466,7 +470,7 @@ async fn every_page_of_hospitable_bookings_is_read() {
 }
 
 #[derive(Default)]
-struct Published(Mutex<Vec<(Uuid, Role, String, bool)>>);
+pub(super) struct Published(Mutex<Vec<(Uuid, Role, String, bool)>>);
 
 impl Publisher for Published {
     fn publish(&self, user_id: Uuid, kind: &str, event: &Event) {
@@ -483,7 +487,7 @@ impl Publisher for Published {
     }
 }
 
-fn said(sender: &str, body: &str, minutes_ago: i64) -> Value {
+pub(super) fn said(sender: &str, body: &str, minutes_ago: i64) -> Value {
     json!({
         "platform": "direct", "platform_id": 0, "content_type": "text/plain",
         "body": body, "attachments": [], "sender_type": sender, "sender_role": null,
@@ -494,7 +498,7 @@ fn said(sender: &str, body: &str, minutes_ago: i64) -> Value {
 }
 
 impl Site {
-    async fn copy_messages(&self) -> Arc<Published> {
+    pub(super) async fn copy_messages(&self) -> Arc<Published> {
         let published = Arc::new(Published::default());
         let copier = MessageCopier::new(
             Arc::new(self.store()),
@@ -511,7 +515,7 @@ impl Site {
         published
     }
 
-    async fn chat(&self) -> Vec<(bool, String, bool)> {
+    pub(super) async fn chat(&self) -> Vec<(bool, String, bool)> {
         sqlx::query_as(
             "SELECT m.sender_id = c.host_id, m.body, m.automatic
              FROM app.messages m JOIN app.conversations c ON c.id = m.conversation_id

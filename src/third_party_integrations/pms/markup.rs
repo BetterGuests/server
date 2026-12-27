@@ -20,7 +20,7 @@ static LINE_BREAK_TAGS: LazyLock<Regex> =
 static MARKUP_TAGS: LazyLock<Regex> = LazyLock::new(|| compiled(r"</?[a-zA-Z][^>]*>"));
 static BLANK_RUNS: LazyLock<Regex> = LazyLock::new(|| compiled(r"\n{3,}"));
 
-pub(super) fn plain_text(value: &str) -> String {
+pub(crate) fn plain_text(value: &str) -> String {
     let value = LINE_BREAK_TAGS.replace_all(value, "\n");
     let value = MARKUP_TAGS.replace_all(&value, "");
     let value = unescape_entities(&value)

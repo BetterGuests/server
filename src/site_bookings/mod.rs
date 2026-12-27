@@ -12,6 +12,7 @@ use crate::third_party_integrations::pms::{self, SiteReservation};
 
 pub use http::{answer, dispute, disputes, overview, set_cleaning, settle_dispute};
 pub use messages::MessageCopier;
+pub(crate) use messages::{announce, without_contact_details};
 pub use service::Service;
 pub use store::PostgresStore;
 

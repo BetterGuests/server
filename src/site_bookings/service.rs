@@ -241,6 +241,11 @@ impl Service {
         if kept.state != State::Booked {
             return Ok(());
         }
+        if let Some(guest) = &reservation.guest {
+            self.store
+                .note_booking_email(claimed.id, &guest.email)
+                .await?;
+        }
         let Some(total_cents) = kept.total_cents else {
             tracing::error!(
                 site_booking_id = %claimed.id,

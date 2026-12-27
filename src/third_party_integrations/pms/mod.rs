@@ -47,6 +47,7 @@ pub use http::{
     photo_progress, preview, providers, sync_places, sync_preview,
 };
 pub use lodgify::LodgifySource;
+pub(crate) use markup::plain_text;
 pub use personal_tokens::{EitherTokens, PersonalTokens, TokenVault, WeakKey};
 pub use service::ImportService;
 pub use signin::{App, ConfigError, SignInService, apps_from_lookup};

@@ -6,7 +6,6 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 
-use super::service::config_from_lookup;
 use super::*;
 
 type Seen = Arc<Mutex<Vec<(HeaderMap, serde_json::Value)>>>;

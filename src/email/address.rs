@@ -161,7 +161,7 @@ impl<'a> Parser<'a> {
     }
 }
 
-pub(super) fn is_valid(value: &str) -> bool {
+pub(crate) fn is_valid(value: &str) -> bool {
     let mut parser = Parser { rest: value };
     parser.address().is_some() && parser.skip_comments() && parser.rest.is_empty()
 }

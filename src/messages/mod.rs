@@ -128,6 +128,8 @@ pub struct Summary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stay: Option<Stay>,
     pub damage_reportable: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub booking_email_changed: bool,
     #[serde(skip)]
     pub participants: Participants,
 }
