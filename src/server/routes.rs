@@ -43,6 +43,7 @@ use crate::realtime::{self, RealtimeHandler};
 use crate::reports::{self, ReportApi};
 use crate::reviews::{self, ReviewApi};
 use crate::search_assist;
+use crate::site_bookings;
 use crate::stay_payouts;
 use crate::stays::{self, StayService};
 use crate::team_events::{self, TeamEventsService};
@@ -104,6 +105,7 @@ pub struct RouteDeps {
     pub host_billing: Option<Arc<host_billing::Service>>,
     pub host_payouts: Option<Arc<host_payouts::Service>>,
     pub stay_payouts: Option<Arc<stay_payouts::Service>>,
+    pub site_bookings: Option<Arc<site_bookings::PostgresStore>>,
     pub stripe_events: Option<Arc<host_payouts::EventReceiver>>,
     pub boosts: Option<Arc<boosts::Service>>,
     pub calendars: Option<Arc<dyn calendars::Manager>>,
@@ -158,6 +160,7 @@ impl RouteDeps {
             host_billing: None,
             host_payouts: None,
             stay_payouts: None,
+            site_bookings: None,
             stripe_events: None,
             boosts: None,
             calendars: None,
@@ -764,6 +767,10 @@ fn mount_hosting(deps: &RouteDeps, api: &mut Mux) {
             PAYMENTS_SIGN_UP,
             deps.adult(call(stay_payouts::bank_details, sent)),
         ),
+    );
+    api.handle(
+        "GET /api/v1/hosting/site-bookings",
+        call(site_bookings::overview, &deps.site_bookings),
     );
     let boosts = &deps.boosts;
     api.handle("GET /api/v1/hosting/boosts", call(boosts::overview, boosts));

@@ -135,6 +135,7 @@ pub struct Plan {
 pub struct World {
     pub places: BTreeMap<i64, FakePlace>,
     pub reservations: BTreeMap<i64, FakeReservation>,
+    pub reservation_dollars: BTreeMap<i64, f64>,
     pub kept_answers: HashMap<String, (String, Value, Answer)>,
     pub connections: Vec<FakeConnection>,
     pub open_sessions: Vec<String>,
@@ -157,6 +158,7 @@ impl Default for World {
         Self {
             places: BTreeMap::new(),
             reservations: BTreeMap::new(),
+            reservation_dollars: BTreeMap::new(),
             kept_answers: HashMap::new(),
             connections: Vec::new(),
             open_sessions: Vec::new(),
@@ -511,7 +513,9 @@ impl World {
             .places
             .iter()
             .filter(|(_, place)| wanted == "all" || place.active == (wanted == "active"))
-            .filter(|(id, _)| account.is_none_or(|account| self.place_accounts.get(id) == Some(account)))
+            .filter(|(id, _)| {
+                account.is_none_or(|account| self.place_accounts.get(id) == Some(account))
+            })
             .collect();
         let end = (start + self.places_per_page).min(matching.len());
         let page: Vec<Value> = matching
@@ -701,7 +705,11 @@ impl World {
 
     fn read_reservation(&self, id: Option<i64>) -> Result<Answer, Answer> {
         let (id, reservation) = self.known_reservation(id)?;
-        Ok((200, reservation.shown(id)))
+        let mut shown = reservation.shown(id);
+        if let Some(dollars) = self.reservation_dollars.get(&id) {
+            shown["financials"]["totalPrice"] = json!(dollars);
+        }
+        Ok((200, shown))
     }
 
     fn list_reservations(&self, query: &HashMap<String, String>) -> Result<Answer, Answer> {

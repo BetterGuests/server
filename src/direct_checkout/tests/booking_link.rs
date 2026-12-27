@@ -18,6 +18,7 @@ fn linked(change: impl FnOnce(&mut World)) -> (Uuid, Stay, Arc<ScreeningStub>, B
         Arc::new(ListingsStub {
             row: world.listing_row,
             dates_taken: world.dates_taken,
+            visits: world.visits,
         }),
         world.screening,
     )
@@ -27,12 +28,14 @@ fn linked(change: impl FnOnce(&mut World)) -> (Uuid, Stay, Arc<ScreeningStub>, B
 
 #[tokio::test]
 async fn a_cleared_guest_is_given_the_hosts_own_page() {
-    let (guest, stay, screening, service) = linked(|_| {});
+    let mut visits = Visits::default();
+    let (guest, stay, screening, service) = linked(|world| visits = world.visits.clone());
     assert_eq!(
         service.open(guest, stay).await.unwrap().booking_url,
         HOST_PAGE
     );
     assert_eq!(screening.screened(), 1);
+    assert_eq!(*visits.lock().unwrap(), [(guest, stay)]);
 }
 
 #[tokio::test]
@@ -67,11 +70,16 @@ async fn the_link_is_withheld_from_anyone_who_may_not_book() {
         Err(Error::Screening(bookings::Error::VerificationRequired))
     ));
 
-    let (guest, stay, _, service) = linked(|world| world.dates_taken = true);
+    let mut visits = Visits::default();
+    let (guest, stay, _, service) = linked(|world| {
+        world.dates_taken = true;
+        visits = world.visits.clone();
+    });
     assert!(matches!(
         service.open(guest, stay).await,
         Err(Error::DatesUnavailable)
     ));
+    assert!(visits.lock().unwrap().is_empty());
 
     let (guest, stay, _, service) = linked(|world| world.guest = world.host);
     assert!(matches!(

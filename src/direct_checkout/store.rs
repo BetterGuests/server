@@ -3,7 +3,7 @@ use chrono::NaiveDate;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{CheckoutListing, Error, Listings};
+use super::{CheckoutListing, Error, Listings, Stay};
 use crate::db;
 
 pub struct PostgresCheckoutStore {
@@ -42,14 +42,14 @@ impl Listings for PostgresCheckoutStore {
         .await
         .map_err(failed("look up listing"))?;
         tx.commit().await.map_err(failed("commit transaction"))?;
-        Ok(
-            row.map(|(host_id, time_zone, open_for_booking, booking_url)| CheckoutListing {
+        Ok(row.map(
+            |(host_id, time_zone, open_for_booking, booking_url)| CheckoutListing {
                 host_id,
                 time_zone,
                 open_for_booking,
                 booking_url,
-            }),
-        )
+            },
+        ))
     }
 
     async fn dates_taken(
@@ -76,5 +76,19 @@ impl Listings for PostgresCheckoutStore {
         .map_err(failed("look up booked dates"))?;
         tx.commit().await.map_err(failed("commit transaction"))?;
         Ok(taken)
+    }
+
+    async fn record_visit(&self, guest_id: Uuid, stay: &Stay) -> Result<(), Error> {
+        let mut tx = db::user_tx(&self.pool, guest_id)
+            .await
+            .map_err(failed("begin transaction"))?;
+        sqlx::query("SELECT app.open_site_booking($1, $2, $3)")
+            .bind(stay.listing_id)
+            .bind(stay.starts_on)
+            .bind(stay.ends_on)
+            .execute(&mut *tx)
+            .await
+            .map_err(failed("record visit to host site"))?;
+        tx.commit().await.map_err(failed("commit transaction"))
     }
 }

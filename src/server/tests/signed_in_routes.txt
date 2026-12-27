@@ -60,6 +60,7 @@ GET /api/v1/hosting/payments/payouts/{booking_id}
 GET /api/v1/hosting/pms/connections
 GET /api/v1/hosting/pms/photos
 GET /api/v1/hosting/pms/providers
+GET /api/v1/hosting/site-bookings
 GET /api/v1/identity/requirements
 GET /api/v1/identity/sessions/{session_id}/status
 GET /api/v1/identity/status

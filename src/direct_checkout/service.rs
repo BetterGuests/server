@@ -88,6 +88,9 @@ impl CheckoutService {
             .provider_quote(linked.host_id, &request)
             .await
             .map_err(|error| refused(stay.listing_id, linked.host_id, error))?;
+        if purpose == Purpose::Reserve {
+            remember_visit(self.listings.as_ref(), guest_id, &stay).await;
+        }
         Ok(checkout_quote(
             quote,
             (stay.ends_on - stay.starts_on).num_days(),
@@ -214,6 +217,12 @@ pub(super) async fn clear_guest(
         return Err(Error::DatesUnavailable);
     }
     Ok(())
+}
+
+pub(super) async fn remember_visit(listings: &dyn Listings, guest_id: Uuid, stay: &Stay) {
+    if let Err(error) = listings.record_visit(guest_id, stay).await {
+        tracing::error!(listing_id = %stay.listing_id, %error, "A guest was sent to a host's site without being tracked");
+    }
 }
 
 fn invalid(detail: impl Into<String>) -> Error {

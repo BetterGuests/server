@@ -199,4 +199,4 @@ pub trait HostFeeReverser: Send + Sync {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

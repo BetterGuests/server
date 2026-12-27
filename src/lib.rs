@@ -52,6 +52,7 @@ pub mod reviews;
 pub mod screening;
 pub mod search_assist;
 pub mod server;
+pub mod site_bookings;
 pub mod stay_payouts;
 pub mod stays;
 pub mod stripe_api;

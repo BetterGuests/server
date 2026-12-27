@@ -117,6 +117,7 @@ pub trait Listings: Send + Sync {
         starts_on: NaiveDate,
         ends_on: NaiveDate,
     ) -> Result<bool, Error>;
+    async fn record_visit(&self, guest_id: Uuid, stay: &Stay) -> Result<(), Error>;
 }
 
 #[async_trait]

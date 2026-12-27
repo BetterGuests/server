@@ -83,6 +83,7 @@ async fn run() -> anyhow::Result<()> {
             calendar_sync,
             repull_sync,
             repull_sends,
+            site_bookings,
             account_deletion,
             listing_purge,
         } = route_jobs;
@@ -105,6 +106,9 @@ async fn run() -> anyhow::Result<()> {
         }
         if let Some(repull_sends) = repull_sends {
             supervised!(jobs, "Repull sends", repull_sends);
+        }
+        if let Some(site_bookings) = site_bookings {
+            supervised!(jobs, "bookings on host sites", site_bookings);
         }
         supervised!(jobs, "account deletion", account_deletion);
         supervised!(jobs, "removed listing cleanup", listing_purge);
