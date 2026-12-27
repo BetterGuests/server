@@ -8,6 +8,7 @@ use super::scores::MODEL_EDGE;
 
 const MAX_READ_PIXELS: u64 = 60_000_000;
 const MAX_READ_EDGE: u32 = 2400;
+const ENLARGED_BELOW: u32 = 1900;
 
 pub(super) struct Prepared {
     pub readable: Vec<u8>,
@@ -32,13 +33,28 @@ pub(super) fn prepare(photo: &[u8], content_type: &str) -> Option<Prepared> {
     }
     let mut picture = picture.grayscale();
     picture.apply_orientation(orientation);
-    let mut readable = Vec::new();
-    picture
-        .to_luma8()
-        .write_with_encoder(PngEncoder::new(&mut readable))
-        .ok()?;
     Some(Prepared {
-        readable,
+        readable: png_of(&picture)?,
         square: square.to_rgb8(),
     })
+}
+
+pub(super) fn at_another_size(readable: &[u8]) -> Option<Vec<u8>> {
+    let picture = image::load_from_memory_with_format(readable, ImageFormat::Png).ok()?;
+    let edge = picture.width().max(picture.height());
+    let edge = if edge < ENLARGED_BELOW {
+        edge * 5 / 4
+    } else {
+        edge * 4 / 5
+    };
+    png_of(&picture.resize(edge, edge, FilterType::Triangle))
+}
+
+fn png_of(picture: &DynamicImage) -> Option<Vec<u8>> {
+    let mut png = Vec::new();
+    picture
+        .to_luma8()
+        .write_with_encoder(PngEncoder::new(&mut png))
+        .ok()?;
+    Some(png)
 }

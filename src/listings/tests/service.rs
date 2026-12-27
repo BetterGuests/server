@@ -243,28 +243,49 @@ async fn publishing_skips_verification_when_it_is_switched_off() {
     assert_eq!(lock(&store.calls).clone(), vec![(host_id, listing_id)]);
 }
 
-struct CardStub(Result<bool, &'static str>);
+struct CardStub {
+    saved: Result<bool, &'static str>,
+    on_hold: Result<bool, &'static str>,
+}
 
 #[async_trait]
 impl HostCards for CardStub {
     async fn has_card(&self, _: Uuid) -> Result<bool, BoxError> {
-        self.0.map_err(Into::into)
+        self.saved.map_err(Into::into)
+    }
+
+    async fn on_hold(&self, _: Uuid) -> Result<bool, BoxError> {
+        self.on_hold.map_err(Into::into)
     }
 }
 
 #[tokio::test]
-async fn publishing_needs_a_saved_card() {
-    for (name, card, expected) in [
-        ("saved card", Ok(true), None),
+async fn publishing_needs_a_saved_card_that_works() {
+    for (name, saved, on_hold, expected) in [
+        ("saved card", Ok(true), Ok(false), None),
         (
             "no card",
+            Ok(false),
             Ok(false),
             Some("add a card before listing a place"),
         ),
         (
             "card check failure",
             Err("billing down"),
+            Ok(false),
             Some("check host card: billing down"),
+        ),
+        (
+            "declined card",
+            Ok(true),
+            Ok(true),
+            Some("a booking fee did not go through on your card, add your card again to publish"),
+        ),
+        (
+            "hold check failure",
+            Ok(true),
+            Err("billing down"),
+            Some("check host card hold: billing down"),
         ),
     ] {
         let store = Arc::new(PublishStoreStub::default());
@@ -274,7 +295,7 @@ async fn publishing_needs_a_saved_card() {
         };
         let service = service_without_media()
             .with_publishing(store.clone(), Arc::new(verifier))
-            .with_card_requirement(Arc::new(CardStub(card)));
+            .with_card_requirement(Arc::new(CardStub { saved, on_hold }));
         let outcome = service
             .publish_listing(Uuid::new_v4(), Uuid::new_v4())
             .await;
@@ -325,7 +346,10 @@ async fn publishing_needs_a_connected_property_system() {
         let service = service_without_media()
             .with_publishing(store.clone(), Arc::new(verifier))
             .with_property_system_requirement(Arc::new(PropertySystemStub(system)))
-            .with_card_requirement(Arc::new(CardStub(Ok(true))));
+            .with_card_requirement(Arc::new(CardStub {
+                saved: Ok(true),
+                on_hold: Ok(false),
+            }));
         let outcome = service
             .publish_listing(Uuid::new_v4(), Uuid::new_v4())
             .await;
@@ -363,7 +387,10 @@ async fn a_place_added_by_hand_needs_a_property_system_and_a_card() {
         let store = Arc::new(ListingStoreStub::default());
         let service = ListingService::new(store.clone())
             .with_property_system_requirement(Arc::new(PropertySystemStub(system)))
-            .with_card_requirement(Arc::new(CardStub(card)));
+            .with_card_requirement(Arc::new(CardStub {
+                saved: card,
+                on_hold: Ok(true),
+            }));
         let api = Arc::new(ListingApi::new().with_creator(Arc::new(service)));
         let response = create_listing(
             State(api),
@@ -398,6 +425,26 @@ async fn publish_status(error: Option<Error>, host: Option<Uuid>, listing_id: &s
 }
 
 #[tokio::test]
+async fn a_card_refusal_over_http_carries_a_code_the_app_can_act_on() {
+    for (error, code) in [
+        (Error::CardRequired, "card_required"),
+        (Error::CardDeclined, "card_declined"),
+    ] {
+        let message = error.to_string();
+        let publisher = PublisherStub(Mutex::new(Some(error)));
+        let api = Arc::new(ListingApi::new().with_publisher(Arc::new(publisher)));
+        let params = [("listing_id".to_owned(), Uuid::new_v4().to_string())].into();
+        let response =
+            publish_listing(State(api), MaybeUser(Some(Uuid::new_v4())), Path(params)).await;
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let body: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+        assert_eq!(body, serde_json::json!({ "code": code, "error": message }));
+    }
+}
+
+#[tokio::test]
 async fn publishing_over_http_maps_each_outcome_to_a_status() {
     let host = Some(Uuid::new_v4());
     let id = Uuid::new_v4().to_string();
@@ -407,6 +454,7 @@ async fn publishing_over_http_maps_each_outcome_to_a_status() {
         (Some(Error::NotListingOwner), StatusCode::FORBIDDEN),
         (Some(Error::VerificationRequired), StatusCode::FORBIDDEN),
         (Some(Error::CardRequired), StatusCode::FORBIDDEN),
+        (Some(Error::CardDeclined), StatusCode::FORBIDDEN),
         (Some(Error::PropertySystemRequired), StatusCode::FORBIDDEN),
         (Some(Error::DuplicateListing), StatusCode::CONFLICT),
         (
