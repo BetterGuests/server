@@ -406,6 +406,20 @@ impl HostSignIn<'_> {
 }
 
 impl SignInService {
+    pub async fn kept_access_token(
+        &self,
+        host_id: Uuid,
+        provider: &ProviderName,
+        deadline: Instant,
+    ) -> Result<Option<String>, Error> {
+        let sign_in = self.host_sign_in(host_id, provider, deadline).await?;
+        let now = (self.now)();
+        let expires = sign_in.kept.tokens.access_expires_at;
+        Ok(expires
+            .is_none_or(|expires| now < expires)
+            .then_some(sign_in.held.access_token))
+    }
+
     async fn host_sign_in(
         &self,
         host_id: Uuid,

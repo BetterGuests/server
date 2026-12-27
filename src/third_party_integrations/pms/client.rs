@@ -114,7 +114,7 @@ pub(super) async fn within<T>(
         .unwrap_or_else(|_| Err(deadline_exceeded()))
 }
 
-fn asking_for_json(request: RequestBuilder) -> Result<Request, Error> {
+pub(super) fn asking_for_json(request: RequestBuilder) -> Result<Request, Error> {
     let mut request = request.build().map_err(transport_failed)?;
     request
         .headers_mut()
@@ -148,7 +148,7 @@ pub(super) async fn fetch_json<T: Payload>(
     .await
 }
 
-async fn send_waiting_out_short_limits(
+pub(super) async fn send_waiting_out_short_limits(
     client: &reqwest::Client,
     request: Request,
 ) -> Result<Response, Error> {
@@ -180,7 +180,7 @@ fn retry_after(response: &Response) -> Option<Duration> {
     u64::try_from(seconds).ok().map(Duration::from_secs)
 }
 
-async fn read_limited(mut response: Response) -> Result<Vec<u8>, Error> {
+pub(super) async fn read_limited(mut response: Response) -> Result<Vec<u8>, Error> {
     let compressed = response
         .headers()
         .get(CONTENT_ENCODING)

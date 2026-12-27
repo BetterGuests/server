@@ -32,8 +32,8 @@ const MAX_LABEL_CHARS: usize = 80;
 const MAX_CHARGES: usize = 40;
 
 pub struct HospitableSource {
-    client: reqwest::Client,
-    address: String,
+    pub(super) client: reqwest::Client,
+    pub(super) address: String,
     auth_address: String,
     client_id: String,
     client_secret: String,

@@ -110,9 +110,7 @@ async fn run() -> anyhow::Result<()> {
         if let Some(repull_sends) = repull_sends {
             supervised!(jobs, "Repull sends", repull_sends);
         }
-        if let Some(site_bookings) = site_bookings {
-            supervised!(jobs, "bookings on host sites", site_bookings);
-        }
+        supervised!(jobs, "bookings on host sites", site_bookings);
         supervised!(jobs, "account deletion", account_deletion);
         supervised!(jobs, "removed listing cleanup", listing_purge);
     } else {

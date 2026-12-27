@@ -1,3 +1,5 @@
+mod hospitable;
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -14,11 +16,15 @@ use crate::listings::{
     Address, CreateListingInput, ListingService, ListingType, PostgresListingStore, PropertyType,
 };
 use crate::testing;
-use crate::third_party_integrations::pms::{GuestDetails, Guests};
+use crate::third_party_integrations::pms::{
+    self, GuestDetails, Guests, HospitableBookings, HospitableSource, HostTokens,
+    PostgresConnectionStore, ProviderName,
+};
+use crate::third_party_integrations::repull::Link;
 use crate::third_party_integrations::repull::fake_repull::{
     FakePlace, FakeRepull, FakeReservation, KEY,
 };
-use crate::third_party_integrations::repull::{Guest, Link};
+use hospitable::{FakeHospitable, PROPERTY};
 
 const TOTAL_DOLLARS: f64 = 880.50;
 const TOTAL_CENTS: i64 = 88_050;
@@ -60,12 +66,37 @@ struct Site {
     listing: Uuid,
     place_id: i64,
     fake: FakeRepull,
+    hospitable: FakeHospitable,
     gateway: Arc<FakeGateway>,
     service: Service,
 }
 
 impl Site {
     async fn start() -> Option<Self> {
+        Self::open(true).await
+    }
+
+    async fn on_hospitable() -> Option<Self> {
+        let site = Self::open(false).await?;
+        site.link_to_hospitable().await;
+        Some(site)
+    }
+
+    async fn link_to_hospitable(&self) {
+        pms::PropertyLinks::link(
+            &PostgresConnectionStore::new(self.pool.clone()),
+            self.host,
+            &ProviderName::HOSPITABLE,
+            &[pms::Link {
+                listing_id: self.listing,
+                property_id: PROPERTY.to_owned(),
+            }],
+        )
+        .await
+        .expect("link the property");
+    }
+
+    async fn open(repull_on: bool) -> Option<Self> {
         let pool = testing::pool().await?;
         let admin = testing::superuser_pool().await?;
         let host = testing::signed_up_account(&pool).await;
@@ -136,6 +167,7 @@ impl Site {
             .await
             .expect("link the place");
 
+        let hospitable = FakeHospitable::start().await;
         let gateway = Arc::new(FakeGateway::default());
         let fees = host_billing::Service::new(
             Arc::new(host_billing::PostgresStore::new(pool.clone())),
@@ -143,7 +175,14 @@ impl Site {
         );
         let service = Service::new(
             Arc::new(PostgresStore::new(pool.clone())),
-            Arc::new(link),
+            Readers {
+                repull: repull_on.then(|| Arc::new(link)),
+                hospitable: HospitableBookings::new(
+                    Arc::new(HospitableSource::new("", "").with_base_url(&hospitable.url)),
+                    hospitable.tokens.clone(),
+                    Arc::new(PostgresConnectionStore::new(pool.clone())),
+                ),
+            },
             Arc::new(Contacts),
             Arc::new(fees),
         );
@@ -155,6 +194,7 @@ impl Site {
             listing,
             place_id,
             fake,
+            hospitable,
             gateway,
             service,
         })
@@ -594,7 +634,7 @@ async fn a_message_from_the_host_system_brings_the_look_forward() {
     let Some(site) = Site::start().await else {
         return;
     };
-    let store = &site.service.link.store;
+    let store = &site.service.readers.repull.as_ref().unwrap().store;
     site.guest_opens_the_page(30, 33).await;
     let id = site.reserved_at_the_host(32, 35, "direct", site.our_guest());
     site.look_now().await;
@@ -789,27 +829,21 @@ fn a_guest_is_known_by_email_or_by_full_name() {
         email: email.to_owned(),
         phone: String::new(),
     };
-    let guest = |first: &str, last: &str, email: &str| Guest {
-        first_name: first.to_owned(),
-        last_name: last.to_owned(),
-        email: email.to_owned(),
-        phone: None,
-    };
     let maria = details("Maria", "Stone", "maria@example.com");
     for (theirs, expected) in [
         (
-            guest("M", "", " MARIA@example.com "),
+            details("M", "", " MARIA@example.com "),
             Some(MatchedBy::Email),
         ),
         (
-            guest("maria", "STONE", "other@example.com"),
+            details("maria", "STONE", "other@example.com"),
             Some(MatchedBy::Name),
         ),
-        (guest("Maria", "", ""), None),
-        (guest("Maria", "Lopez", "other@example.com"), None),
-        (guest("", "", ""), None),
+        (details("Maria", "", ""), None),
+        (details("Maria", "Lopez", "other@example.com"), None),
+        (details("", "", ""), None),
     ] {
         assert_eq!(matched_by(&maria, &theirs), expected);
     }
-    assert_eq!(matched_by(&details("", "", ""), &guest("", "", "")), None);
+    assert_eq!(matched_by(&details("", "", ""), &details("", "", "")), None);
 }

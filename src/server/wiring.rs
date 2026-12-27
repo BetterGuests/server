@@ -95,7 +95,7 @@ pub struct RouteJobs {
     pub calendar_sync: Arc<CalendarService>,
     pub repull_sync: Option<Arc<repull::Syncer>>,
     pub repull_sends: Option<Arc<repull::Sender>>,
-    pub site_bookings: Option<Arc<site_bookings::Service>>,
+    pub site_bookings: Arc<site_bookings::Service>,
     pub account_deletion: Arc<AccountDeletionService>,
     pub listing_purge: Arc<PurgeJob>,
     pub photo_models: Arc<PhotoModels>,
@@ -567,18 +567,6 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
             Arc::new(repull::Sender::new(link, syncer, Arc::new(contacts)))
         });
     let site_booking_store = Arc::new(site_bookings::PostgresStore::new(pool.clone()));
-    let site_bookings = repull.clone().map(|link| {
-        let contacts = AccountContacts {
-            accounts: account_store.clone(),
-            clerk: clerk.clone(),
-        };
-        Arc::new(site_bookings::Service::new(
-            site_booking_store.clone(),
-            link,
-            Arc::new(contacts),
-            host_billing.clone(),
-        ))
-    });
     let repull_events = repull
         .clone()
         .zip(repull_sync.clone())
@@ -621,6 +609,22 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
         pms_connections.clone(),
     )
     .map_err(|error| anyhow!("property system configuration: {error:#}"))?;
+    let site_bookings = Arc::new(site_bookings::Service::new(
+        site_booking_store.clone(),
+        site_bookings::Readers {
+            repull: repull.clone(),
+            hospitable: pms::HospitableBookings::new(
+                Arc::new(pms::HospitableSource::new("", "")),
+                property_systems.host_tokens.clone(),
+                Arc::new(pms::PostgresConnectionStore::new(pool.clone())),
+            ),
+        },
+        Arc::new(AccountContacts {
+            accounts: account_store.clone(),
+            clerk: clerk.clone(),
+        }),
+        host_billing.clone(),
+    ));
     let repull_connect = repull
         .clone()
         .zip(repull_sync.clone())

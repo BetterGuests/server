@@ -1,6 +1,7 @@
 mod accounts_sign_up;
 mod copy_consistency;
 mod foreign_keys;
+mod read_only;
 mod restore;
 mod security;
 mod tracing;
