@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 
-use super::photo::prepare;
+use super::photo::{at_another_size, prepare};
 use super::{ModelError, PhotoScorer};
 use crate::contact_info;
 use crate::listings::{BoxError, PhotoRefusal, PhotoScreener, PhotoVerdict};
@@ -106,19 +106,48 @@ impl ScreeningService {
         let (words, code, scores) =
             tokio::try_join!(self.read_words(&path), self.has_code(&path), score)?;
         let verdict = scores.verdict();
-        let advertises = code
-            || lines_in(&words)
-                .iter()
-                .any(|line| contact_info::found(line));
         let worse = matches!(
             &verdict,
             PhotoVerdict::Refused(refusal) | PhotoVerdict::Unsure(refusal)
                 if *refusal != PhotoRefusal::UNRELATED
         );
-        if advertises && !worse {
+        if worse {
+            return Ok(verdict);
+        }
+        if code {
             return Ok(PhotoVerdict::Refused(PhotoRefusal::CONTACT_DETAILS));
         }
-        Ok(verdict)
+        let first = contact_lines(&words);
+        if first.is_empty() {
+            return Ok(verdict);
+        }
+        let second = self.read_again(folder.path(), prepared.readable).await?;
+        tracing::info!(
+            first = ?first.iter().map(|line| shape_of(line)).collect::<Vec<_>>(),
+            second = ?second.iter().map(|line| shape_of(line)).collect::<Vec<_>>(),
+            "Photo may show contact details"
+        );
+        if first.iter().any(|line| second.contains(line)) {
+            return Ok(PhotoVerdict::Refused(PhotoRefusal::CONTACT_DETAILS));
+        }
+        if second.is_empty() || matches!(verdict, PhotoVerdict::Refused(_)) {
+            return Ok(verdict);
+        }
+        Ok(PhotoVerdict::Unsure(PhotoRefusal::CONTACT_DETAILS))
+    }
+
+    async fn read_again(
+        &self,
+        folder: &Path,
+        readable: Vec<u8>,
+    ) -> Result<Vec<String>, ScreeningError> {
+        let resized = tokio::task::spawn_blocking(move || at_another_size(&readable))
+            .await
+            .map_err(unprepared)?
+            .ok_or_else(|| unprepared("resize photo to read it again"))?;
+        let path = folder.join("again.png");
+        verification::write_private(&path, &resized).map_err(unprepared)?;
+        Ok(contact_lines(&self.read_words(&path).await?))
     }
 
     async fn read_words(&self, photo: &Path) -> Result<String, ScreeningError> {
@@ -162,6 +191,25 @@ impl PhotoScreener for ScreeningService {
     async fn screen(&self, photo: &[u8], content_type: &str) -> Result<PhotoVerdict, BoxError> {
         Ok(ScreeningService::screen(self, photo, content_type).await?)
     }
+}
+
+fn contact_lines(table: &str) -> Vec<String> {
+    lines_in(table)
+        .iter()
+        .filter(|line| contact_info::found(line))
+        .map(|line| {
+            line.to_lowercase()
+                .chars()
+                .filter(|character| character.is_alphanumeric())
+                .collect()
+        })
+        .collect()
+}
+
+fn shape_of(line: &str) -> String {
+    line.chars()
+        .map(|character| if character.is_numeric() { '9' } else { 'a' })
+        .collect()
 }
 
 pub(super) fn lines_in(table: &str) -> Vec<String> {

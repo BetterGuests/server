@@ -52,6 +52,7 @@ fn scoring(scores: Scores) -> Arc<Scorer> {
 
 struct Tools {
     words: Option<String>,
+    words_again: Option<String>,
     codes: Option<&'static str>,
 }
 
@@ -61,7 +62,11 @@ impl ToolRunner for Tools {
         let output = if name == "tesseract" {
             let copy = std::fs::read(&arguments[0]).expect("photo copy");
             assert!(copy.starts_with(b"\x89PNG"));
-            self.words.clone()
+            let again = std::path::Path::new(&arguments[0]).ends_with("again.png");
+            self.words_again
+                .clone()
+                .filter(|_| again)
+                .or_else(|| self.words.clone())
         } else {
             assert_eq!(name, "ZXingReader");
             self.codes.map(str::to_owned)
@@ -75,6 +80,7 @@ impl ToolRunner for Tools {
 fn reading(words: &str) -> Tools {
     Tools {
         words: Some(words.to_owned()),
+        words_again: None,
         codes: Some("No barcode found\n"),
     }
 }
@@ -118,9 +124,30 @@ async fn a_photo_is_refused_for_contact_details_it_clearly_shows() {
 }
 
 #[tokio::test]
+async fn contact_details_seen_in_only_one_reading_do_not_refuse_a_photo() {
+    let first = word(1, "95", "865-555-1234");
+    for (again, expected) in [
+        (String::new(), PhotoVerdict::Passed),
+        (word(1, "95", "1 4 1"), PhotoVerdict::Passed),
+        (
+            word(1, "95", "865-555-1284"),
+            PhotoVerdict::Unsure(PhotoRefusal::CONTACT_DETAILS),
+        ),
+        (word(1, "95", "865 555 1234"), REFUSED_CONTACT),
+    ] {
+        let tools = Tools {
+            words_again: Some(again.clone()),
+            ..reading(&first)
+        };
+        assert_eq!(verdict_of(a_home(), tools).await, expected, "{again}");
+    }
+}
+
+#[tokio::test]
 async fn a_photo_with_a_qr_code_is_refused() {
     let tools = Tools {
         words: Some(String::new()),
+        words_again: None,
         codes: Some("photo.png QRCode \"https://pay.example.com\"\n"),
     };
     assert_eq!(verdict_of(a_home(), tools).await, REFUSED_CONTACT);
