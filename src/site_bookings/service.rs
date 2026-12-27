@@ -4,7 +4,7 @@ use std::time::Duration;
 use chrono::{DateTime, NaiveTime, TimeDelta, Utc};
 use tokio::time::MissedTickBehavior;
 
-use super::{Claimed, Error, Match, MatchedBy, PostgresStore, State};
+use super::{Claimed, Error, KnownEmails, Match, MatchedBy, PostgresStore, State};
 use crate::direct_checkout::GuestContacts;
 use crate::host_billing;
 use crate::third_party_integrations::pms::{
@@ -27,9 +27,16 @@ fn same(one: &str, other: &str) -> bool {
     !one.is_empty() && one == other
 }
 
-pub(super) fn matched_by(ours: &GuestDetails, theirs: &GuestDetails) -> Option<MatchedBy> {
-    if same(&ours.email, &theirs.email) {
+pub(super) fn matched_by(
+    ours: &GuestDetails,
+    known: &KnownEmails,
+    theirs: &GuestDetails,
+) -> Option<MatchedBy> {
+    let one_of = |emails: &[String]| emails.iter().any(|email| same(email, &theirs.email));
+    if same(&ours.email, &theirs.email) || one_of(&known.sent) {
         Some(MatchedBy::Email)
+    } else if one_of(&known.from_before) {
+        Some(MatchedBy::EmailFromBefore)
     } else if same(&ours.first_name, &theirs.first_name) && same(&ours.last_name, &theirs.last_name)
     {
         Some(MatchedBy::Name)
@@ -85,6 +92,7 @@ impl Service {
     }
 
     pub async fn sweep(&self) -> Result<(), Error> {
+        self.store.forget_sent_emails().await?;
         while let Some(claimed) = self.store.claim().await? {
             match self.look(&claimed).await {
                 Err(error @ Error::Database { .. }) => return Err(error),
@@ -145,12 +153,16 @@ impl Service {
             return Ok(());
         }
         if found.status == SiteReservationStatus::Accepted {
+            let used_email = found.guest.as_ref().map(|guest| guest.email.clone());
             let known = Match {
                 reservation: found,
                 by: MatchedBy::Name,
                 sure: false,
             };
             self.settle(claimed, &known).await?;
+            if let Some(email) = used_email {
+                self.store.remember_email(claimed.id, &email).await?;
+            }
         }
         Ok(())
     }
@@ -175,19 +187,20 @@ impl Service {
             .contact(claimed.guest_id)
             .await
             .map_err(Error::Contact)?;
+        let known = self.store.known_emails(claimed.id).await?;
         let mut likely: Vec<(MatchedBy, bool, i64, &String)> = there
             .iter()
             .filter(|reservation| unused.contains(&reservation.id))
             .filter_map(|reservation| {
-                let by = matched_by(&guest, reservation.guest.as_ref()?)?;
+                let by = matched_by(&guest, &known, reservation.guest.as_ref()?)?;
                 let moved = (reservation.check_in, reservation.check_out)
                     != (claimed.starts_on, claimed.ends_on);
                 let days_off = (reservation.check_in - claimed.starts_on).num_days().abs();
-                (by == MatchedBy::Email || !moved).then_some((by, moved, days_off, &reservation.id))
+                (by != MatchedBy::Name || !moved).then_some((by, moved, days_off, &reservation.id))
             })
             .collect();
         likely.sort_unstable();
-        for (by, _, _, reservation_id) in likely {
+        for (by, moved, _, reservation_id) in likely {
             let Some(reservation) = self
                 .hospitable
                 .reservation(claimed.host_id, reservation_id)
@@ -204,7 +217,12 @@ impl Service {
             return Ok(Some(Match {
                 reservation,
                 by,
-                sure: by == MatchedBy::Email && made.is_some(),
+                sure: made.is_some()
+                    && match by {
+                        MatchedBy::Email => true,
+                        MatchedBy::EmailFromBefore => !moved,
+                        MatchedBy::Name => false,
+                    },
             }));
         }
         Ok(None)

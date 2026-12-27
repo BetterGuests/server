@@ -5,8 +5,8 @@ use sqlx::{PgPool, Postgres, Row};
 use uuid::Uuid;
 
 use super::{
-    Claimed, Dispute, Error, Kept, Match, Overview, PostedMessage, SentBooking, SiteBooking, State,
-    TeamView, UnclearBooking,
+    Claimed, Dispute, Error, Kept, KnownEmails, Match, Overview, PostedMessage, SentBooking,
+    SiteBooking, State, TeamView, UnclearBooking,
 };
 use crate::third_party_integrations::pms::{SiteMessage, SiteReservation};
 use crate::{db, fees};
@@ -256,6 +256,42 @@ impl PostgresStore {
             .fetch_all(&self.pool)
             .await
             .map_err(failed("look for unused Hospitable bookings"))
+    }
+
+    pub async fn known_emails(&self, id: Uuid) -> Result<KnownEmails, Error> {
+        let found: Vec<(String, bool)> =
+            sqlx::query_as("SELECT known_email, from_before FROM app.emails_for_site_booking($1)")
+                .bind(id)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(failed("read the emails of a site booking"))?;
+        let mut known = KnownEmails::default();
+        for (email, from_before) in found {
+            if from_before {
+                known.from_before.push(email);
+            } else {
+                known.sent.push(email);
+            }
+        }
+        Ok(known)
+    }
+
+    pub async fn remember_email(&self, id: Uuid, email: &str) -> Result<(), Error> {
+        sqlx::query("SELECT app.remember_guest_booking_email($1, $2)")
+            .bind(id)
+            .bind(email)
+            .execute(&self.pool)
+            .await
+            .map_err(failed("remember the email a guest booked with"))?;
+        Ok(())
+    }
+
+    pub async fn forget_sent_emails(&self) -> Result<(), Error> {
+        sqlx::query("SELECT app.forget_sent_booking_emails()")
+            .execute(&self.pool)
+            .await
+            .map_err(failed("forget old emails of site bookings"))?;
+        Ok(())
     }
 
     pub async fn end(&self, id: Uuid) -> Result<(), Error> {

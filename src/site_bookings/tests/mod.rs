@@ -1,3 +1,4 @@
+mod emails;
 mod hospitable;
 
 use std::sync::Arc;
@@ -162,7 +163,7 @@ impl Site {
             guests: Guests::default(),
         };
         PostgresCheckoutStore::new(self.pool.clone())
-            .record_visit(self.guest, &stay, quoted_cleaning)
+            .record_visit(self.guest, &stay, quoted_cleaning, None)
             .await
             .expect("record the visit");
     }
@@ -715,7 +716,20 @@ fn a_guest_is_known_by_email_or_by_full_name() {
         (details("Maria", "Lopez", "other@example.com"), None),
         (details("", "", ""), None),
     ] {
-        assert_eq!(matched_by(&maria, &theirs), expected);
+        assert_eq!(
+            matched_by(&maria, &KnownEmails::default(), &theirs),
+            expected
+        );
     }
-    assert_eq!(matched_by(&details("", "", ""), &details("", "", "")), None);
+    assert_eq!(
+        matched_by(
+            &details("", "", ""),
+            &KnownEmails {
+                sent: vec![String::new()],
+                from_before: vec![String::new()]
+            },
+            &details("", "", "")
+        ),
+        None
+    );
 }

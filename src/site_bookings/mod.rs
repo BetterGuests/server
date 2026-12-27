@@ -58,16 +58,23 @@ impl State {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MatchedBy {
     Email,
+    EmailFromBefore,
     Name,
 }
 
 impl MatchedBy {
     fn as_str(self) -> &'static str {
         match self {
-            Self::Email => "email",
+            Self::Email | Self::EmailFromBefore => "email",
             Self::Name => "name",
         }
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KnownEmails {
+    pub sent: Vec<String>,
+    pub from_before: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
