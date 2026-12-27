@@ -320,6 +320,7 @@ pub struct HostListing {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Setup {
     pub title: String,
+    pub description: String,
     pub city: String,
     pub property_type: PropertyType,
     pub max_guests: i64,
@@ -561,6 +562,13 @@ pub trait MediaStore: Send + Sync {
         listing_id: Uuid,
         booking_url: &str,
     ) -> Result<(), Error>;
+    async fn set_words(
+        &self,
+        user_id: Uuid,
+        listing_id: Uuid,
+        title: &str,
+        description: &str,
+    ) -> Result<(), Error>;
     async fn set_rules(
         &self,
         user_id: Uuid,
@@ -712,6 +720,13 @@ pub trait MediaManager: Send + Sync {
         host_id: Uuid,
         listing_id: Uuid,
         nightly_cents: i64,
+    ) -> Result<Setup, Error>;
+    async fn set_words(
+        &self,
+        host_id: Uuid,
+        listing_id: Uuid,
+        title: &str,
+        description: &str,
     ) -> Result<Setup, Error>;
     async fn set_rules(
         &self,

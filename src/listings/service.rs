@@ -653,6 +653,22 @@ impl ListingService {
         self.setup(host_id, listing_id).await
     }
 
+    pub async fn set_words(
+        &self,
+        host_id: Uuid,
+        listing_id: Uuid,
+        title: &str,
+        description: &str,
+    ) -> Result<Setup, Error> {
+        let (title, description) = (title.trim(), description.trim());
+        validate_words(title, description)?;
+        keep_on_platform(&[title, description])?;
+        self.media()?
+            .set_words(host_id, listing_id, title, description)
+            .await?;
+        self.setup(host_id, listing_id).await
+    }
+
     pub async fn set_rules(
         &self,
         host_id: Uuid,
@@ -1133,6 +1149,16 @@ impl MediaManager for ListingService {
         nightly_cents: i64,
     ) -> Result<Setup, Error> {
         ListingService::set_price(self, host_id, listing_id, nightly_cents).await
+    }
+
+    async fn set_words(
+        &self,
+        host_id: Uuid,
+        listing_id: Uuid,
+        title: &str,
+        description: &str,
+    ) -> Result<Setup, Error> {
+        ListingService::set_words(self, host_id, listing_id, title, description).await
     }
 
     async fn set_rules(

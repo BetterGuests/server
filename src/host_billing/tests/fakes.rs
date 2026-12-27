@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -66,12 +66,41 @@ impl Store for FakeStore {
         Ok(account)
     }
 
-    async fn save_card(&self, _: Uuid, setup: &CardSetup) -> Result<(), Error> {
+    async fn account_for(&self, host_id: Uuid, _: ChargeFor) -> Result<Option<Account>, Error> {
+        self.account(host_id).await
+    }
+
+    async fn cards(&self, _: Uuid) -> Result<Vec<SavedCard>, Error> {
+        Ok(Vec::new())
+    }
+
+    async fn listing_cards(&self, _: Uuid) -> Result<BTreeMap<Uuid, Uuid>, Error> {
+        Ok(BTreeMap::new())
+    }
+
+    async fn make_default(&self, _: Uuid, _: Uuid) -> Result<(), Error> {
+        Err(Error::CardNotFound)
+    }
+
+    async fn remove_card(&self, _: Uuid, _: Uuid) -> Result<String, Error> {
+        Err(Error::CardNotFound)
+    }
+
+    async fn choose_listing_card(&self, _: Uuid, _: Uuid, _: Option<Uuid>) -> Result<(), Error> {
+        Err(Error::ListingNotFound)
+    }
+
+    async fn save_card(
+        &self,
+        _: Uuid,
+        setup: &CardSetup,
+        _: bool,
+    ) -> Result<Option<String>, Error> {
         let mut state = self.state();
         let account = state.account.as_mut().expect("a customer");
         account.payment_method_id = setup.payment_method_id.clone();
         account.card = setup.card.clone();
-        Ok(())
+        Ok(None)
     }
 
     async fn charge(&self, _: Uuid, booking_id: Uuid) -> Result<Option<Charge>, Error> {
@@ -196,6 +225,9 @@ pub struct GatewayState {
     pub charge_error: Option<&'static str>,
     pub charges: Vec<String>,
     pub amounts: Vec<i64>,
+    pub charged_cards: Vec<String>,
+    pub declined_card: String,
+    pub detached: Vec<String>,
     pub refunded: Vec<String>,
     pub refund_keys: Vec<String>,
     pub setup_secret: String,
@@ -217,12 +249,16 @@ impl FakeGateway {
         self.state.lock().unwrap()
     }
 
-    fn record(&self, key: &str, amount_cents: i64) -> Result<FeeResult, Error> {
+    fn record(&self, account: &Account, key: &str, amount_cents: i64) -> Result<FeeResult, Error> {
         let mut state = self.state();
         if let Some(message) = state.charge_error {
             return Err(Error::Other(message.to_owned()));
         }
+        if !state.declined_card.is_empty() && state.declined_card == account.payment_method_id {
+            return Err(Error::Other("card declined".to_owned()));
+        }
         state.charges.push(key.to_owned());
+        state.charged_cards.push(account.payment_method_id.clone());
         state.amounts.push(amount_cents);
         Ok(FeeResult {
             payment_intent_id: format!("pi_{key}"),
@@ -253,13 +289,18 @@ impl Gateway for FakeGateway {
         Ok(self.state().setup_secret.clone())
     }
 
+    async fn detach_card(&self, payment_method_id: &str) -> Result<(), Error> {
+        self.state().detached.push(payment_method_id.to_owned());
+        Ok(())
+    }
+
     async fn completed_setup(&self, _: &str) -> Result<CardSetup, Error> {
         Ok(self.state().setup.clone())
     }
 
     async fn charge_fee(
         &self,
-        _: &Account,
+        account: &Account,
         charge: &Charge,
         key: &str,
     ) -> Result<FeeResult, Error> {
@@ -268,14 +309,16 @@ impl Gateway for FakeGateway {
             Some(DuringCharge::Reverse(service, host_id, booking_id)) => {
                 service.reverse(host_id, booking_id).await?;
             }
-            Some(DuringCharge::RetryHost(service, host_id)) => service.retry_host(host_id).await,
+            Some(DuringCharge::RetryHost(service, host_id)) => {
+                service.retry_host(host_id, PayWith::ListingCard).await
+            }
             Some(DuringCharge::Wait { started, release }) => {
                 started.notify_one();
                 release.notified().await;
             }
             None => {}
         }
-        let result = self.record(key, charge.amount_cents)?;
+        let result = self.record(account, key, charge.amount_cents)?;
         let mut state = self.state();
         state
             .taken
@@ -288,11 +331,11 @@ impl Gateway for FakeGateway {
 
     async fn charge_once(
         &self,
-        _: &Account,
+        account: &Account,
         charge: &OneOffCharge,
         key: &str,
     ) -> Result<FeeResult, Error> {
-        self.record(key, charge.amount_cents)
+        self.record(account, key, charge.amount_cents)
     }
 
     async fn refund(&self, intent_id: &str, key: &str) -> Result<(), Error> {

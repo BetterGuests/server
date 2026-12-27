@@ -3,6 +3,7 @@ DELETE /api/v1/admin/listings/{listing_id}/pause
 DELETE /api/v1/auto-messages/{auto_message_id}
 DELETE /api/v1/conversations/{conversation_id}
 DELETE /api/v1/conversations/{conversation_id}/messages/{message_id}
+DELETE /api/v1/hosting/billing/cards/{card_id}
 DELETE /api/v1/hosting/listings/{listing_id}/boost
 DELETE /api/v1/hosting/pms/connections/{provider}
 DELETE /api/v1/hosting/pms/tokens/{provider}
@@ -172,6 +173,8 @@ PUT /api/v1/admin/accounts/{account_id}/link-clearance
 PUT /api/v1/auto-messages/{auto_message_id}
 PUT /api/v1/conversations/{conversation_id}/pin
 PUT /api/v1/email/preferences
+PUT /api/v1/hosting/billing/cards/{card_id}/default
+PUT /api/v1/hosting/billing/listings/{listing_id}
 PUT /api/v1/hosting/discount-tiers
 PUT /api/v1/hosting/listings/{listing_id}/boost
 PUT /api/v1/listings/{listing_id}/airbnb
@@ -183,6 +186,7 @@ PUT /api/v1/listings/{listing_id}/minimum-nights
 PUT /api/v1/listings/{listing_id}/photos/order
 PUT /api/v1/listings/{listing_id}/price
 PUT /api/v1/listings/{listing_id}/rules
+PUT /api/v1/listings/{listing_id}/words
 PUT /api/v1/profile/banner
 PUT /api/v1/wishlists/{wishlist_id}
 PUT /api/v1/wishlists/{wishlist_id}/listings/{listing_id}

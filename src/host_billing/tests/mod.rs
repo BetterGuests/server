@@ -1,3 +1,4 @@
+mod cards;
 mod database;
 pub(crate) mod fakes;
 mod lost_reply;
