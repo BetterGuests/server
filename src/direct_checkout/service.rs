@@ -218,6 +218,9 @@ pub(super) async fn open_listing(
     if !listing.open_for_booking {
         return Err(Error::ListingPaused);
     }
+    if listing.awaits_calendar {
+        return Err(Error::CalendarNotConnected);
+    }
     Ok(listing)
 }
 

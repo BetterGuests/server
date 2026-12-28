@@ -636,7 +636,7 @@ impl BookingService {
                 "starts_on cannot be more than {MAX_DAYS_AHEAD} days ahead"
             )));
         }
-        if rules.host_billing_hold && !pays_here {
+        if rules.awaits_calendar || (rules.host_billing_hold && !pays_here) {
             return Err(Error::ListingPaused);
         }
         if rules.open_requests >= MAX_OPEN_REQUESTS {

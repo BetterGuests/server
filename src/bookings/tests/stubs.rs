@@ -14,6 +14,7 @@ pub struct StoreStub {
     pub time_zone: &'static str,
     pub minimum_nights: i64,
     pub open_requests: i64,
+    pub awaits_calendar: bool,
 }
 
 impl StoreStub {
@@ -33,6 +34,7 @@ impl BookingStore for StoreStub {
             minimum_nights: self.minimum_nights,
             open_requests: self.open_requests,
             host_billing_hold: false,
+            awaits_calendar: self.awaits_calendar,
         })
     }
 

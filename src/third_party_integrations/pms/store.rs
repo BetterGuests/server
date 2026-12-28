@@ -319,6 +319,17 @@ impl PropertyLinks for PostgresConnectionStore {
             property_id,
         }))
     }
+
+    async fn awaits_calendar(&self, listing_id: Uuid) -> Result<bool, Error> {
+        let mut tx = db::public_tx(&self.pool).await.map_err(unavailable)?;
+        let awaits = sqlx::query_scalar("SELECT app.listing_awaits_calendar($1)")
+            .bind(listing_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(failed("check whether the listing awaits its calendar"))?;
+        tx.commit().await.map_err(unavailable)?;
+        Ok(awaits)
+    }
 }
 
 #[async_trait]

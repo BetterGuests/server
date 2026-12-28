@@ -109,6 +109,17 @@ async fn paused_unlinked_and_past_stays_are_refused_before_the_guest_is_screened
 
     let (guest, stay, screening, service) = linked(|world| {
         if let Some(row) = &mut world.listing_row {
+            row.awaits_calendar = true;
+        }
+    });
+    assert!(matches!(
+        service.open(guest, stay).await,
+        Err(Error::CalendarNotConnected)
+    ));
+    assert_eq!(screening.screened(), 0);
+
+    let (guest, stay, screening, service) = linked(|world| {
+        if let Some(row) = &mut world.listing_row {
             row.booking_url = None;
         }
     });

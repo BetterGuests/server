@@ -187,6 +187,7 @@ pub struct ListingRules {
     pub minimum_nights: i64,
     pub open_requests: i64,
     pub host_billing_hold: bool,
+    pub awaits_calendar: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

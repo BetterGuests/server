@@ -74,6 +74,7 @@ pub(super) fn failed(error: Error) -> Response {
         }
         Error::OwnListing => return cannot_be_booked(&error, "own_place"),
         Error::ListingPaused => return cannot_be_booked(&error, "listing_paused"),
+        Error::CalendarNotConnected => return cannot_be_booked(&error, "calendar_not_connected"),
         Error::BookingLinkMissing | Error::DirectBookingUnavailable(_) => {
             return cannot_be_booked(&error, "host_checkout_off");
         }

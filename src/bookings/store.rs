@@ -117,7 +117,8 @@ impl BookingStore for PostgresBookingStore {
 			       (SELECT count(*) FROM app.bookings b
 			        WHERE b.guest_id = app.current_user_id() AND b.status IN ('awaiting_payment', 'requested')
 			       ),
-			       app.host_billing_on_hold(l.host_id)
+			       app.host_billing_on_hold(l.host_id),
+			       app.listing_awaits_calendar(l.id)
 			FROM app.listings l WHERE l.id = $1",
         )
         .bind(listing_id)
@@ -131,6 +132,7 @@ impl BookingStore for PostgresBookingStore {
             minimum_nights: row.try_get::<i32, _>(1).map_err(failed)?.into(),
             open_requests: row.try_get(2).map_err(failed)?,
             host_billing_hold: row.try_get(3).map_err(failed)?,
+            awaits_calendar: row.try_get(4).map_err(failed)?,
         };
         tx.commit().await.map_err(failed)?;
         Ok(rules)
