@@ -196,7 +196,7 @@ pub(super) fn incoming_from(property: &Property) -> Incoming {
     let knows_rooms = draft.beds > 0;
     let photo_count = property.photo_urls.len().min(MAX_PHOTOS_PER_LISTING);
     Incoming {
-        title: (draft.title.len() >= 4).then_some(draft.title),
+        title: None,
         description: (draft.description.len() >= 20).then_some(draft.description),
         max_guests: (draft.max_guests > 0).then_some(draft.max_guests),
         bedrooms: knows_rooms.then_some(draft.bedrooms),
@@ -211,7 +211,7 @@ pub(super) fn incoming_from(property: &Property) -> Incoming {
 
 fn merged(ours: &ListingDetails, theirs: Incoming) -> ListingDetails {
     ListingDetails {
-        title: theirs.title.unwrap_or_else(|| ours.title.clone()),
+        title: ours.title.clone(),
         description: theirs
             .description
             .unwrap_or_else(|| ours.description.clone()),

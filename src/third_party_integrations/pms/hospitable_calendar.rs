@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use chrono::NaiveDate;
+use chrono::{Days as DayCount, NaiveDate, Utc};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
@@ -8,8 +8,10 @@ use uuid::Uuid;
 
 use super::client::{FlexibleNumber, Payload, detail_address, failed};
 use super::{Error, GuestDetails, HospitableBookings, StayRule};
+use crate::listings::is_nightly_price;
 
 const MAX_ANSWER_CHARS: usize = 500;
+const PRICED_AHEAD: DayCount = DayCount::new(90);
 const HIDDEN: &str = "[hidden]";
 const ANSWER_FIELDS: [&str; 4] = ["reason_phrase", "message", "error", "errors"];
 
@@ -116,7 +118,7 @@ struct Days {
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct CalendarReply {
+pub(super) struct CalendarReply {
     data: Days,
 }
 
@@ -158,6 +160,45 @@ impl DayReply {
     }
 }
 
+impl CalendarReply {
+    pub(super) fn usual_night(self) -> Option<(i64, String)> {
+        let mut nights: Vec<(i64, String)> = self
+            .data
+            .days
+            .into_iter()
+            .filter_map(DayReply::day)
+            .filter(|day| day.night == NightState::Open)
+            .filter_map(|day| Some((day.price_cents?, day.currency)))
+            .filter(|(cents, _)| is_nightly_price(*cents))
+            .collect();
+        let currency = nights.first()?.1.clone();
+        nights.retain(|(_, other)| *other == currency);
+        nights.sort_unstable();
+        let middle = (nights.len() - 1) / 2;
+        Some(nights.swap_remove(middle))
+    }
+}
+
+pub(super) fn calendar_ahead(base: &str, property_id: &str) -> Option<String> {
+    let first = Utc::now().date_naive();
+    let last = first + PRICED_AHEAD;
+    calendar_address(base, property_id, first, last)
+}
+
+fn calendar_address(
+    base: &str,
+    property_id: &str,
+    first: NaiveDate,
+    last: NaiveDate,
+) -> Option<String> {
+    detail_address(
+        base,
+        "/v2/properties/",
+        property_id,
+        &format!("/calendar?start_date={first}&end_date={last}"),
+    )
+}
+
 impl HospitableBookings {
     pub async fn calendar(
         &self,
@@ -166,13 +207,8 @@ impl HospitableBookings {
         first: NaiveDate,
         last: NaiveDate,
     ) -> Result<Vec<CalendarDay>, Error> {
-        let address = detail_address(
-            self.address(),
-            "/v2/properties/",
-            property_id,
-            &format!("/calendar?start_date={first}&end_date={last}"),
-        )
-        .ok_or_else(|| failed("unusable property id"))?;
+        let address = calendar_address(self.address(), property_id, first, last)
+            .ok_or_else(|| failed("unusable property id"))?;
         let reply: CalendarReply = self
             .read(host_id, &address)
             .await?

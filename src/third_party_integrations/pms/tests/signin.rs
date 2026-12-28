@@ -234,8 +234,8 @@ async fn hospitable_sign_in_and_properties_are_read() {
             "property_type":"loft","room_type":"ENTIRE_HOME","capacity":{"max":2,"bedrooms":1,"beds":1,"bathrooms":1.5},"picture":"https://img/cover"}]}"#,
         ),
         (
-            "/v2/properties/u1/pricing",
-            r#"{"data":{"currency":"USD","base_nightly_price":{"amount":12900}}}"#,
+            "/v2/properties/u1/calendar",
+            r#"{"data":{"days":[{"date":"2027-01-01","price":{"amount":12900,"currency":"USD"}}]}}"#,
         ),
         ("/v2/properties/u1/images", r#"{"data":[]}"#),
     ])
@@ -278,6 +278,88 @@ async fn hospitable_sign_in_and_properties_are_read() {
         source.authorize_url("a b"),
         format!("{address}/oauth/authorize?client_id=id&response_type=code&state=a+b")
     );
+}
+
+async fn read_place(property: &'static str, calendar: &'static str) -> (Property, Vec<Seen>) {
+    let (address, log) = api_answering(&[
+        ("/v2/properties", property),
+        ("/v2/properties/u1/calendar", calendar),
+        (
+            "/v2/properties/u1/pricing",
+            r#"{"data":{"currency":"USD","base_nightly_price":{"amount":300000}}}"#,
+        ),
+    ])
+    .await;
+    let source = HospitableSource::new("", "").with_base_url(&address);
+    let mut places = source.properties(&secret("t"), soon()).await.unwrap();
+    let seen = log.lock().unwrap().clone();
+    (places.remove(0), seen)
+}
+
+const PLACE: &str = r#"{"data":[{"id":"u1","name":"Splash Mountain","currency":"USD"}]}"#;
+
+#[tokio::test]
+async fn the_price_is_the_middle_open_night_in_the_calendar_not_the_base_price() {
+    let (place, seen) = read_place(
+        PLACE,
+        r#"{"data":{"days":[
+            {"date":"2027-01-01","price":{"amount":36300,"currency":"USD"}},
+            {"date":"2027-01-02","price":{"amount":15500,"currency":"USD"}},
+            {"date":"2027-01-03","price":{"amount":300000,"currency":"USD"},"status":{"available":false,"reason":"BLOCKED"}},
+            {"date":"2027-01-04","price":{"amount":300000,"currency":"USD"},"status":{"available":false,"reason":"RESERVED"}},
+            {"date":"2027-01-05","price":{"amount":21000,"currency":"USD"},"status":{"available":true}},
+            {"date":"2027-01-06","price":null}
+        ]}}"#,
+    )
+    .await;
+
+    assert_eq!(place.nightly_cents, 21_000);
+    assert_eq!(place.currency, "USD");
+    assert!(seen.iter().all(|asked| !asked.path.ends_with("/pricing")));
+    let calendar = seen
+        .iter()
+        .find(|asked| asked.path.ends_with("/calendar"))
+        .unwrap();
+    assert!(calendar.query.starts_with("start_date="));
+    assert!(calendar.query.contains("&end_date="));
+}
+
+#[tokio::test]
+async fn a_calendar_without_an_open_priced_night_leaves_the_price_out() {
+    for calendar in [
+        "not json",
+        r#"{"data":{"days":[]}}"#,
+        r#"{"data":{"days":[{"date":"2027-01-01","price":{"amount":0,"currency":"USD"}}]}}"#,
+        r#"{"data":{"days":[{"date":"2027-01-01","price":{"amount":15500,"currency":"USD"},"status":{"available":false}}]}}"#,
+    ] {
+        let (place, _) = read_place(PLACE, calendar).await;
+        assert_eq!(place.nightly_cents, 0, "{calendar}");
+    }
+}
+
+#[tokio::test]
+async fn the_summary_comes_before_the_rest_of_the_description() {
+    for (property, expected) in [
+        (
+            r#"{"data":[{"id":"u1","summary":"A bright inn by the beach.","description":"Ask us about early check-in."}]}"#,
+            "A bright inn by the beach.\n\nAsk us about early check-in.",
+        ),
+        (
+            r#"{"data":[{"id":"u1","summary":"A bright inn.","description":"<p>A bright inn.</p><p>With a porch.</p>"}]}"#,
+            "A bright inn.\nWith a porch.",
+        ),
+        (
+            r#"{"data":[{"id":"u1","summary":"A bright inn.","description":null}]}"#,
+            "A bright inn.",
+        ),
+        (
+            r#"{"data":[{"id":"u1","description":"Only the description."}]}"#,
+            "Only the description.",
+        ),
+    ] {
+        let (place, _) = read_place(property, r#"{"data":{"days":[]}}"#).await;
+        assert_eq!(place.description, expected);
+    }
 }
 
 #[test]

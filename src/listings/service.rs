@@ -25,7 +25,7 @@ use super::{
 use crate::{contact_info, photo_clean, stays};
 
 pub(super) const MAX_PHOTO_BYTES: u64 = 10 << 20;
-pub(super) const MAX_PHOTOS: usize = 20;
+pub const MAX_PHOTOS: usize = 50;
 pub(super) const MIN_PUBLISH_PHOTOS: i64 = 5;
 const MAX_ALT_TEXT_LENGTH: usize = 500;
 pub(super) const MIN_NIGHTLY_CENTS: i64 = 100;

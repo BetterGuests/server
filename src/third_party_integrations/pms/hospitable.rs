@@ -11,10 +11,11 @@ use url::Url;
 
 use super::client::{
     FlexibleId, FlexibleNumber, Payload, complete_each, detail_address, failed, fetch_token,
-    get_json, go_order, new_api_client, post_json, sensible_nightly_cents,
+    get_json, go_order, new_api_client, post_json,
 };
 use super::countries::country_code;
-use super::hospitable_calendar::answer_for_logs;
+use super::hospitable_calendar::{CalendarReply, answer_for_logs, calendar_ahead};
+use super::markup::plain_text;
 use super::property_types::property_type_named;
 use super::text::{first_filled, form_encode, go_lower};
 use super::{
@@ -93,28 +94,6 @@ struct PropertyPage {
 }
 
 impl Payload for PropertyPage {}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct BasePrice {
-    amount: FlexibleNumber,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct PricingData {
-    currency: String,
-    #[serde(rename = "base_nightly_price")]
-    base: BasePrice,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Pricing {
-    data: PricingData,
-}
-
-impl Payload for Pricing {}
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -255,18 +234,21 @@ impl HospitableSource {
     }
 
     async fn add_price(&self, authorization: &str, property: &mut Property, deadline: Instant) {
-        let Some(address) =
-            detail_address(&self.address, "/v2/properties/", &property.id, "/pricing")
-        else {
+        let Some(address) = calendar_ahead(&self.address, &property.id) else {
             return;
         };
         let headers = [("authorization", authorization)];
-        let Ok(response) = get_json::<Pricing>(&self.client, &address, &headers, deadline).await
-        else {
-            return;
-        };
-        property.nightly_cents = sensible_nightly_cents(response.data.base.amount);
-        property.currency = first_filled(&[&response.data.currency, &property.currency]);
+        match get_json::<CalendarReply>(&self.client, &address, &headers, deadline).await {
+            Ok(calendar) => {
+                if let Some((nightly_cents, currency)) = calendar.usual_night() {
+                    property.nightly_cents = nightly_cents;
+                    property.currency = first_filled(&[&currency, &property.currency]);
+                }
+            }
+            Err(error) => {
+                tracing::warn!(property_id = property.id, %error, "Leave out a Hospitable price");
+            }
+        }
     }
 
     async fn add_photos(&self, authorization: &str, property: &mut Property, deadline: Instant) {
@@ -592,6 +574,17 @@ pub(super) fn room_type(name: &str) -> ListingType {
     }
 }
 
+fn whole_description(summary: &str, description: &str) -> String {
+    let (summary, description) = (plain_text(summary), plain_text(description));
+    if description.contains(&summary) {
+        description
+    } else if summary.contains(&description) {
+        summary
+    } else {
+        format!("{summary}\n\n{description}")
+    }
+}
+
 impl HospitableProperty {
     fn property(self) -> Property {
         let (line1, line2) = street_lines(&self.address.number.0, &self.address.street);
@@ -599,7 +592,7 @@ impl HospitableProperty {
         Property {
             id: self.id.0,
             title: first_filled(&[&self.public_name, &self.name]),
-            description: first_filled(&[&self.description, &self.summary]),
+            description: whole_description(&self.summary, &self.description),
             address: Address {
                 line1,
                 line2,
