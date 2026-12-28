@@ -269,6 +269,20 @@ async fn drifted_places_are_suggested_by_name_then_street_and_never_guessed() {
 }
 
 #[tokio::test]
+async fn places_without_a_street_are_never_matched_by_street() {
+    let refresher = Arc::new(RefresherStub::new(vec![listing("Old name", "")]));
+    let (service, _, _) = syncing(vec![property("p-1", "New name", "")], &refresher);
+
+    let preview = service
+        .sync_preview(Uuid::nil(), &ProviderName::HOSPITABLE, &secret("key"))
+        .await
+        .unwrap();
+
+    assert_eq!(preview.places[0].suggested_listing_id, None);
+    assert_eq!(preview.listings.len(), 1);
+}
+
+#[tokio::test]
 async fn a_sync_links_the_pair_and_overwrites_what_drifted() {
     let ours = listing("Old name", "12 Pine Rd");
     let refresher = Arc::new(RefresherStub::new(vec![ours.clone()]));

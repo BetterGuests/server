@@ -2,7 +2,7 @@ use uuid::Uuid;
 
 use super::super::*;
 use super::database::{Fixture, input_at};
-use crate::testing;
+use crate::{db, testing};
 
 fn wanted() -> ListingDetails {
     ListingDetails {
@@ -85,6 +85,35 @@ async fn overwriting_keeps_the_listing_live_and_its_address() {
         overwrite(listing.host_id, contact).await,
         Err(Error::ListingContact)
     ));
+}
+
+#[tokio::test]
+async fn a_listing_without_a_street_is_still_read() {
+    let Some(fixture) = Fixture::new().await else {
+        return;
+    };
+    let listing = fixture
+        .create(input_at(testing::unique_street_code(), "", "85016"))
+        .await;
+    let mut tx = db::user_tx(&fixture.pool, listing.host_id)
+        .await
+        .expect("begin");
+    let cleared = sqlx::query("UPDATE app.listings SET address_line1 = NULL WHERE id = $1")
+        .bind(listing.id)
+        .execute(&mut *tx)
+        .await
+        .expect("clear street");
+    assert_eq!(cleared.rows_affected(), 1);
+    tx.commit().await.expect("commit");
+
+    let found = fixture
+        .service
+        .details_for_host(listing.host_id)
+        .await
+        .expect("details");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].line1, "");
+    assert_eq!(found[0].city, listing.address.city);
 }
 
 #[tokio::test]
