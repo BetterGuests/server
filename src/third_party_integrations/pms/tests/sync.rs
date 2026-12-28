@@ -292,7 +292,7 @@ async fn a_sync_links_the_pair_and_overwrites_what_drifted() {
 
     assert!(outcomes[0].synced);
     let expected = ListingDetails {
-        title: "New name".to_owned(),
+        title: "Old name".to_owned(),
         description: DESCRIPTION.to_owned(),
         max_guests: 6,
         bedrooms: 3,
@@ -325,11 +325,8 @@ async fn details_hospitable_does_not_have_stay_as_they_are() {
 
     let outcomes = sync(&service, &[pair("p-1", ours.id)]).await.unwrap();
 
-    let expected = ListingDetails {
-        title: "New name".to_owned(),
-        ..ours.details
-    };
-    assert_eq!(refresher.overwritten.lock().unwrap()[0].1, expected);
+    assert!(outcomes[0].synced);
+    assert!(refresher.overwritten.lock().unwrap().is_empty());
     assert_eq!(outcomes[0].photos_queued, 0);
     assert!(work.lock().unwrap().is_empty());
 }
@@ -392,6 +389,34 @@ async fn a_place_matched_by_hand_is_not_offered_as_a_new_import() {
         .unwrap();
 
     assert_eq!(candidates[0].state, State::AlreadyAdded);
+}
+
+#[tokio::test]
+async fn a_preview_leaves_the_name_alone_and_counts_every_photo() {
+    let refresher = Arc::new(RefresherStub::new(vec![listing(
+        "Splash Mountain",
+        "12 Pine Rd",
+    )]));
+    let mut theirs = property("p-1", "Huge Pool! Sleeps 16, Near Beach", "12 Pine Rd");
+    theirs.photo_urls = names("new", 30);
+    let (service, _, _) = syncing(vec![theirs], &refresher);
+
+    let preview = service
+        .sync_preview(Uuid::nil(), &ProviderName::HOSPITABLE, &secret("key"))
+        .await
+        .unwrap();
+
+    assert_eq!(preview.places[0].details.title, None);
+    assert_eq!(preview.places[0].details.photo_count, Some(30));
+    assert_eq!(preview.places[0].details.nightly_cents, Some(25_000));
+}
+
+#[tokio::test]
+async fn all_thirty_photos_are_copied() {
+    let (after, progress) = swap(names("new", 30), with_old_photos(&["old-0"])).await;
+
+    assert_eq!(after.keys(), names("new", 30));
+    assert!(progress.done && progress.saved == 30);
 }
 
 fn names(prefix: &str, count: usize) -> Vec<String> {

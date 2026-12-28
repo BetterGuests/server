@@ -60,7 +60,7 @@ pub enum Error {
     DuplicatePhoto,
     #[error("the photo order must list each photo on the listing once")]
     PhotoOrderMismatch,
-    #[error("a listing can have up to 20 photos")]
+    #[error("a listing can have up to 50 photos")]
     TooManyPhotos,
     #[error("photo not found")]
     PhotoNotFound,

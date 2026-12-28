@@ -535,8 +535,8 @@ impl ImportService {
             let Ok(_slot) = slots.acquire_owned().await else {
                 return;
             };
-            let deadline = Instant::now() + PHOTO_JOB_DEADLINE;
             for job in jobs {
+                let deadline = Instant::now() + PHOTO_JOB_DEADLINE;
                 fetch_photos(photos.as_ref(), writer.as_ref(), host_id, job, deadline).await;
             }
         }));

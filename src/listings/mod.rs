@@ -34,7 +34,7 @@ pub use http::{
 pub use objects::{StoredPhotoObjects, listing_objects_from};
 pub use public::{PublicListingService, ReusedPhotoSigner};
 pub use purge::{PurgeJob, purge_days_from};
-pub use service::{ListingService, is_property_type};
+pub use service::{ListingService, MAX_PHOTOS, is_property_type};
 pub use store::{
     PostgresListingStore, insert_listing_amenities, insert_listing_photos, insert_listing_rules,
 };
