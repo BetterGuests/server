@@ -168,7 +168,7 @@ impl ListingSyncStore for PostgresListingStore {
         let mut tx = db::user_tx(&self.pool, host_id).await?;
         let rows = sqlx::query(
             "
-			SELECT id, status, address_line1, city, coalesce(region, ''), title, description,
+			SELECT id, status, coalesce(address_line1, ''), city, coalesce(region, ''), title, description,
 			       max_guests, bedrooms, beds, bathrooms::float8, nightly_price_cents,
 			       (SELECT count(*) FROM app.listing_photos p WHERE p.listing_id = listings.id)
 			FROM app.listings

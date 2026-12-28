@@ -279,7 +279,9 @@ fn suggestions(
         )
     }));
     let by_street = only_one_each(
-        open().map(|listing| (street_key(&listing.line1, &listing.city), listing.id)),
+        open()
+            .filter(|listing| !listing.line1.trim().is_empty())
+            .map(|listing| (street_key(&listing.line1, &listing.city), listing.id)),
     );
     let mut wanted: HashMap<Uuid, Vec<&str>> = HashMap::new();
     for property in properties

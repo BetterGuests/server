@@ -33,7 +33,7 @@ impl PostgresStayStore {
                     s.checked_in_at, s.checked_out_at, a.listing_id IS NOT NULL,
                     COALESCE(a.entry_instructions, ''), COALESCE(a.entry_code, ''), COALESCE(a.wifi_name, ''),
                     COALESCE(a.wifi_password, ''), COALESCE(a.checkout_instructions, ''),
-                    l.address_line1, COALESCE(l.address_line2, ''), COALESCE(l.city, ''), COALESCE(l.region, ''),
+                    COALESCE(l.address_line1, ''), COALESCE(l.address_line2, ''), COALESCE(l.city, ''), COALESCE(l.region, ''),
                     COALESCE(l.postal_code, ''), COALESCE(l.country_code, ''),
                     b.pays_here AND NOT EXISTS (
                         SELECT 1 FROM app.guest_payments p WHERE p.booking_id = b.id AND p.status = 'paid'
