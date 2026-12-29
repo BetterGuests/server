@@ -32,8 +32,9 @@ impl Listings for PostgresCheckoutStore {
         let mut tx = db::user_tx(&self.pool, guest_id)
             .await
             .map_err(failed("begin transaction"))?;
-        let row: Option<(Uuid, String, bool, Option<String>)> = sqlx::query_as(
-            "SELECT l.host_id, l.time_zone, app.listing_open_for_booking(l.id), l.booking_url
+        let row: Option<(Uuid, String, bool, bool, Option<String>)> = sqlx::query_as(
+            "SELECT l.host_id, l.time_zone, app.listing_open_for_booking(l.id),
+                    app.listing_awaits_calendar(l.id), l.booking_url
              FROM app.listings l
              WHERE l.id = $1 AND l.status = 'published' AND NOT app.listing_taken_down(l.id)",
         )
@@ -43,11 +44,14 @@ impl Listings for PostgresCheckoutStore {
         .map_err(failed("look up listing"))?;
         tx.commit().await.map_err(failed("commit transaction"))?;
         Ok(row.map(
-            |(host_id, time_zone, open_for_booking, booking_url)| CheckoutListing {
-                host_id,
-                time_zone,
-                open_for_booking,
-                booking_url,
+            |(host_id, time_zone, open_for_booking, awaits_calendar, booking_url)| {
+                CheckoutListing {
+                    host_id,
+                    time_zone,
+                    open_for_booking,
+                    awaits_calendar,
+                    booking_url,
+                }
             },
         ))
     }

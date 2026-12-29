@@ -147,6 +147,13 @@ impl HostCalendars {
         rate
     }
 
+    async fn awaits_calendar(&self, listing_id: Uuid) -> Result<bool, Error> {
+        self.links
+            .awaits_calendar(listing_id)
+            .await
+            .map_err(Error::Other)
+    }
+
     pub(super) async fn days(&self, listing_id: Uuid) -> Option<Arc<Vec<CalendarDay>>> {
         match self.read(listing_id).await {
             Ok(HostCalendar::Read(days)) => Some(days),
@@ -232,7 +239,12 @@ impl HostRules for HostRulesService {
             self.calendars.airbnb(listing_id)
         );
         let days = match calendar.map_err(Error::Other)? {
-            HostCalendar::NotConnected => return Ok(StayRules::default()),
+            HostCalendar::NotConnected => {
+                return Ok(StayRules {
+                    awaits_calendar: self.calendars.awaits_calendar(listing_id).await?,
+                    ..StayRules::default()
+                });
+            }
             HostCalendar::Unread => Arc::default(),
             HostCalendar::Read(days) => days,
         };
@@ -254,6 +266,7 @@ impl HostRules for HostRulesService {
             .collect();
         Ok(StayRules {
             connected: true,
+            awaits_calendar: false,
             currency,
             days,
             airbnb,

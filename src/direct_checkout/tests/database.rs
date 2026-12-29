@@ -124,6 +124,40 @@ async fn a_published_place_is_open_until_it_is_paused_or_hidden() {
 }
 
 #[tokio::test]
+async fn a_hospitable_hosts_place_waits_until_its_calendar_is_linked() {
+    let Some(place) = Place::published().await else {
+        return;
+    };
+    let waits = async || place.seen_by(place.guest).await.unwrap().awaits_calendar;
+    assert!(!waits().await);
+
+    sqlx::query(
+        "INSERT INTO app.host_pms_tokens (host_id, provider, sealed_token)
+         VALUES ($1, 'hospitable', 'sealed')",
+    )
+    .bind(place.host)
+    .execute(&place.superuser)
+    .await
+    .unwrap();
+    assert!(waits().await);
+
+    let links = PostgresConnectionStore::new(place.pool.clone());
+    assert!(links.awaits_calendar(place.listing).await.unwrap());
+    links
+        .relink(
+            place.host,
+            &ProviderName::HOSPITABLE,
+            &[Link {
+                listing_id: place.listing,
+                property_id: PROPERTY.to_owned(),
+            }],
+        )
+        .await
+        .unwrap();
+    assert!(!waits().await);
+}
+
+#[tokio::test]
 async fn a_linked_place_is_quoted_from_the_real_tables_and_refused_once_paused() {
     let Some(place) = Place::published().await else {
         return;

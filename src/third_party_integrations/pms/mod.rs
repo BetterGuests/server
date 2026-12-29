@@ -544,6 +544,9 @@ pub trait PropertyLinks: Send + Sync {
     ) -> Result<(), Error>;
     async fn linked(&self, host_id: Uuid, provider: &ProviderName) -> Result<Vec<Link>, Error>;
     async fn property_for(&self, listing_id: Uuid) -> Result<Option<LinkedProperty>, Error>;
+    async fn awaits_calendar(&self, _listing_id: Uuid) -> Result<bool, Error> {
+        Ok(false)
+    }
 }
 
 pub trait PassOpener: Send + Sync {

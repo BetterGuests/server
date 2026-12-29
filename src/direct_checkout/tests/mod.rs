@@ -374,6 +374,7 @@ impl World {
                 host_id: host,
                 time_zone: "America/Los_Angeles".to_owned(),
                 open_for_booking: true,
+                awaits_calendar: false,
                 booking_url: None,
             }),
             dates_taken: false,

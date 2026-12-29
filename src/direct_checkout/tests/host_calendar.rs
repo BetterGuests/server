@@ -248,6 +248,31 @@ async fn the_hosts_own_link_is_withheld_from_a_stay_the_calendar_refuses() {
     assert_eq!(visits.lock().unwrap().len(), 1);
 }
 
+#[tokio::test]
+async fn the_hosts_own_link_is_withheld_while_the_calendar_cannot_be_read() {
+    let mut world = World::new();
+    if let Some(row) = &mut world.listing_row {
+        row.booking_url = Some("https://acme.example.com/12".to_owned());
+    }
+    let (address, _) = hospitable(Err(StatusCode::INTERNAL_SERVER_ERROR)).await;
+    let (guest, stay, visits) = (world.guest, world.stay(), world.visits.clone());
+    let service = BookingLinkService::new(
+        Arc::new(ListingsStub {
+            row: world.listing_row.clone(),
+            dates_taken: false,
+            visits: visits.clone(),
+        }),
+        world.screening.clone(),
+    )
+    .with_clock(Arc::new(new_year))
+    .with_calendars(calendars(&world.links, &address));
+    assert!(matches!(
+        service.open(guest, stay).await,
+        Err(Error::ProviderBusy)
+    ));
+    assert!(visits.lock().unwrap().is_empty());
+}
+
 struct Published(bool);
 
 #[async_trait]

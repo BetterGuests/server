@@ -104,6 +104,19 @@ async fn create_booking_stops_when_the_listing_cannot_be_read() {
     assert_eq!(store.created(), None);
 }
 
+#[tokio::test]
+async fn a_place_waiting_for_its_calendar_takes_no_request() {
+    let store = Arc::new(StoreStub {
+        awaits_calendar: true,
+        ..StoreStub::default()
+    });
+    let outcome = service_with(store.clone())
+        .create_booking(Uuid::new_v4(), stay(date(2026, 6, 10), 2))
+        .await;
+    assert!(matches!(outcome, Err(Error::ListingPaused)));
+    assert_eq!(store.created(), None);
+}
+
 struct CheckoutPages(bool);
 
 #[async_trait]

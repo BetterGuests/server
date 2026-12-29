@@ -72,6 +72,8 @@ pub struct StayDay {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct StayRules {
     pub connected: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub awaits_calendar: bool,
     pub currency: String,
     pub days: Vec<StayDay>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -100,6 +102,7 @@ pub struct CheckoutListing {
     pub host_id: Uuid,
     pub time_zone: String,
     pub open_for_booking: bool,
+    pub awaits_calendar: bool,
     pub booking_url: Option<String>,
 }
 
@@ -115,6 +118,8 @@ pub enum Error {
     OwnListing,
     #[error("this listing is not taking bookings right now")]
     ListingPaused,
+    #[error("this place cannot be booked until its calendar is connected")]
+    CalendarNotConnected,
     #[error("those dates are no longer available")]
     DatesUnavailable,
     #[error("{0}")]
