@@ -44,7 +44,6 @@ use crate::proofs::{self, ProofApi};
 use crate::realtime::{self, RealtimeHandler};
 use crate::reports::{self, ReportApi};
 use crate::reviews::{self, ReviewApi};
-use crate::search_assist;
 use crate::site_bookings;
 use crate::stay_payouts;
 use crate::stays::{self, StayService};
@@ -113,7 +112,6 @@ pub struct RouteDeps {
     pub guest_mail: Option<Arc<guest_mail::Receiver>>,
     pub boosts: Option<Arc<boosts::Service>>,
     pub calendars: Option<Arc<dyn calendars::Manager>>,
-    pub search_assist: Option<Arc<dyn search_assist::Interpreter>>,
     pub wishlists: Option<Arc<dyn wishlists::Shelf>>,
     pub airbnb_prices: Option<Arc<airbnb_prices::Service>>,
 }
@@ -168,7 +166,6 @@ impl RouteDeps {
             guest_mail: None,
             boosts: None,
             calendars: None,
-            search_assist: None,
             wishlists: None,
             airbnb_prices: None,
         }
@@ -336,16 +333,7 @@ fn mount_public(deps: &RouteDeps, mux: &mut Mux) {
             call(listings::cover, listings),
         );
     }
-    mux.handle(
-        "GET /api/v1/features",
-        any(features).with_state(deps.search_assist.is_some()),
-    );
-    if deps.search_assist.is_some() {
-        mux.handle(
-            "POST /api/v1/search/interpret",
-            limit_search_assist(call(search_assist::interpret, &deps.search_assist)),
-        );
-    }
+    mux.handle("GET /api/v1/features", any(features));
     if deps.nearby.is_some() {
         mux.handle(
             "GET /api/v1/listings/{listing_id}/nearby",

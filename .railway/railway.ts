@@ -37,15 +37,12 @@ export default defineRailway((ctx) => {
       ? {
           ...preserved(
             "AGENT_CONFIRM_SECRET",
-            "ANTHROPIC_API_KEY",
-            "ANTHROPIC_WORKSPACE_ID",
             "CLERK_SECRET_KEY",
             "DATABASE_URL",
             "EMAIL_FROM",
             "GEOAPIFY_API_KEY",
             "IDENTITY_SERVICE_SECRET",
             "RESEND_API_KEY",
-            "SMART_SEARCH_ENABLED",
             "STRIPE_SECRET_KEY",
             "TEST_SKIP_ACCOUNTS",
           ),
@@ -63,8 +60,6 @@ export default defineRailway((ctx) => {
       : preserved(
       "AGENT_CONFIRM_SECRET",
       "ALLOWED_ORIGINS",
-      "ANTHROPIC_API_KEY",
-      "ANTHROPIC_WORKSPACE_ID",
       "API_PUBLIC_URL",
       "APP_WEB_URL",
       "CLERK_SECRET_KEY",
@@ -87,7 +82,6 @@ export default defineRailway((ctx) => {
       "S3_SECRET_ACCESS_KEY",
       "SENTRY_DSN",
       "SENTRY_ENVIRONMENT",
-      "SMART_SEARCH_ENABLED",
       "STRIPE_SECRET_KEY",
     ),
   });

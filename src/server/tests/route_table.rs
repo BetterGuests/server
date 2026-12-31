@@ -7,7 +7,7 @@ use super::*;
 use crate::server::routes::tables;
 use crate::server::{RouteJobs, route_deps, routes};
 
-const PUBLIC: [&str; 34] = [
+const PUBLIC: [&str; 33] = [
     "/mcp",
     "GET /.well-known/oauth-authorization-server",
     "GET /.well-known/oauth-protected-resource",
@@ -36,7 +36,6 @@ const PUBLIC: [&str; 34] = [
     "GET /oauth/authorize",
     "GET /ready",
     "POST /api/v1/email/unsubscribe",
-    "POST /api/v1/search/interpret",
     "POST /api/v1/waitlist",
     "POST /oauth/register",
     "POST /oauth/token",
@@ -60,8 +59,6 @@ fn setting(name: &str) -> String {
         "IDENTITY_SERVICE_URL" => "http://127.0.0.1:1",
         "IDENTITY_SERVICE_SECRET" => "route-table-identity-secret-0123456789",
         "GEOAPIFY_API_KEY" => "route-table",
-        "SMART_SEARCH_ENABLED" => "true",
-        "ANTHROPIC_API_KEY" => "route-table",
         "STRIPE_SECRET_KEY" => "sk_test_route_table",
         "RESEND_API_KEY" => "re_route_table",
         "EMAIL_FROM" => "Better Guests <hello@example.com>",

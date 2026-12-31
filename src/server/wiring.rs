@@ -61,10 +61,8 @@ use crate::proofs::{self, PostgresProofStore, ProofApi, ProofService};
 use crate::public_web;
 use crate::realtime::{RealtimeHandler, RealtimeService};
 use crate::reports::{PostgresReportStore, ReportApi, ReportService};
-use crate::review_digest::{self, ReviewDigestService};
 use crate::reviews::{PostgresReviewStore, ReviewApi, ReviewService};
 use crate::screening::{self, PhotoModels, ScreeningService};
-use crate::search_assist::{self, SearchAssistService};
 use crate::site_bookings;
 use crate::stay_payouts;
 use crate::stays::{PostgresStayStore, StayService};
@@ -403,27 +401,8 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     let stay_service =
         Arc::new(StayService::new(stay_store.clone(), stay_store).with_nudger(journey.clone()));
     let review_store = Arc::new(PostgresReviewStore::new(pool.clone()));
-    let mut review_service = ReviewService::new(review_store.clone()).with_nudger(journey.clone());
-    match review_digest::config_from_lookup(lookup) {
-        Some(config) => {
-            review_service = review_service
-                .with_summaries(review_store, Arc::new(ReviewDigestService::new(&config)));
-        }
-        None => tracing::warn!("review summaries are off: ANTHROPIC_API_KEY is not set"),
-    }
-    let review_service = Arc::new(review_service);
+    let review_service = Arc::new(ReviewService::new(review_store).with_nudger(journey.clone()));
     journey.with_lifecycle(stay_service.clone(), review_service.clone());
-    let search_assist = match search_assist::config_from_lookup(lookup) {
-        Some(config) => {
-            Some(Arc::new(SearchAssistService::new(&config)) as Arc<dyn search_assist::Interpreter>)
-        }
-        None => {
-            tracing::warn!(
-                "smart search is off: set SMART_SEARCH_ENABLED=true and ANTHROPIC_API_KEY to turn it on"
-            );
-            None
-        }
-    };
 
     let compliance = Arc::new(ComplianceService::new(Arc::new(
         PostgresComplianceStore::new(pool.clone()),
@@ -790,7 +769,6 @@ pub fn route_deps(pool: &PgPool, lookup: Lookup<'_>) -> anyhow::Result<(RouteDep
     deps.sign_in_with(&authenticator);
     deps.origins = origins;
     deps.agent = agent.map(|agent| agent.access);
-    deps.search_assist = search_assist;
     deps.identity = identity;
     deps.trust = trust;
     deps.account_deletion = Some(account_deletion.clone());
