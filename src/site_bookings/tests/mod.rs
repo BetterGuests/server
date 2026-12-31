@@ -499,6 +499,51 @@ async fn a_same_name_booking_waits_for_the_host_to_say_yes() {
 }
 
 #[tokio::test]
+async fn a_price_changed_before_the_fee_is_charged_is_the_one_used() {
+    let Some(site) = Site::start().await else {
+        return;
+    };
+    site.guest_opens_the_page(30, 33).await;
+    let id = site.reserved_at_the_host(30, 33, "direct", site.same_name());
+    site.look_a_day_later().await;
+    assert_eq!(site.the_booking().await.fee_cents, Some(FEE_CENTS));
+
+    site.priced(&id, json!(60_000));
+    site.listed_fees(&id, fees("Cleaning Fee", 10_000));
+    let asked = site.the_booking().await;
+    site.store()
+        .answer(site.host, asked.id, true)
+        .await
+        .unwrap();
+    site.look_now().await;
+    assert_eq!(site.gateway.state().amounts, [5_000]);
+
+    site.priced(&id, json!(90_000));
+    site.look_a_day_later().await;
+    assert_eq!(site.the_booking().await.fee_cents, Some(5_000));
+    assert_eq!(site.gateway.state().amounts, [5_000]);
+}
+
+#[tokio::test]
+async fn a_cleaning_fee_the_team_added_is_kept_when_the_price_changes() {
+    let Some(site) = Site::start().await else {
+        return;
+    };
+    let (store, admin) = (site.store(), site.admin().await);
+    site.guest_opens_the_page(30, 33).await;
+    let reservation = site.reserved_at_the_host(30, 33, "direct", site.our_guest());
+    site.listed_fees(&reservation, json!([]));
+    site.look_a_day_later().await;
+    let id = site.the_booking().await.id;
+    store.set_cleaning(admin, id, 10_000).await.unwrap();
+
+    site.priced(&reservation, json!(60_000));
+    site.listed_fees(&reservation, fees("Cleaning Fee", 20_000));
+    site.look_now().await;
+    assert_eq!(site.gateway.state().amounts, [5_000]);
+}
+
+#[tokio::test]
 async fn a_host_who_says_no_is_not_charged_or_asked_again() {
     let Some(site) = Site::start().await else {
         return;
