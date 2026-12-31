@@ -364,6 +364,15 @@ impl ConnectionBook for PostgresConnectionStore {
         let mut tx = db::user_tx(&self.pool, host_id)
             .await
             .map_err(unavailable)?;
+        sqlx::query(
+            "UPDATE app.listings SET left_unlinked_at = now()
+             WHERE host_id = $1 AND $2 = 'hospitable' AND app.listing_awaits_calendar(id)",
+        )
+        .bind(host_id)
+        .bind(provider.as_str())
+        .execute(&mut *tx)
+        .await
+        .map_err(failed("keep unlinked listings closed"))?;
         sqlx::query("DELETE FROM app.host_pms_sign_ins WHERE host_id = $1 AND provider = $2")
             .bind(host_id)
             .bind(provider.as_str())
