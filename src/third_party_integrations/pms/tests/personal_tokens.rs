@@ -389,6 +389,19 @@ async fn no_answer_from_our_api_ever_carries_the_token_back() {
 
 struct SignInTokens;
 
+struct NoSignIn;
+
+#[async_trait]
+impl HostTokens for NoSignIn {
+    async fn access_token(&self, _: Uuid, _: &ProviderName, _: Instant) -> Result<String, Error> {
+        Err(Error::SignInExpired)
+    }
+
+    async fn renew(&self, _: Uuid, _: &ProviderName, _: &str, _: Instant) -> Result<String, Error> {
+        Err(Error::SignInExpired)
+    }
+}
+
 #[async_trait]
 impl HostTokens for SignInTokens {
     async fn access_token(&self, _: Uuid, _: &ProviderName, _: Instant) -> Result<String, Error> {
@@ -427,12 +440,39 @@ async fn a_saved_token_is_used_before_a_sign_in_and_is_kept_when_refused() {
             .unwrap(),
         TOKEN
     );
+    let without_sign_in = EitherTokens {
+        personal: Some(personal),
+        sign_ins: Arc::new(NoSignIn),
+    };
     assert!(matches!(
-        either
+        without_sign_in
             .renew(host, &ProviderName::HOSPITABLE, TOKEN, soon())
             .await,
         Err(Error::CredentialsRefused)
     ));
+    assert_eq!(vault.stored().len(), 1);
+}
+
+#[tokio::test]
+async fn a_sign_in_takes_over_when_the_saved_token_is_refused() {
+    let vault = Arc::new(MemoryVault::default());
+    let personal = tokens(&vault);
+    let host = Uuid::new_v4();
+    personal
+        .keep(host, &ProviderName::HOSPITABLE, TOKEN)
+        .await
+        .unwrap();
+    let either = EitherTokens {
+        personal: Some(personal),
+        sign_ins: Arc::new(SignInTokens),
+    };
+    assert_eq!(
+        either
+            .renew(host, &ProviderName::HOSPITABLE, TOKEN, soon())
+            .await
+            .unwrap(),
+        "from-sign-in"
+    );
     assert_eq!(vault.stored().len(), 1);
 }
 
