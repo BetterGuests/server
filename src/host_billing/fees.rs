@@ -29,13 +29,10 @@ impl Service {
         let currency = currency.to_owned();
         finish_even_if_caller_leaves(async move {
             let existing = service.store.charge(host_id, booking_id).await?;
-            if existing
-                .as_ref()
-                .is_some_and(|existing| existing.status != STATUS_FAILED)
-            {
+            if existing.is_some() {
                 return Ok(());
             }
-            let mut charge = Charge {
+            let charge = Charge {
                 booking_id,
                 host_id,
                 base_cents,
@@ -44,10 +41,6 @@ impl Service {
                 attempts: 1,
                 ..Charge::default()
             };
-            if let Some(existing) = existing {
-                charge.attempts = existing.attempts + 1;
-                charge.created_at = existing.created_at;
-            }
             service.attempt(charge, PayWith::ListingCard).await
         })
         .await

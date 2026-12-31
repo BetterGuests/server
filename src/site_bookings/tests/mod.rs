@@ -416,7 +416,24 @@ async fn a_refused_card_puts_the_host_on_hold() {
 
     site.gateway.state().charge_error = None;
     site.look_a_day_later().await;
-    assert_eq!(site.gateway.state().amounts, [FEE_CENTS]);
+    assert!(site.gateway.state().amounts.is_empty());
+
+    site.change(
+        "UPDATE app.host_fee_charges SET updated_at = now() - interval '61 minutes'
+         WHERE booking_id IN (SELECT id FROM app.site_bookings WHERE listing_id = $1)",
+    )
+    .await;
+    host_billing::Service::new(
+        Arc::new(host_billing::PostgresStore::new(site.pool.clone())),
+        site.gateway.clone(),
+    )
+    .retry_failed()
+    .await
+    .unwrap();
+    assert_eq!(
+        site.the_booking().await.fee_status.as_deref(),
+        Some("charged")
+    );
 }
 
 #[tokio::test]

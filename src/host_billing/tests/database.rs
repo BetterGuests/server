@@ -255,6 +255,56 @@ async fn concurrent_charges_of_one_booking_move_money_once() {
 }
 
 #[tokio::test]
+async fn a_refused_card_is_tried_less_and_less_until_the_host_acts() {
+    let Some(database) = database().await else {
+        return;
+    };
+    let host_id = database.host_with_card().await;
+    let booking_id = database.booking_for(host_id).await;
+    let charge = first_attempt(host_id, booking_id);
+    assert!(database.store.claim_charge(&charge).await.unwrap());
+    let is_due = async |only_host| {
+        database
+            .store
+            .failed_charges(1000, Duration::from_secs(60 * 60), only_host)
+            .await
+            .unwrap()
+            .iter()
+            .any(|item| item.booking_id == booking_id)
+    };
+    for (attempts, hours_ago, unknown_outcome, due) in [
+        (1, 0, false, false),
+        (1, 2, false, true),
+        (2, 23, false, false),
+        (2, 25, false, true),
+        (7, 143, false, false),
+        (7, 145, false, true),
+        (8, 24 * 365, false, false),
+        (8, 2, true, true),
+    ] {
+        sqlx::query(
+            "UPDATE app.host_fee_charges
+             SET attempts = $2, updated_at = now() - make_interval(hours => $3),
+                 claimed_at = CASE WHEN $4 THEN now() - make_interval(hours => $3) END
+             WHERE booking_id = $1",
+        )
+        .bind(booking_id)
+        .bind(attempts)
+        .bind(hours_ago)
+        .bind(unknown_outcome)
+        .execute(&database.admin)
+        .await
+        .unwrap();
+        assert_eq!(
+            is_due(None).await,
+            due,
+            "{attempts} attempts, {hours_ago} hours ago"
+        );
+        assert_eq!(is_due(Some(host_id)).await, hours_ago > 0);
+    }
+}
+
+#[tokio::test]
 async fn a_lost_reply_is_checked_with_stripe_before_any_new_charge() {
     let Some(database) = database().await else {
         return;
