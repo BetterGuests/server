@@ -138,12 +138,21 @@ impl Service {
     }
 
     async fn fail(&self, mut charge: Charge, cause: Error) -> Result<(), Error> {
-        tracing::warn!(
-            booking_id = %charge.booking_id,
-            host_id = %charge.host_id,
-            error = %cause,
-            "Host fee charge failed"
-        );
+        if cause.is_card_refusal() {
+            tracing::warn!(
+                booking_id = %charge.booking_id,
+                host_id = %charge.host_id,
+                error = %cause,
+                "Host fee charge failed"
+            );
+        } else {
+            tracing::error!(
+                booking_id = %charge.booking_id,
+                host_id = %charge.host_id,
+                error = %cause,
+                "Host fee charge failed for a reason that is not the host's card"
+            );
+        }
         charge.status = STATUS_FAILED.to_owned();
         charge.failure_reason = cause.to_string();
         self.store.settle_charge(&charge).await?;
