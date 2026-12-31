@@ -187,7 +187,7 @@ async fn deleting_a_host_cancels_stays_ahead_and_removes_personal_data() {
     )
     .bind(Uuid::new_v4())
     .bind(world.listing)
-    .bind(format!("listings/{}", Uuid::new_v4()))
+    .bind(format!("listings/{}.sized.jpg", Uuid::new_v4()))
     .execute(&world.superuser)
     .await
     .unwrap();
@@ -256,6 +256,13 @@ async fn deleting_a_host_cancels_stays_ahead_and_removes_personal_data() {
     .execute(&world.superuser)
     .await
     .unwrap();
+    sqlx::query(
+        "INSERT INTO app.host_pms_tokens (host_id, provider, sealed_token) VALUES ($1, 'hospitable', 'sealed')",
+    )
+    .bind(world.host)
+    .execute(&world.superuser)
+    .await
+    .unwrap();
     let stranger = testing::signed_up_account(&world.pool).await;
     sqlx::query(
         "INSERT INTO app.host_pms_sign_ins (host_id, provider, sealed_tokens) VALUES ($1, 'hospitable', 'sealed')",
@@ -267,7 +274,7 @@ async fn deleting_a_host_cancels_stays_ahead_and_removes_personal_data() {
 
     world.service.delete(world.host).await.expect("delete host");
 
-    let checks: [(&str, Uuid, &str); 12] = [
+    let checks: [(&str, Uuid, &str); 14] = [
         (
             "SELECT status FROM app.bookings WHERE id = $1",
             ahead,
@@ -296,7 +303,18 @@ async fn deleting_a_host_cancels_stays_ahead_and_removes_personal_data() {
         (
             "SELECT count(*)::text FROM app.released_documents WHERE host_id = $1",
             world.host,
-            "2",
+            "3",
+        ),
+        (
+            "SELECT count(*)::text FROM app.released_documents
+             WHERE host_id = $1 AND object_key LIKE 'listings/%.card.jpg'",
+            world.host,
+            "1",
+        ),
+        (
+            "SELECT count(*)::text FROM app.host_pms_tokens WHERE host_id = $1",
+            world.host,
+            "0",
         ),
         (
             "SELECT count(*)::text FROM app.age_confirmations WHERE account_id = $1",
