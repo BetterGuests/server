@@ -399,8 +399,21 @@ async fn an_answer_from_the_guests_own_inbox_reaches_the_chat_and_hospitable() {
         "from": format!("Maria <{}>", mail.own_email()),
         "subject": "Re: Your stay",
         "text": "Yes, see you then\n\nOn Sun, Dec 27, 2026 Jane wrote:\n> Is 4 pm fine?",
+        "authentication": { "spf": "pass", "dkim": "pass", "dmarc": "pass" },
     }))
     .await;
+    for unproven in [json!({ "dkim": "gray", "dmarc": "fail" }), Value::Null] {
+        mail.arrives(json!({
+            "from": format!("Maria <{}>", mail.own_email()),
+            "subject": "Re: Your stay",
+            "text": "Please cancel my stay",
+            "headers": { "Authentication-Results": "dmarc=pass" },
+            "authentication": unproven,
+        }))
+        .await;
+    }
+    assert_eq!(mail.site.chat().await.len(), 2);
+    assert_eq!(mail.sent_to(HOST_CHAT).len(), 1);
     assert_eq!(
         mail.site.chat().await[1],
         (false, "Yes, see you then".to_owned(), false)
@@ -429,9 +442,13 @@ async fn other_booking_mail_is_only_passed_on_and_forged_mail_is_dropped() {
         json!([{ "filename": "receipt.pdf", "path": "https://files.example.com/1" }])
     );
     let mut forged = hospitable_email("Pay me on another site");
-    forged["headers"]["Authentication-Results"] = json!("dmarc=fail");
+    forged["authentication"]["dmarc"] = json!("fail");
     mail.arrives(forged).await;
     assert_eq!(mail.sent_to(&mail.own_email()).len(), 1);
+    let mut unproven = hospitable_email("Pay me on another site");
+    unproven["authentication"] = Value::Null;
+    mail.arrives(unproven).await;
+    assert_eq!(mail.sent_to(&mail.own_email()).len(), 2);
     assert!(mail.site.chat().await.is_empty());
 }
 

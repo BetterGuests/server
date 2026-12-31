@@ -29,13 +29,10 @@ impl Service {
         let currency = currency.to_owned();
         finish_even_if_caller_leaves(async move {
             let existing = service.store.charge(host_id, booking_id).await?;
-            if existing
-                .as_ref()
-                .is_some_and(|existing| existing.status != STATUS_FAILED)
-            {
+            if existing.is_some() {
                 return Ok(());
             }
-            let mut charge = Charge {
+            let charge = Charge {
                 booking_id,
                 host_id,
                 base_cents,
@@ -44,10 +41,6 @@ impl Service {
                 attempts: 1,
                 ..Charge::default()
             };
-            if let Some(existing) = existing {
-                charge.attempts = existing.attempts + 1;
-                charge.created_at = existing.created_at;
-            }
             service.attempt(charge, PayWith::ListingCard).await
         })
         .await
@@ -138,12 +131,21 @@ impl Service {
     }
 
     async fn fail(&self, mut charge: Charge, cause: Error) -> Result<(), Error> {
-        tracing::warn!(
-            booking_id = %charge.booking_id,
-            host_id = %charge.host_id,
-            error = %cause,
-            "Host fee charge failed"
-        );
+        if cause.is_card_refusal() {
+            tracing::warn!(
+                booking_id = %charge.booking_id,
+                host_id = %charge.host_id,
+                error = %cause,
+                "Host fee charge failed"
+            );
+        } else {
+            tracing::error!(
+                booking_id = %charge.booking_id,
+                host_id = %charge.host_id,
+                error = %cause,
+                "Host fee charge failed for a reason that is not the host's card"
+            );
+        }
         charge.status = STATUS_FAILED.to_owned();
         charge.failure_reason = cause.to_string();
         self.store.settle_charge(&charge).await?;

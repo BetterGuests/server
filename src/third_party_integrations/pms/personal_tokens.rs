@@ -237,9 +237,21 @@ impl HostTokens for EitherTokens {
     ) -> Result<String, Error> {
         match self.personal_for(host_id, provider).await {
             Some(personal) => {
-                personal
+                let refused = match personal
                     .renew(host_id, provider, refused_token, deadline)
                     .await
+                {
+                    Err(error) if matches!(error.kind(), Error::CredentialsRefused) => error,
+                    outcome => return outcome,
+                };
+                match self
+                    .sign_ins
+                    .access_token(host_id, provider, deadline)
+                    .await
+                {
+                    Err(error) if matches!(error.kind(), Error::SignInExpired) => Err(refused),
+                    outcome => outcome,
+                }
             }
             None => {
                 self.sign_ins

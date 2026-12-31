@@ -95,8 +95,3 @@ pub fn sent_by_a_machine(headers: &BTreeMap<String, String>) -> bool {
         || header(headers, "x-autoreply").is_some()
         || header(headers, "x-autorespond").is_some()
 }
-
-pub fn is_forged(headers: &BTreeMap<String, String>) -> bool {
-    header(headers, "authentication-results")
-        .is_some_and(|results| results.to_lowercase().contains("dmarc=fail"))
-}
