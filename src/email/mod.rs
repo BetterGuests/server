@@ -68,6 +68,27 @@ pub struct ReceivedEmail {
     pub message_id: String,
     #[serde(deserialize_with = "web::null_as_default")]
     pub attachments: Vec<ReceivedFile>,
+    #[serde(deserialize_with = "web::null_as_default")]
+    pub authentication: SenderCheck,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct SenderCheck {
+    #[serde(deserialize_with = "web::null_as_default")]
+    pub dkim: String,
+    #[serde(deserialize_with = "web::null_as_default")]
+    pub dmarc: String,
+}
+
+impl SenderCheck {
+    pub fn is_forged(&self) -> bool {
+        self.dmarc == "fail"
+    }
+
+    pub fn is_proven(&self) -> bool {
+        self.dmarc == "pass" || (self.dmarc == "gray" && self.dkim == "pass")
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]

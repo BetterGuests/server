@@ -269,18 +269,32 @@ impl Relay {
             return Err(Error::NowhereToForward);
         }
         if from.eq_ignore_ascii_case(own_email) {
+            if !mail.authentication.is_proven() {
+                tracing::warn!(
+                    email_id = incoming.email_id,
+                    "An email could not be proven to come from the guest, so it was dropped"
+                );
+                return Ok(());
+            }
             return self.guest_answered(incoming, &mail).await;
         }
         let domain = text::domain(&from);
         if domain == HOSPITABLE_DOMAIN || domain.ends_with(&format!(".{HOSPITABLE_DOMAIN}")) {
-            if text::is_forged(&mail.headers) {
+            if mail.authentication.is_forged() {
                 tracing::warn!(
                     email_id = incoming.email_id,
                     "An email only claimed to come from Hospitable, so it was dropped"
                 );
                 return Ok(());
             }
-            self.hospitable_wrote(incoming, &mail, &from).await?;
+            if mail.authentication.is_proven() {
+                self.hospitable_wrote(incoming, &mail, &from).await?;
+            } else {
+                tracing::warn!(
+                    email_id = incoming.email_id,
+                    "An email could not be proven to come from Hospitable, so it was only forwarded"
+                );
+            }
         }
         self.forward(incoming, mail, &name, own_email).await
     }

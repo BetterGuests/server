@@ -9,6 +9,7 @@ use uuid::Uuid;
 use super::settings::Settings;
 use super::signature::Secret;
 use super::text::{self, host_message, key, mailbox, new_part};
+use crate::email::SenderCheck;
 
 pub(crate) const DOMAIN: &str = "stays.example.org";
 const SECRET: &str = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
@@ -49,7 +50,7 @@ pub(crate) fn hospitable_email(body: &str) -> Value {
         "reply_to": null,
         "text": format!("This message was sent using hospitable.com.\r\nPlease reply above this line.\r\n\r\n{body}\r\n"),
         "html": null,
-        "headers": { "Authentication-Results": "spf=pass; dkim=pass; dmarc=pass" },
+        "authentication": { "spf": "pass", "dkim": "pass", "dmarc": "pass" },
         "message_id": "<first@messaging.hospitable.com>",
         "attachments": [],
     })
@@ -136,8 +137,27 @@ fn senders_are_read_safely() {
         "auto-replied"
     )));
     assert!(!text::sent_by_a_machine(&headers("auto-submitted", "no")));
-    assert!(text::is_forged(&headers(
-        "Authentication-Results",
-        "spf=fail; dmarc=FAIL"
-    )));
+}
+
+#[test]
+fn only_a_check_that_passed_proves_the_sender() {
+    for (dkim, dmarc, proven, forged) in [
+        ("pass", "pass", true, false),
+        ("gray", "pass", true, false),
+        ("pass", "gray", true, false),
+        ("gray", "gray", false, false),
+        ("pass", "fail", false, true),
+        ("pass", "processing_failed", false, false),
+        ("", "", false, false),
+    ] {
+        let check = SenderCheck {
+            dkim: dkim.to_owned(),
+            dmarc: dmarc.to_owned(),
+        };
+        assert_eq!(
+            (check.is_proven(), check.is_forged()),
+            (proven, forged),
+            "dkim {dkim}, dmarc {dmarc}"
+        );
+    }
 }
