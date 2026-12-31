@@ -454,22 +454,19 @@ pub async fn disconnect(
         return web::error(StatusCode::UNAUTHORIZED, web::AUTHENTICATION_REQUIRED);
     };
     let provider = ProviderName::from(provider.as_str());
+    if let Some(book) = &api.book
+        && let Err(error) = book.disconnect(host_id, &provider).await
+    {
+        tracing::error!(%error, "disconnect property system");
+        return web::error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not disconnect that system",
+        );
+    }
     if let Some(personal) = api.personal.as_ref().filter(|p| p.accepts(&provider))
         && let Err(error) = personal.forget(host_id, &provider).await
     {
         return refused(&error);
     }
-    let Some(book) = &api.book else {
-        return web::no_content();
-    };
-    match book.disconnect(host_id, &provider).await {
-        Ok(()) => web::no_content(),
-        Err(error) => {
-            tracing::error!(%error, "disconnect property system");
-            web::error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "could not disconnect that system",
-            )
-        }
-    }
+    web::no_content()
 }

@@ -6,7 +6,9 @@ use crate::listings::{
     Address, CreateListingInput, ListingService, ListingType, PostgresListingStore, PropertyType,
 };
 use crate::testing;
-use crate::third_party_integrations::pms::PostgresConnectionStore;
+use crate::third_party_integrations::pms::{
+    ConnectionBook as _, ConnectionRecorder as _, PostgresConnectionStore,
+};
 
 struct Place {
     pool: PgPool,
@@ -155,6 +157,37 @@ async fn a_hospitable_hosts_place_waits_until_its_calendar_is_linked() {
         .await
         .unwrap();
     assert!(!waits().await);
+}
+
+#[tokio::test]
+async fn disconnecting_keeps_an_unlinked_place_closed_and_leaves_open_ones_open() {
+    let (Some(unlinked), Some(never_connected)) =
+        (Place::published().await, Place::published().await)
+    else {
+        return;
+    };
+    let store = PostgresConnectionStore::new(unlinked.pool.clone());
+    let waits = async |place: &Place| store.awaits_calendar(place.listing).await.unwrap();
+    store
+        .record(unlinked.host, &ProviderName::HOSPITABLE)
+        .await
+        .unwrap();
+    assert!(waits(&unlinked).await);
+
+    for place in [&unlinked, &never_connected] {
+        store
+            .disconnect(place.host, &ProviderName::HOSPITABLE)
+            .await
+            .unwrap();
+    }
+    assert!(waits(&unlinked).await);
+    assert!(!waits(&never_connected).await);
+
+    store
+        .record(unlinked.host, &ProviderName::LODGIFY)
+        .await
+        .unwrap();
+    assert!(!waits(&unlinked).await);
 }
 
 #[tokio::test]
