@@ -212,7 +212,11 @@ impl Store for PostgresStore {
 			       coalesce(c.exp_year, a.card_exp_year)
 			FROM app.host_billing_accounts a
 			LEFT JOIN app.listing_cards l ON l.host_id = a.host_id
-			     AND l.listing_id = coalesce($2, (SELECT b.listing_id FROM app.bookings b WHERE b.id = $3))
+			     AND l.listing_id = coalesce(
+			         $2,
+			         (SELECT b.listing_id FROM app.bookings b WHERE b.id = $3),
+			         (SELECT s.listing_id FROM app.site_bookings s WHERE s.id = $3)
+			     )
 			LEFT JOIN app.host_cards c ON c.id = l.card_id
 			WHERE a.host_id = $1",
             )

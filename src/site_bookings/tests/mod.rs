@@ -437,6 +437,30 @@ async fn a_refused_card_puts_the_host_on_hold() {
 }
 
 #[tokio::test]
+async fn the_fee_is_taken_from_the_card_chosen_for_the_listing() {
+    let Some(site) = Site::start().await else {
+        return;
+    };
+    sqlx::query(
+        "WITH card AS (
+             INSERT INTO app.host_cards (id, host_id, payment_method_id)
+             VALUES (gen_random_uuid(), $1, 'pm_listing') RETURNING id
+         )
+         INSERT INTO app.listing_cards (listing_id, host_id, card_id) SELECT $2, $1, id FROM card",
+    )
+    .bind(site.host)
+    .bind(site.listing)
+    .execute(&site.admin)
+    .await
+    .expect("choose a card for the listing");
+    site.guest_opens_the_page(30, 33).await;
+    site.reserved_at_the_host(30, 33, "direct", site.our_guest());
+    site.look_a_day_later().await;
+    assert_eq!(site.gateway.state().amounts, [FEE_CENTS]);
+    assert_eq!(site.gateway.state().charged_cards, ["pm_listing"]);
+}
+
+#[tokio::test]
 async fn a_visit_that_never_became_a_booking_is_dropped() {
     let Some(site) = Site::start().await else {
         return;
