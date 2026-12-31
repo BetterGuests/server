@@ -40,7 +40,6 @@ fn bootstrap_without_role_changes() -> String {
             inside_role_change = false;
         }
     }
-    kept.push_str("CREATE EXTENSION IF NOT EXISTS btree_gist WITH SCHEMA app;\n");
     kept
 }
 
