@@ -40,6 +40,8 @@ GRANT USAGE, CREATE ON SCHEMA app TO betterguests_migrator;
 GRANT USAGE ON SCHEMA app TO betterguests_app;
 REVOKE CREATE ON SCHEMA app FROM betterguests_app;
 
+CREATE EXTENSION IF NOT EXISTS btree_gist WITH SCHEMA app;
+
 ALTER DEFAULT PRIVILEGES FOR ROLE betterguests_migrator IN SCHEMA public
     REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM betterguests_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE betterguests_migrator IN SCHEMA public
