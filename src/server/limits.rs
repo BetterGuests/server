@@ -39,8 +39,6 @@ pub const ID_CLAIM: Budget = Budget::new(10, Duration::from_secs(15 * 60));
 pub const ID_UPLOAD: Budget = Budget::per_hour(60);
 pub const ID_REVIEW: Budget = Budget::per_hour(600);
 pub const WAITLIST_JOIN: Budget = Budget::per_hour(5);
-pub const SEARCH_ASSIST: Budget = Budget::per_hour(30);
-pub const SEARCH_ASSIST_CEILING: Budget = Budget::per_day(2000);
 pub const OAUTH_REGISTER: Budget = Budget::per_hour(20);
 pub const OAUTH_TOKEN: Budget = Budget::per_minute(120);
 pub const OAUTH_CONSENT: Budget = Budget::per_hour(30);
@@ -93,10 +91,6 @@ pub fn limit_checkout_quotes(route: MethodRouter) -> MethodRouter {
         CHECKOUT_QUOTE,
         limited_by(route, CHECKOUT_QUOTE_PER_LISTING, listing_in_path),
     )
-}
-
-pub fn limit_search_assist(route: MethodRouter) -> MethodRouter {
-    capped(route, SEARCH_ASSIST, SEARCH_ASSIST_CEILING)
 }
 
 pub fn limit_destination_search(route: MethodRouter) -> MethodRouter {

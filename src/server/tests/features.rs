@@ -2,36 +2,16 @@ use std::time::Duration;
 
 use super::*;
 use crate::server::routes;
-use crate::{listings, object_store, search_assist};
-
-struct NeverAsked;
-
-#[async_trait]
-impl search_assist::Interpreter for NeverAsked {
-    async fn interpret(
-        &self,
-        _: search_assist::Query,
-    ) -> Result<search_assist::Interpretation, search_assist::Error> {
-        unreachable!("an unreadable request never reaches the interpreter")
-    }
-}
+use crate::{listings, object_store};
 
 #[tokio::test]
-async fn features_and_the_search_route_follow_the_smart_search_toggle() {
-    for (on, features, searched) in [
-        (false, r#"{"smart_search":false}"#, StatusCode::NOT_FOUND),
-        (true, r#"{"smart_search":true}"#, StatusCode::BAD_REQUEST),
-    ] {
-        let mut deps = bare();
-        deps.search_assist =
-            on.then(|| Arc::new(NeverAsked) as Arc<dyn search_assist::Interpreter>);
-        let router = routes(&deps);
-        let listed = answer(&router, request("GET", "/api/v1/features", &[], "")).await;
-        assert_eq!(listed.body, format!("{features}\n"));
-        assert_eq!(listed.headers[header::CONTENT_TYPE], "application/json");
-        let search = request("POST", "/api/v1/search/interpret", &[], "junk");
-        assert_eq!(answer(&router, search).await.status, searched);
-    }
+async fn smart_search_is_reported_off_and_has_no_route() {
+    let router = routes(&bare());
+    let listed = answer(&router, request("GET", "/api/v1/features", &[], "")).await;
+    assert_eq!(listed.body, "{\"smart_search\":false}\n");
+    assert_eq!(listed.headers[header::CONTENT_TYPE], "application/json");
+    let search = request("POST", "/api/v1/search/interpret", &[], "junk");
+    assert_eq!(answer(&router, search).await.status, StatusCode::NOT_FOUND);
 }
 
 #[derive(Default)]

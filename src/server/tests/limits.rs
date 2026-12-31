@@ -3,8 +3,8 @@ use axum::routing::{MethodRouter, any};
 use super::*;
 use crate::middleware::Budget;
 use crate::server::limits::{
-    ACCOUNT_WRITES, CHECKOUT_QUOTE, CHECKOUT_QUOTE_PER_LISTING, SEARCH_ASSIST,
-    limit_account_writes, limit_checkout_quotes, limit_search_assist, listing_in_path, per_account,
+    ACCOUNT_WRITES, CHECKOUT_QUOTE, CHECKOUT_QUOTE_PER_LISTING, limit_account_writes,
+    limit_checkout_quotes, listing_in_path, per_account,
 };
 
 fn ok() -> MethodRouter {
@@ -65,22 +65,6 @@ async fn the_account_write_limit_leaves_reads_alone() {
     );
     assert_eq!(
         send(&route, "GET", account, "203.0.113.4").await,
-        StatusCode::OK
-    );
-}
-
-#[tokio::test]
-async fn smart_search_is_limited_per_address_because_every_call_costs_money() {
-    let route = limit_search_assist(ok());
-    for _ in 0..SEARCH_ASSIST.requests {
-        send(&route, "POST", None, "203.0.113.20").await;
-    }
-    assert_eq!(
-        send(&route, "POST", None, "203.0.113.20").await,
-        StatusCode::TOO_MANY_REQUESTS
-    );
-    assert_eq!(
-        send(&route, "POST", None, "203.0.113.21").await,
         StatusCode::OK
     );
 }
