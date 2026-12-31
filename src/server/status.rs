@@ -49,11 +49,13 @@ struct Features {
     smart_search: bool,
 }
 
-pub async fn features(State(smart_search): State<bool>) -> Response {
+pub async fn features() -> Response {
     (
         StatusCode::OK,
         [(header::CONTENT_TYPE, "application/json")],
-        web::encode(&Features { smart_search }),
+        web::encode(&Features {
+            smart_search: false,
+        }),
     )
         .into_response()
 }
